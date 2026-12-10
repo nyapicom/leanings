@@ -49,9 +49,12 @@ inductive Block : Type 1 where
   /-- 筆者は `p` と `q` を同じ意味だと考えている（記録） -/
   | same (p q : Prop)
   /-- 筆者は「P なら典型的には Q」と考えている（記録） -/
-  | typically (p q : Thing → Prop)
+  | typically {α : Type} (p q : α → Prop)
   /-- 筆者は `p` を推測として述べている（「〜かもしれない」）。引き受けた主張ではない -/
   | conjecture (p : Prop)
+  /-- 原文の一部（1文でも複数文でも、文の一部でもよい）と、それに対応づけた形式的な記述。
+  対応は「近くに置く」のではなく、この入れ子で明示する -/
+  | unit (text : String) (formal : List Block)
 
 abbrev Doc := List Block
 
@@ -82,7 +85,7 @@ instance (doc : Doc) : Std.Symm (ThinksSame doc) := ⟨fun _ _ => ThinksSame.sym
 - 例外なく言える側の合成（`rw`：典型的に P⇝Q、例外なく Q→R ⇒ 典型的に P⇝R）は成り立つ。
 - 逆（例外なく P→Q、典型的に Q⇝R ⇒ 典型的に P⇝R）は成り立たない（ペンギンの例）。 -/
 
-inductive Typically (doc : Doc) : (Thing → Prop) → (Thing → Prop) → Prop where
+inductive Typically (doc : Doc) {α : Type} : (α → Prop) → (α → Prop) → Prop where
   | recorded {p q} : Block.typically p q ∈ doc → Typically doc p q
   /-- 反射律 -/
   | refl (p) : Typically doc p p
@@ -100,11 +103,11 @@ inductive Typically (doc : Doc) : (Thing → Prop) → (Thing → Prop) → Prop
   | and {p q r} : Typically doc p q → Typically doc p r → Typically doc p (fun x => q x ∧ r x)
 
 /-- 例外なく言えることは、典型的にも言える -/
-theorem Typically.of_strict {doc : Doc} {p q : Thing → Prop} (h : ∀ x, p x → q x) :
+theorem Typically.of_strict {doc : Doc} {α : Type} {p q : α → Prop} (h : ∀ x, p x → q x) :
     Typically doc p q :=
   .rw (.refl p) h
 
-instance (doc : Doc) : Std.Refl (Typically doc) := ⟨Typically.refl⟩
+instance (doc : Doc) {α : Type} : Std.Refl (@Typically doc α) := ⟨Typically.refl⟩
 
 /-! ## 「Y は X より狭い」（必要条件だが同一ではない）
 
@@ -130,5 +133,11 @@ instance {α : Type} : Trans (@Narrower α) (@Narrower α) (@Narrower α) := ⟨
 /-- 狭い側が確認できれば、広い側のチェックになる（逆は言えない） -/
 theorem Narrower.check {α : Type} {y x : α → Prop} (h : Narrower y x) {a : α} (hy : y a) : x a :=
   h.1 a hy
+
+/-- 代理指標によるチェック：観測できる `obs` が、典型的には正しい版 `cor` を意味し、
+`cor` が `x` より狭いなら、`obs` を確認すれば典型的には `x` が言える -/
+theorem Narrower.proxyCheck {doc : Doc} {α : Type} {obs cor x : α → Prop}
+    (hobs : Typically doc obs cor) (h : Narrower cor x) : Typically doc obs x :=
+  .rw hobs h.1
 
 end Leanings
