@@ -5,3 +5,4 @@ import ManualLean.DurableGoods3
 import ManualLean.DurableGoods4
 import ManualLean.TeachingAndDoing
 import ManualLean.ReplyCost
+import ManualLean.DiaryExample
