@@ -1,6 +1,7 @@
 import ManualLean.LanguageAndMistakes
 import ManualLean.CharityPrinciple
 import ManualLean.DiaryExample
+import ManualLean.Arrows
 
 /-!
 # 全文書をまとめたグラフ
@@ -20,9 +21,8 @@ theorem targets_exist : ∀ t ∈ Block.targetsList all, t ∈ Block.idsList all
 
 def rels := Block.relationsList all
 
-/-- 文書をまたぐ関係：日記の文の根拠は、別の文書の主張文 -/
-example : Related rels Rel.reason `LanguageAndMistakes.u_thesis `DiaryExample2.s_notSmart :=
-  .recorded (by decide)
+/-! 表示の層：命題の層から拾った、文の間の矢印（文書をまたぐものも含む） -/
+#arrows all
 
 /-- タグ（根どうしの関係） -/
 example : Related rels Rel.abstracts `LanguageAndMistakes.root `DiaryExample2.root :=

@@ -46,13 +46,15 @@ structure RelKind where
 
 /-- 本文の断片：文字列か、文中のリンク（Obsidian の `[[…]]`）。
 `kind` がなければただの参照。あれば「この文 →（kind）→ リンク先」という関係も表す。
+`rev` なら向きを逆にする（「リンク先 →（kind）→ この文」）。逆向きの関係名は作らず、表示の矢印の向きだけを変える。
 リンク先は値ではなく名前（実際には自動採番の ID）で持つ。値で持つと、ノートどうしの
 相互リンク（A→B→A）が作れない（定義の循環・import の循環になる）。
 名前なので Lean はリンク先の存在を確かめない。存在確認は全文書を集めた `Graph.lean` で行う。
 `alias` は `[[X|表示名]]` の表示名。なければリンク先のタイトルを表示する。 -/
 inductive Inline where
   | str (s : String)
-  | link (target : Lean.Name) (kind : Option RelKind := none) (alias : Option String := none)
+  | link (target : Lean.Name) (kind : Option RelKind := none) (rev : Bool := false)
+      (alias : Option String := none)
   deriving DecidableEq, Inhabited
 
 /-- 本文。文字列とリンクの列 -/
@@ -112,7 +114,13 @@ end
 
 /-- 文中のリンク（リンク先と種類） -/
 def Text.links (t : Text) : List (Lean.Name × Option RelKind) :=
-  t.filterMap fun | .link n k _ => some (n, k) | _ => none
+  t.filterMap fun | .link n k _ _ => some (n, k) | _ => none
+
+/-- 文中の種類付きリンクを、向きを考慮して関係にする（`src` はリンクを含む文） -/
+def Text.relations (src : Lean.Name) (t : Text) : List (RelKind × Lean.Name × Lean.Name) :=
+  t.filterMap fun
+    | .link n (some k) rev _ => some (if rev then (k, n, src) else (k, src, n))
+    | _ => none
 
 mutual
 /-- 参照先（文中のリンク先と埋め込み先） -/
@@ -131,7 +139,7 @@ mutual
 /-- 記録された関係。`.relate` と、種類付きの文中リンク（その文 → リンク先） -/
 def Block.relations : Block → List (RelKind × Lean.Name × Lean.Name)
   | .sent id t f c =>
-      (t.links.filterMap fun | (n, some k) => some (k, id, n) | _ => none)
+      t.relations id
       ++ Block.relationsList f ++ Block.relationsList c
   | .unit _ f     => Block.relationsList f
   | .relate r a b => [(r, a, b)]

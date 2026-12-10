@@ -46,26 +46,9 @@ def stages : List Thing := [beginner, elementary, intermediate, advanced]
 def Screening (x : Thing) : Prop :=
   Stmt s!"{x.name}は、読む価値が不明な大量の文章から価値ある文章に絞って読まないといけず、読む価値をさっと近似的に判断する動機がある"
 
-structure Rules : Prop where
-  /-- 正解像を持っていないと、ミスに気付けない -/
-  r1 : ∀ x, NoModel x → ¬ Sensitive x
-  /-- 大雑把な正解像があってスキミングできないと、ミスで解釈に手間取り、印象に残る -/
-  r2 : ∀ x, RoughModel x → ¬ Skims x → Sensitive x
-  /-- 明確な正解像がないままスキミングすると、細かいところを飛ばすのでミスに気付かない -/
-  r3 : ∀ x, ¬ ClearModel x → Skims x → ¬ Sensitive x
-  /-- 明確な正解像があり（①：労力なしに分かる）、読む価値を近似判断する動機がある（②）と、
-  ミスに敏感になる。寛容の原理で読む文章は価値が確定済みで動機がないので、この規則は当てはまらない -/
-  r4 : ∀ x, ClearModel x → Screening x → Sensitive x
-
-/-- 各段階の要因（筆者が引き受けている） -/
-structure StageFacts : Prop where
-  b  : NoModel beginner
-  e1 : RoughModel elementary
-  e2 : ¬ Skims elementary
-  i1 : ¬ ClearModel intermediate
-  i2 : Skims intermediate
-  a1 : ClearModel advanced
-  a2 : Screening advanced
+/-! 規則と各段階の要因は、本文の各段落が主張している（下の文書の `.claim`）。
+以前は `Rules`・`StageFacts` に束ねていたが、束ねると「どの段落の主張を使ったか」が
+証明の型から読み取れず、表示の層で矢印を引けない。そこで前提を1つずつ受け取る。 -/
 
 /-! ## 「ミスへの敏感さは段階によって数回逆転する」 -/
 
@@ -79,11 +62,16 @@ def Thesis : Prop := ReversesTwice stages Sensitive
 
 /-- 段階ごとの敏感さは主張しなくても、規則と要因から導ける。そこから「数回逆転」が出る。
 前提に知能は出てこない（言語能力の要因と読む状況だけ）＝「知能というより言語能力に依存」（回答2） -/
-theorem reverses (r : Rules) (f : StageFacts) : Thesis :=
-  have sb : ¬ Sensitive beginner     := r.r1 _ f.b
-  have se : Sensitive elementary     := r.r2 _ f.e1 f.e2
-  have si : ¬ Sensitive intermediate := r.r3 _ f.i1 f.i2
-  have sa : Sensitive advanced       := r.r4 _ f.a1 f.a2
+theorem reverses
+    (r1 : ∀ x, NoModel x → ¬ Sensitive x) (b : NoModel beginner)
+    (r2 : ∀ x, RoughModel x → ¬ Skims x → Sensitive x) (e : RoughModel elementary ∧ ¬ Skims elementary)
+    (r3 : ∀ x, ¬ ClearModel x → Skims x → ¬ Sensitive x) (i : ¬ ClearModel intermediate ∧ Skims intermediate)
+    (r4 : ∀ x, ClearModel x → Screening x → Sensitive x) (a1 : ClearModel advanced) (a2 : Screening advanced) :
+    Thesis :=
+  have sb : ¬ Sensitive beginner     := r1 _ b
+  have se : Sensitive elementary     := r2 _ e.1 e.2
+  have si : ¬ Sensitive intermediate := r3 _ i.1 i.2
+  have sa : Sensitive advanced       := r4 _ a1 a2
   ⟨⟨beginner, elementary, intermediate, ⟨0, 1, rfl, rfl, by decide⟩, ⟨1, 2, rfl, rfl, by decide⟩, sb, se, si⟩,
    ⟨elementary, intermediate, advanced, ⟨1, 2, rfl, rfl, by decide⟩, ⟨2, 3, rfl, rfl, by decide⟩, se, si, sa⟩⟩
 
