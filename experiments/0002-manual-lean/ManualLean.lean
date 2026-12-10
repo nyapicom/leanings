@@ -8,4 +8,5 @@ import ManualLean.ReplyCost
 import ManualLean.DiaryExample
 import ManualLean.LanguageAndMistakes
 import ManualLean.CharityPrinciple
+import ManualLean.GreatestDesire
 import ManualLean.Graph

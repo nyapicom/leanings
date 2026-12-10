@@ -1,6 +1,7 @@
 import ManualLean.LanguageAndMistakes
 import ManualLean.CharityPrinciple
 import ManualLean.DiaryExample
+import ManualLean.GreatestDesire
 import ManualLean.Arrows
 
 /-!
@@ -15,6 +16,7 @@ namespace Graph
 open Leanings
 
 def all : Doc := LanguageAndMistakes.doc ++ CharityPrinciple.doc ++ DiaryExample2.doc
+  ++ GreatestDesire.doc ++ GreatestDesire.stubs
 
 /-- すべての参照先（文中リンク・埋め込み・関係の両端）が実在する文の ID -/
 theorem targets_exist : ∀ t ∈ Block.targetsList all, t ∈ Block.idsList all := by decide
@@ -30,6 +32,10 @@ example : Related rels Rel.abstracts `LanguageAndMistakes.root `DiaryExample2.ro
 
 /-- 種類付きの文中リンクも関係として取り出される（この文 → リンク先） -/
 example : Related rels Rel.source `DiaryExample2.s_notSmart `LanguageAndMistakes.root :=
+  .recorded (by decide)
+
+/-- 文中リンクに付けた「考えを改めた」 -/
+example : Related rels Rel.revises `GreatestDesire.s_revise `GreatestDesire.coverage :=
   .recorded (by decide)
 
 /-- 律を含む種類なら性質が機械的に得られる（「似ている」は対称） -/
