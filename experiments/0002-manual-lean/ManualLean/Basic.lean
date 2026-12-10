@@ -52,6 +52,8 @@ inductive Block : Type 1 where
   | typically {α : Type} (p q : α → Prop)
   /-- 筆者は `p` を推測として述べている（「〜かもしれない」）。引き受けた主張ではない -/
   | conjecture (p : Prop)
+  /-- `source` が `p` を述べている・問うている（言及）。筆者は `p` を引き受けていない -/
+  | mentions (source : String) (p : Prop)
   /-- 原文の一部（1文でも複数文でも、文の一部でもよい）と、それに対応づけた形式的な記述。
   対応は「近くに置く」のではなく、この入れ子で明示する -/
   | unit (text : String) (formal : List Block)
@@ -139,5 +141,13 @@ theorem Narrower.check {α : Type} {y x : α → Prop} (h : Narrower y x) {a : �
 theorem Narrower.proxyCheck {doc : Doc} {α : Type} {obs cor x : α → Prop}
     (hobs : Typically doc obs cor) (h : Narrower cor x) : Typically doc obs x :=
   .rw hobs h.1
+
+/-! ## 列の順序（段階・時系列）
+
+リスト `l` の中で `x` が `y` より前にある。段階や時系列のように、並びそのものが意味を持つときに使う。
+UI ではタイムラインとして描ける。 -/
+
+def Before {α : Type} (l : List α) (x y : α) : Prop :=
+  ∃ i j : Nat, l[i]? = some x ∧ l[j]? = some y ∧ i < j
 
 end Leanings
