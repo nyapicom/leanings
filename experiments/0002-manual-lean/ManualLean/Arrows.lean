@@ -57,7 +57,8 @@ partial def collect (cur : Option Name) (b : Expr) : MetaM (Array Item) := do
   | Block.claim p => return #[{ sid := n, kind := .claim, e := p }]
   | Block.proof p _ => return #[{ sid := n, kind := .proof, e := p }]
   | Block.wants _ g => return #[{ sid := n, kind := .goal, e := g }]
-  | Block.same p q => return #[{ sid := n, kind := .goal, e := p }, { sid := n, kind := .goal, e := q }]
+  | Block.samePred p q => return #[{ sid := n, kind := .goal, e := p }, { sid := n, kind := .goal, e := q }]
+  | Block.guess inner => collect cur inner
   | Block.means m g => return #[{ sid := n, kind := .means, e := m, e2 := g }]
   | _ => return #[]
 
@@ -98,11 +99,17 @@ def arrows (items : Array Item) : MetaM (Array (Name × Name × MessageData)) :=
     else pure ()
   return out
 
-/-- `#arrows d`：文書 `d` の文の間の矢印を一覧する -/
-elab "#arrows " d:ident : command => liftTermElabM do
+/-- `#arrows d [a]`：文書 `d`（と、文の ID で結びつけた層 `a`）の文の間の矢印を一覧する -/
+elab "#arrows " d:ident a:(ident)? : command => liftTermElabM do
   let c ← realizeGlobalConstNoOverloadWithInfo d
   let mut items := #[]
   for b in ← listElems (mkConst c) do items := items ++ (← collect none b)
+  if let some a := a then
+    let ca ← realizeGlobalConstNoOverloadWithInfo a
+    for pr in ← listElems (mkConst ca) do
+      let pr ← whnfD pr
+      let_expr Prod.mk _ _ id b := pr | throwError "(ID, ブロック) の組として読めない: {pr}"
+      items := items ++ (← collect (some (← reduceEval (α := Name) id)) b)
   let as ← arrows items
   -- 同じ2文の間の矢印は1本にまとめる
   let mut seen : Array (Name × Name) := #[]

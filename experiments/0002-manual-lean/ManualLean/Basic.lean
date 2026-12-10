@@ -84,11 +84,16 @@ inductive Block : Type 1 where
   | typically {α : Type} (p q : α → Prop)
   /-- 筆者は `p` を推測として述べている（「〜かもしれない」）。引き受けた主張ではない -/
   | conjecture (p : Prop)
-  /-- `who` は `g` を望んでいる（記録）。望みは含意で閉じない（`g → h` でも `h` を望むとは限らない） -/
-  | wants (who : Thing) (g : Prop)
+  /-- `who` を満たす人は、自分について `g` を望んでいる（記録）。誰の望みかは `who` で区別する
+  （筆者なら `(· = me)`）。望みは含意で閉じない（`g → h` でも `h` を望むとは限らない） -/
+  | wants (who g : Thing → Prop)
   /-- 筆者は「`m` は `g` の手段」と考えている（記録）。必要条件（`g → m`）とは別物：
   必要条件には副作用も含まれるが、手段は筆者が選んだものだけ -/
-  | means (m g : Prop)
+  | means (m g : Thing → Prop)
+  /-- 筆者は性質 `p` と `q` を同じ意味だと考えている（「言い換えると」。性質版の `same`） -/
+  | samePred (p q : Thing → Prop)
+  /-- 記録 `b` を推測として述べている（「〜のでは？」）。閉包には入れない -/
+  | guess (b : Block)
   /-- `source` が `p` を述べている・問うている（言及）。筆者は `p` を引き受けていない -/
   | mentions (source : Text) (p : Prop)
   /-- 原文の一部（1文でも複数文でも、文の一部でもよい）と、それに対応づけた形式的な記述。
@@ -105,6 +110,25 @@ inductive Block : Type 1 where
 abbrev Doc := List Block
 
 /-! ## 文の ID・リンク・関係を文書から取り出す -/
+
+mutual
+/-- 文書の記録（文の形式的な記述）を、入れ子をほどいて1列にする。推測（`guess`）は除く。
+記録を本文とは別に書かなくて済む（閉包はこれを受け取る） -/
+def Block.flat : Block → List Block
+  | .sent _ _ f c => Block.flatList f ++ Block.flatList c
+  | .unit _ f     => Block.flatList f
+  | .guess _      => []
+  | b             => [b]
+def Block.flatList : List Block → List Block
+  | []      => []
+  | b :: bs => b.flat ++ Block.flatList bs
+end
+
+/-- 文書の記録 -/
+abbrev Doc.records (d : Doc) : List Block := Block.flatList d
+
+/-- 文書についての主張・証明を置く層。文書の中に置くと循環するので、文の ID で結びつけて外に置く -/
+abbrev Attached := List (Lean.Name × Block)
 
 mutual
 /-- 文書中のすべての文の ID -/
@@ -212,25 +236,26 @@ instance (doc : Doc) : Std.Symm (ThinksSame doc) := ⟨fun _ _ => ThinksSame.sym
 - 例外なく言える側の合成（`rw`：典型的に P⇝Q、例外なく Q→R ⇒ 典型的に P⇝R）は成り立つ。
 - 逆（例外なく P→Q、典型的に Q⇝R ⇒ 典型的に P⇝R）は成り立たない（ペンギンの例）。 -/
 
-/-- 記録から作る「望んでいる」。手段をたどって広がり、「同じと考えている」で言い換えられる。
-含意では広げない（副作用まで望むことになるため）。 -/
-inductive Wanted (doc : Doc) : Thing → Prop → Prop where
-  | recorded {x g} : Block.wants x g ∈ doc → Wanted doc x g
+/-- 記録から作る「望んでいる」。手段をたどって広がり、言い換えで移る。
+含意では広げない（副作用まで望むことになるため）。`doc` は記録の列（`Doc.records` で文書から取り出す） -/
+inductive Wanted (doc : List Block) : Thing → (Thing → Prop) → Prop where
+  | recorded {x who g} : Block.wants who g ∈ doc → who x → Wanted doc x g
   | means {x m g} : Wanted doc x g → Block.means m g ∈ doc → Wanted doc x m
-  | same {x p q} : Wanted doc x p → ThinksSame doc p q → Wanted doc x q
+  | same {x p q} : Wanted doc x p → Block.samePred p q ∈ doc ∨ Block.samePred q p ∈ doc → Wanted doc x q
 
 /-- どの望みも、たどれば記録された望み（手段でない望み）に接地している -/
-theorem Wanted.grounded {doc x p} (h : Wanted doc x p) : ∃ g, Block.wants x g ∈ doc := by
+theorem Wanted.grounded {doc x p} (h : Wanted doc x p) :
+    ∃ who g, Block.wants who g ∈ doc ∧ who x := by
   induction h with
-  | recorded hm => exact ⟨_, hm⟩
+  | recorded hm hw => exact ⟨_, _, hm, hw⟩
   | means _ _ ih => exact ih
   | same _ _ ih => exact ih
 
 /-- 自己目的化：以前（`past`）は何かの手段として望んでいたものを、今（`now`）は記録された望みとして持つ。
 「以前は手段としてだけ」（記録された望みではなかった）とは書けない。`Stmt` は opaque なので、
 文が違っても別の命題だと Lean では示せないため -/
-def SelfPurposed (past now : Doc) (x : Thing) (g : Prop) : Prop :=
-  Wanted past x g ∧ (∃ h, Block.means g h ∈ past) ∧ Block.wants x g ∈ now
+def SelfPurposed (past now : List Block) (x : Thing) (g : Thing → Prop) : Prop :=
+  Wanted past x g ∧ (∃ h, Block.means g h ∈ past) ∧ ∃ who, Block.wants who g ∈ now ∧ who x
 
 inductive Typically (doc : Doc) {α : Type} : (α → Prop) → (α → Prop) → Prop where
   | recorded {p q} : Block.typically p q ∈ doc → Typically doc p q

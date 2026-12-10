@@ -24,7 +24,10 @@ theorem targets_exist : ∀ t ∈ Block.targetsList all, t ∈ Block.idsList all
 def rels := Block.relationsList all
 
 /-! 表示の層：命題の層から拾った、文の間の矢印（文書をまたぐものも含む） -/
-#arrows all
+/-- 文書の外に置いた主張・証明（文の ID で結びつける層） -/
+def attached : Attached := GreatestDesire.attached
+
+#arrows all attached
 
 /-- タグ（根どうしの関係） -/
 example : Related rels Rel.abstracts `LanguageAndMistakes.root `DiaryExample2.root :=
