@@ -31,19 +31,35 @@ abbrev Thing := Concept
 
 /-! ## v2 で追加：本文をデータとして持つ -/
 
-/-- 未形式化の文。テキストそのものが命題を決める（同じ文字列なら同じ命題）。
+/-- 本文の断片：文字列か、文中のリンク（Obsidian の `[[…]]`）。
+リンク先は値ではなく名前（実際には自動採番の ID）で持つ。値で持つと、ノートどうしの
+相互リンク（A→B→A）が作れない（定義の循環・import の循環になる）。
+名前なので Lean はリンク先の存在を確かめない。存在確認は `LinkCheck.lean` で行う。
+`alias` は `[[X|表示名]]` の表示名。なければリンク先のタイトルを表示する。 -/
+inductive Inline where
+  | str (s : String)
+  | link (target : Lean.Name) (alias : Option String := none)
+  deriving DecidableEq, Inhabited
+
+/-- 本文。文字列とリンクの列 -/
+abbrev Text := List Inline
+
+instance : Coe String Text := ⟨fun s => [.str s]⟩
+
+/-- 未形式化の文。テキストそのものが命題を決める（同じテキストなら同じ命題）。
+テキストにはリンクを含められる（「xは[[寛容の原理]]で読んでいる」）。
 一般化した述語（`fun g => Stmt s!"{g.name}は…"`）を具体化すると、元の文に `rfl` で戻る。 -/
-opaque Stmt : String → Prop
+opaque Stmt : Text → Prop
 
 /-- 文書の1ブロック。文書の順序（＝書いた順序）は `Doc` のリストの順で持つ。
 Lean の定義順（依存順）とは別に管理できる。 -/
 inductive Block : Type 1 where
   /-- 形式化しない地の文 -/
-  | text (s : String)
+  | text (s : Text)
   /-- 主張。`p` は論理層の命題で、本文中ではその文として表示される -/
   | claim (p : Prop)
   /-- 主張 `target` への根拠。形式化せず、自然言語のまま結びつける -/
-  | reason (target : Prop) (s : String)
+  | reason (target : Prop) (s : Text)
   /-- 主張 `p` は（型に現れる仮定のもとで）厳密に導かれる -/
   | proof (p : Prop) (pf : p)
   /-- 筆者は `p` と `q` を同じ意味だと考えている（記録） -/
@@ -53,12 +69,18 @@ inductive Block : Type 1 where
   /-- 筆者は `p` を推測として述べている（「〜かもしれない」）。引き受けた主張ではない -/
   | conjecture (p : Prop)
   /-- `source` が `p` を述べている・問うている（言及）。筆者は `p` を引き受けていない -/
-  | mentions (source : String) (p : Prop)
+  | mentions (source : Text) (p : Prop)
   /-- 原文の一部（1文でも複数文でも、文の一部でもよい）と、それに対応づけた形式的な記述。
   対応は「近くに置く」のではなく、この入れ子で明示する -/
-  | unit (text : String) (formal : List Block)
+  | unit (text : Text) (formal : List Block)
 
 abbrev Doc := List Block
+
+/-- ノート（Obsidian の1ファイルに当たる）。リンク先になる単位の1つ。
+本文のないノート（`doc := []`）は、まだ書かれていないリンク先（スタブ） -/
+structure Note : Type 1 where
+  title : String
+  doc : Doc := []
 
 /-! ## 「筆者が同じだと考えている」関係
 

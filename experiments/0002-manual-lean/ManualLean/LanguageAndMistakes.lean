@@ -23,7 +23,9 @@ def NoModel    (x : Thing) : Prop := Stmt s!"{x.name}は正解像を持ってい
 def RoughModel (x : Thing) : Prop := Stmt s!"{x.name}は大雑把な正解像を持っている"
 def ClearModel (x : Thing) : Prop := Stmt s!"{x.name}は明確な正解像を持っている"
 def Skims      (x : Thing) : Prop := Stmt s!"{x.name}はスキミングができる"
-def Charitable (x : Thing) : Prop := Stmt s!"{x.name}は寛容の原理で最も妥当な解釈を探しながら読んでいる"
+/-- 述語の文にもリンクを含められる -/
+def Charitable (x : Thing) : Prop :=
+  Stmt [.str s!"{x.name}は", .link `CharityPrinciple.note, .str "で最も妥当な解釈を探しながら読んでいる"]
 
 /-! ## 言及：Quora の問い -/
 
@@ -127,10 +129,14 @@ def u_advanced2 : Block :=
     [.claim (Screening advanced), .typically HasVisibleMistakes LowValue,
      .reason (∀ x, ClearModel x → Screening x → Sensitive x) "③ミスは読む価値の代理指標なので、価値を判断したいならミスに敏感になる"]
 def u_charity : Block :=
-  .unit "それとは別に、読む価値があると何らかの（外部の）手段で確定した文章については、[[寛容の原理]]で最も妥当な解釈を探しながら読むのが有益だと思う。ネイティブならミスは探そうとしなくてもそこにあるという感覚だが、それよりも重要で精緻な文意の復元タスクを行っているため、結果的にミスなどは印象に残りにくいとは思う。"
+  .unit [.str "それとは別に、読む価値があると何らかの（外部の）手段で確定した文章については、",
+         .link `CharityPrinciple.note,  -- エディタでは [[寛容の原理]] と表示・入力する
+         .str "で最も妥当な解釈を探しながら読むのが有益だと思う。ネイティブならミスは探そうとしなくてもそこにあるという感覚だが、それよりも重要で精緻な文意の復元タスクを行っているため、結果的にミスなどは印象に残りにくいとは思う。"]
     [.typically (fun x => ClearModel x ∧ Charitable x) (fun x => ¬ Sensitive x)]
 
 def doc : Doc :=
   [u_quora, u_thesis, u_beginner, u_elementary, u_intermediate, u_advanced1, u_advanced2, u_charity]
+
+def note : Note := { title := "言語能力とミスへの敏感さ", doc := doc }
 
 end LanguageAndMistakes
