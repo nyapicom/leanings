@@ -31,14 +31,28 @@ abbrev Thing := Concept
 
 /-! ## v2 で追加：本文をデータとして持つ -/
 
+/-- 関係が定義に含める律。閉包を作るときに使う -/
+structure Laws where
+  refl  : Bool := false
+  symm  : Bool := false
+  trans : Bool := false
+  deriving DecidableEq, Inhabited, Repr
+
+/-- 文どうしの関係の種類。プリセット（`Rel.*`）とユーザーの独自定義を同じ形で持つ -/
+structure RelKind where
+  name : String
+  laws : Laws := {}
+  deriving DecidableEq, Inhabited, Repr
+
 /-- 本文の断片：文字列か、文中のリンク（Obsidian の `[[…]]`）。
+`kind` がなければただの参照。あれば「この文 →（kind）→ リンク先」という関係も表す。
 リンク先は値ではなく名前（実際には自動採番の ID）で持つ。値で持つと、ノートどうしの
 相互リンク（A→B→A）が作れない（定義の循環・import の循環になる）。
-名前なので Lean はリンク先の存在を確かめない。存在確認は `LinkCheck.lean` で行う。
+名前なので Lean はリンク先の存在を確かめない。存在確認は全文書を集めた `Graph.lean` で行う。
 `alias` は `[[X|表示名]]` の表示名。なければリンク先のタイトルを表示する。 -/
 inductive Inline where
   | str (s : String)
-  | link (target : Lean.Name) (alias : Option String := none)
+  | link (target : Lean.Name) (kind : Option RelKind := none) (alias : Option String := none)
   deriving DecidableEq, Inhabited
 
 /-- 本文。文字列とリンクの列 -/
@@ -73,14 +87,90 @@ inductive Block : Type 1 where
   /-- 原文の一部（1文でも複数文でも、文の一部でもよい）と、それに対応づけた形式的な記述。
   対応は「近くに置く」のではなく、この入れ子で明示する -/
   | unit (text : Text) (formal : List Block)
+  /-- 文（参照できる単位）。`id` はエディタが自動採番する。ノートという単位はなく、
+  ノートの題は子を持つ文（根）にすぎない。`children` は箇条書きの入れ子（表示上の構造） -/
+  | sent (id : Lean.Name) (text : Text) (formal : List Block) (children : List Block)
+  /-- 文 `a` と文 `b` の間に関係 `r` があると筆者は考えている（記録） -/
+  | relate (r : RelKind) (a b : Lean.Name)
+  /-- 文 `id` をここに埋め込んで表示する（引用）。値ではなく名前で持つ -/
+  | embed (id : Lean.Name)
 
 abbrev Doc := List Block
 
-/-- ノート（Obsidian の1ファイルに当たる）。リンク先になる単位の1つ。
-本文のないノート（`doc := []`）は、まだ書かれていないリンク先（スタブ） -/
-structure Note : Type 1 where
-  title : String
-  doc : Doc := []
+/-! ## 文の ID・リンク・関係を文書から取り出す -/
+
+mutual
+/-- 文書中のすべての文の ID -/
+def Block.ids : Block → List Lean.Name
+  | .sent id _ f c => id :: (Block.idsList f ++ Block.idsList c)
+  | .unit _ f      => Block.idsList f
+  | _              => []
+def Block.idsList : List Block → List Lean.Name
+  | []      => []
+  | b :: bs => b.ids ++ Block.idsList bs
+end
+
+/-- 文中のリンク（リンク先と種類） -/
+def Text.links (t : Text) : List (Lean.Name × Option RelKind) :=
+  t.filterMap fun | .link n k _ => some (n, k) | _ => none
+
+mutual
+/-- 参照先（文中のリンク先と埋め込み先） -/
+def Block.targets : Block → List Lean.Name
+  | .sent _ t f c => (t.links.map (·.1)) ++ Block.targetsList f ++ Block.targetsList c
+  | .unit t f     => (t.links.map (·.1)) ++ Block.targetsList f
+  | .embed id     => [id]
+  | .relate _ a b => [a, b]
+  | _             => []
+def Block.targetsList : List Block → List Lean.Name
+  | []      => []
+  | b :: bs => b.targets ++ Block.targetsList bs
+end
+
+mutual
+/-- 記録された関係。`.relate` と、種類付きの文中リンク（その文 → リンク先） -/
+def Block.relations : Block → List (RelKind × Lean.Name × Lean.Name)
+  | .sent id t f c =>
+      (t.links.filterMap fun | (n, some k) => some (k, id, n) | _ => none)
+      ++ Block.relationsList f ++ Block.relationsList c
+  | .unit _ f     => Block.relationsList f
+  | .relate r a b => [(r, a, b)]
+  | _             => []
+def Block.relationsList : List Block → List (RelKind × Lean.Name × Lean.Name)
+  | []      => []
+  | b :: bs => b.relations ++ Block.relationsList bs
+end
+
+/-- 記録から作る関係。律は種類ごとの `laws` に従って閉包として含める（「独自関係は律を定義に含める」） -/
+inductive Related (rs : List (RelKind × Lean.Name × Lean.Name)) (r : RelKind) :
+    Lean.Name → Lean.Name → Prop where
+  | recorded {a b} : (r, a, b) ∈ rs → Related rs r a b
+  | refl (a) : r.laws.refl = true → Related rs r a a
+  | symm {a b} : r.laws.symm = true → Related rs r a b → Related rs r b a
+  | trans {a b c} : r.laws.trans = true → Related rs r a b → Related rs r b c → Related rs r a c
+
+/-- 律が入っている種類なら、Lean 標準の性質クラスが機械的に得られる -/
+theorem Related.isSymm {rs} {r : RelKind} (h : r.laws.symm = true) : Std.Symm (Related rs r) :=
+  ⟨fun _ _ => Related.symm h⟩
+theorem Related.isTrans {rs} {r : RelKind} (h : r.laws.trans = true) :
+    ∀ {a b c}, Related rs r a b → Related rs r b c → Related rs r a c :=
+  Related.trans h
+
+/-! プリセットの関係（暫定）。ユーザーの独自定義も同じ `RelKind` で作る -/
+namespace Rel
+def same      : RelKind := ⟨"同じと考えている", ⟨true, true, true⟩⟩
+def similar   : RelKind := ⟨"似ている", ⟨true, true, false⟩⟩
+/-- `a` は `b` を抽象化したもの（タグ・話題） -/
+def abstracts : RelKind := ⟨"抽象化", ⟨false, false, true⟩⟩
+/-- `a` は `b` の一部 -/
+def partOf    : RelKind := ⟨"一部", ⟨false, false, true⟩⟩
+/-- `a` は `b` の根拠 -/
+def reason    : RelKind := ⟨"根拠", {}⟩
+/-- `a` の出典は `b` -/
+def source    : RelKind := ⟨"出典", {}⟩
+/-- `a` は `b` から考えを改めたもの -/
+def revises   : RelKind := ⟨"考えを改めた", ⟨false, false, true⟩⟩
+end Rel
 
 /-! ## 「筆者が同じだと考えている」関係
 

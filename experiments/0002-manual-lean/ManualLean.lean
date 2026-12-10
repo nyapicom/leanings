@@ -7,5 +7,5 @@ import ManualLean.TeachingAndDoing
 import ManualLean.ReplyCost
 import ManualLean.DiaryExample
 import ManualLean.LanguageAndMistakes
-import ManualLean.Notes.CharityPrinciple
-import ManualLean.LinkCheck
+import ManualLean.CharityPrinciple
+import ManualLean.Graph

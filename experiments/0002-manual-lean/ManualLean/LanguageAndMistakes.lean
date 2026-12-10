@@ -25,7 +25,7 @@ def ClearModel (x : Thing) : Prop := Stmt s!"{x.name}は明確な正解像を持
 def Skims      (x : Thing) : Prop := Stmt s!"{x.name}はスキミングができる"
 /-- 述語の文にもリンクを含められる -/
 def Charitable (x : Thing) : Prop :=
-  Stmt [.str s!"{x.name}は", .link `CharityPrinciple.note, .str "で最も妥当な解釈を探しながら読んでいる"]
+  Stmt [.str s!"{x.name}は", .link `CharityPrinciple.root, .str "で最も妥当な解釈を探しながら読んでいる"]
 
 /-! ## 言及：Quora の問い -/
 
@@ -102,41 +102,50 @@ def records : Doc := [
 
 /-! ## 文書
 
-各段落（単位）は名前の付いた値。文書は単位の列。
-他の文書から段落を参照するときは `doc[1]` のような位置ではなく、この名前を使う。
-位置は段落を挿入・並べ替えると変わるが、名前は変わらない。 -/
+各文（`.sent`）は ID を持ち、どの文でもリンク・埋め込み・関係の対象にできる。
+位置（`doc[1]`）ではなく ID で参照するので、挿入・並べ替えで参照先はずれない。
+ID はエディタが自動採番する（ここでは読みやすさのため定義名と同じにしている）。 -/
 
 def u_quora : Block :=
-  .unit "Quoraに「知能が低い人ほど文章の誤字脱字が気になるって本当ですか？何故ですか？」という質問があったので、考えてみた。"
-    [.mentions "Quora" QuoraP]
+  .sent `LanguageAndMistakes.u_quora "Quoraに「知能が低い人ほど文章の誤字脱字が気になるって本当ですか？何故ですか？」という質問があったので、考えてみた。"
+    [.mentions "Quora" QuoraP] []
+
 def u_thesis : Block :=
-  .unit "自分の考えでは、文章の誤字や文法ミスなどがどのくらい気になるかは、知能というより言語能力に依存し、ミスへの敏感さは段階によって数回逆転する。"
-    [.claim Thesis, .proof _ @reverses]
+  .sent `LanguageAndMistakes.u_thesis "自分の考えでは、文章の誤字や文法ミスなどがどのくらい気になるかは、知能というより言語能力に依存し、ミスへの敏感さは段階によって数回逆転する。"
+    [.claim Thesis, .proof _ @reverses] []
+
 def u_beginner : Block :=
-  .unit "まず、その言語の初学者はミスに気付けない。辞書や教科書を片手に英語の文章を読む英語初学者は、そもそも正解像を持ってないため、原文にミスがあっても自分の言語理解の間違いと区別ができない。"
-    [.claim (∀ x, NoModel x → ¬ Sensitive x), .claim (NoModel beginner)]
+  .sent `LanguageAndMistakes.u_beginner "まず、その言語の初学者はミスに気付けない。辞書や教科書を片手に英語の文章を読む英語初学者は、そもそも正解像を持ってないため、原文にミスがあっても自分の言語理解の間違いと区別ができない。"
+    [.claim (∀ x, NoModel x → ¬ Sensitive x), .claim (NoModel beginner)] []
+
 def u_elementary : Block :=
-  .unit "次に、その言語の初級者はミスに敏感にならざるを得ない。大雑把な正解像は持っているが、まだスキミングは出来ず、１単語ずつゆっくりと読むしかできないため、原文にミスがあると解釈に手間取り、印象に残る。"
-    [.claim (∀ x, RoughModel x → ¬ Skims x → Sensitive x), .claim (RoughModel elementary ∧ ¬ Skims elementary)]
+  .sent `LanguageAndMistakes.u_elementary "次に、その言語の初級者はミスに敏感にならざるを得ない。大雑把な正解像は持っているが、まだスキミングは出来ず、１単語ずつゆっくりと読むしかできないため、原文にミスがあると解釈に手間取り、印象に残る。"
+    [.claim (∀ x, RoughModel x → ¬ Skims x → Sensitive x), .claim (RoughModel elementary ∧ ¬ Skims elementary)] []
+
 def u_intermediate : Block :=
-  .unit "中〜上級者はミスに鈍感になる。ある程度スキミングが出来るようになり、細かいニュアンスを飛ばして読むようになるので、そもそもあまりミスに気付かない。"
-    [.claim (∀ x, ¬ ClearModel x → Skims x → ¬ Sensitive x), .claim (¬ ClearModel intermediate ∧ Skims intermediate)]
+  .sent `LanguageAndMistakes.u_intermediate "中〜上級者はミスに鈍感になる。ある程度スキミングが出来るようになり、細かいニュアンスを飛ばして読むようになるので、そもそもあまりミスに気付かない。"
+    [.claim (∀ x, ¬ ClearModel x → Skims x → ¬ Sensitive x), .claim (¬ ClearModel intermediate ∧ Skims intermediate)] []
+
 def u_advanced1 : Block :=
-  .unit "それより上達すると逆にミスに敏感になる。①この段階の読者は明確な正解像を持っており、スキミングだろうが追加の労力なしにミスが分かるようになっているのと、"
-    [.claim (∀ x, ClearModel x → Screening x → Sensitive x), .claim (ClearModel advanced)]
+  .sent `LanguageAndMistakes.u_advanced1 "それより上達すると逆にミスに敏感になる。①この段階の読者は明確な正解像を持っており、スキミングだろうが追加の労力なしにミスが分かるようになっているのと、"
+    [.claim (∀ x, ClearModel x → Screening x → Sensitive x), .claim (ClearModel advanced)] []
+
 def u_advanced2 : Block :=
-  .unit "②既に大量の文章を習慣的・選択的に読むようになっていることと、③一読して気付けるレベルのミスを残してるような筆者は推敲の習慣がなく、その文章は読む価値が低いだろうことから、読み進めるべきかの判断のために逆にミスに敏感になる。"
+  .sent `LanguageAndMistakes.u_advanced2 "②既に大量の文章を習慣的・選択的に読むようになっていることと、③一読して気付けるレベルのミスを残してるような筆者は推敲の習慣がなく、その文章は読む価値が低いだろうことから、読み進めるべきかの判断のために逆にミスに敏感になる。"
     [.claim (Screening advanced), .typically HasVisibleMistakes LowValue,
-     .reason (∀ x, ClearModel x → Screening x → Sensitive x) "③ミスは読む価値の代理指標なので、価値を判断したいならミスに敏感になる"]
+     .reason (∀ x, ClearModel x → Screening x → Sensitive x) "③ミスは読む価値の代理指標なので、価値を判断したいならミスに敏感になる"] []
+
 def u_charity : Block :=
-  .unit [.str "それとは別に、読む価値があると何らかの（外部の）手段で確定した文章については、",
-         .link `CharityPrinciple.note,  -- エディタでは [[寛容の原理]] と表示・入力する
+  .sent `LanguageAndMistakes.u_charity [.str "それとは別に、読む価値があると何らかの（外部の）手段で確定した文章については、",
+         .link `CharityPrinciple.root,  -- エディタでは [[寛容の原理]] と表示・入力する
          .str "で最も妥当な解釈を探しながら読むのが有益だと思う。ネイティブならミスは探そうとしなくてもそこにあるという感覚だが、それよりも重要で精緻な文意の復元タスクを行っているため、結果的にミスなどは印象に残りにくいとは思う。"]
-    [.typically (fun x => ClearModel x ∧ Charitable x) (fun x => ¬ Sensitive x)]
+    [.typically (fun x => ClearModel x ∧ Charitable x) (fun x => ¬ Sensitive x)] []
 
-def doc : Doc :=
-  [u_quora, u_thesis, u_beginner, u_elementary, u_intermediate, u_advanced1, u_advanced2, u_charity]
+/-- ノートという単位はない。題は子を持つ文（根）にすぎず、他の文と同じく参照できる -/
+def doc : Doc := [
+  .sent `LanguageAndMistakes.root "言語能力とミスへの敏感さ" []
+    [u_quora, u_thesis, u_beginner, u_elementary, u_intermediate, u_advanced1, u_advanced2, u_charity]
+]
 
-def note : Note := { title := "言語能力とミスへの敏感さ", doc := doc }
 
 end LanguageAndMistakes
