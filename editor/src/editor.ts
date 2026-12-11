@@ -2,11 +2,11 @@
 // 文書は1つの箇条書き。箇条書きの項目が文で、入れ子が文の親子（ノートという単位はない）。
 import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
-import { newId, parsePieces, piecesToText, type Outline, type Piece, type Sentence } from './model'
+import { newId, parsePieces, piecesToText, type ArrowJson, type Outline, type Piece, type Sentence } from './model'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -47,6 +47,37 @@ export const SentenceItem = ListItem.extend({
   },
   addProseMirrorPlugins() {
     return [idsAndLabels()]
+  },
+})
+
+/**
+ * 空の文（子なし）で Backspace を押したら、その文を消して前の文の末尾へ移る。
+ * 既定（ListKeymap）は空の子を親の階層へ持ち上げるだけで、空行が残る。
+ */
+export const EmptySentenceBackspace = Extension.create({
+  name: 'emptySentenceBackspace',
+  priority: 1000, // ListKeymap より先に
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { state, view } = this.editor
+        const sel = state.selection
+        if (!sel.empty) return false
+        const $from = sel.$from
+        if ($from.parent.type.name !== 'paragraph' || $from.parent.content.size !== 0) return false
+        const d = $from.depth - 1
+        const item = $from.node(d)
+        if (item?.type.name !== 'listItem' || item.childCount !== 1) return false
+        const list = $from.node(d - 1)
+        if (d - 1 === 1 && list.childCount === 1) return false // 文書に文が1つだけなら残す
+        // 兄弟がいなければ、入れ子の箇条書きごと消す
+        const [from, to] = list.childCount === 1 ? [$from.before(d - 1), $from.after(d - 1)] : [$from.before(d), $from.after(d)]
+        const tr = state.tr.delete(from, to)
+        tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size)), -1))
+        view.dispatch(tr.scrollIntoView())
+        return true
+      },
+    }
   },
 })
 
@@ -185,6 +216,84 @@ export const Status = Extension.create({
     ]
   },
 })
+
+/**
+ * 文の左の記号で、親や兄弟との関係を示す（矢印の代わり）。
+ * - ∵：親の根拠（親の ⇐ にこの文がある）
+ * - ∴：子以外の文から導かれる（前に置いた前提などから）
+ * 根拠は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
+ */
+export const relationsKey = new PluginKey<ArrowJson[]>('relations')
+
+export const Relations = Extension.create({
+  name: 'relations',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<ArrowJson[]>({
+        key: relationsKey,
+        state: {
+          init: () => [],
+          apply: (tr, v) => tr.getMeta(relationsKey) ?? v,
+        },
+        props: {
+          decorations(state) {
+            const proofs = relationsKey.getState(state) ?? []
+            const follows = (n: PMNode) => new Set<string>(n.attrs.froms ?? [])
+            const proved = (n: PMNode) => new Set(proofs.filter((a) => a.dst === n.attrs.id).map((a) => a.src))
+            const decos: Decoration[] = []
+            const walk = (list: PMNode, listPos: number, parent: PMNode | null) => {
+              list.forEach((item, offset) => {
+                const pos = listPos + 1 + offset
+                const id = item.attrs.id
+                const children = new Set<string>()
+                item.forEach((c) => {
+                  if (c.type.name === 'bulletList') c.forEach((g) => void children.add(g.attrs.id))
+                })
+                let cls: string | null = null
+                if (parent && follows(parent).has(id)) cls = 'rel-because'
+                else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof'
+                else if ([...follows(item)].some((f) => !children.has(f))) cls = 'rel-therefore'
+                else if ([...proved(item)].some((f) => !children.has(f))) cls = 'rel-therefore via-proof'
+                if (cls) decos.push(Decoration.node(pos, pos + item.nodeSize, { class: cls }))
+                item.forEach((c, off) => {
+                  if (c.type.name === 'bulletList') walk(c, pos + 1 + off, item)
+                })
+              })
+            }
+            const top = state.doc.firstChild
+            if (top) walk(top, 0, null)
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})
+
+/**
+ * 前提を後から足したとき、前提が同じ階層で後ろにあれば、根拠を持つ文の直前へ移す
+ * （前提 → 定理 → 証明（子）の順に並べる）。移したら true
+ */
+export function movePremiseBefore(editor: Editor, theoremPos: number, premiseId: string): boolean {
+  const { state } = editor
+  const $t = state.doc.resolve(theoremPos)
+  const list = $t.parent
+  if (list.type.name !== 'bulletList') return false
+  let premPos = -1
+  let prem: PMNode | null = null
+  list.forEach((n, off) => {
+    const p = $t.start() + off
+    if (n.attrs.id === premiseId && p > theoremPos) {
+      premPos = p
+      prem = n
+    }
+  })
+  if (!prem || premPos < 0) return false
+  const node = prem as PMNode
+  const tr = state.tr.delete(premPos, premPos + node.nodeSize).insert(theoremPos, node)
+  editor.view.dispatch(tr)
+  return true
+}
 
 type SuggestItem = { id?: string; label: string; create?: string }
 

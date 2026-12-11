@@ -31,23 +31,20 @@ header { display: flex; gap: 16px; align-items: baseline; padding: 8px 16px; bor
 header .path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 header .status { color: var(--muted); font-size: 12px; }
 main { flex: 1; display: flex; min-height: 0; }
-.editor-wrap { position: relative; flex: 1; overflow: auto; padding: 24px 180px 80px 24px; }
+.editor-wrap { position: relative; flex: 1; overflow: auto; padding: 24px 48px 80px 24px; }
 .editor .ProseMirror { outline: none; line-height: 1.7; }
 .editor ul { padding-left: 22px; margin: 0; }
 .editor li > p { margin: 2px 0; }
 .editor li::marker { color: var(--muted); }
 .editor li[data-claimed="true"] > p { font-weight: 600; }
 .editor li[data-claimed="true"]::marker { content: "⊢ "; color: var(--follows); }
+.editor li.rel-because::marker { content: "∵ "; color: var(--follows); }
+.editor li.rel-therefore::marker { content: "∴ "; color: var(--follows); }
+.editor li.via-proof::marker { color: var(--proof); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
 .lean-link::before { content: "[["; opacity: .4; }
 .lean-link::after { content: "]]"; opacity: .4; }
-svg.arrows { position: absolute; top: 0; left: 0; pointer-events: none; }
-.arrow { fill: none; stroke-width: 1.6; }
-.arrow.follows { stroke: var(--follows); }
-.arrow.proof { stroke: var(--proof); stroke-dasharray: 4 3; }
-.head-follows { fill: var(--follows); }
-.head-proof { fill: var(--proof); }
 aside { width: 320px; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 16px; overflow: auto; font-size: 13px; }
 aside h3 { font-size: 12px; color: var(--muted); margin: 16px 0 6px; }
 aside section:first-child h3 { margin-top: 0; }

@@ -33,6 +33,8 @@
 
 ## 守ること
 
+- 会話はこまめに `/clear` される。作業を始める前に `docs/progress.md` を読み、区切り（1つの依頼を終えたとき）ごとに更新してコミットする。
+
 - 意思決定をしたら ADR を追加し、上の索引にも1行追加する。ADR を置き換えたら、索引の状態も更新する。
 - Lean では axiom と `sorry` を原則使わない（ADR 0002）。
   - 人間の推論は記録（データ。例：`.typically`、`.wants`）として表す。
@@ -44,6 +46,7 @@
 - `docs/concept/`: コンセプトのメモ（`init.md` は最初の構想と「決めること」のチェックリスト）
 - `samples/`: 実験に使う既存のメモ（Obsidian 形式）
 - `docs/adr/`: 意思決定の記録
+- `docs/progress.md`: 作業の引き継ぎ（いまの状態と次にやること）
 - `experiments/`: 実験の成果物（0002 は終了）
 - `lean/`: Leanings の Lean ライブラリ（データモデル、1文1コマンドの構文、エディタ向け RPC）と文書（`Docs/`）
 - `editor/`: エディタ（Tauri 2 ＋ React ＋ TipTap）。起動方法は `editor/README.md`

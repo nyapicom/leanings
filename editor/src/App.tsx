@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
 import { LeanClient, type Diagnostic } from './lsp'
-import { outlineFromLean, outlineToLean, type ArrowJson, type DocJson, type Outline, type SentenceJson } from './model'
+import { outlineFromLean, outlineToLean, type DocJson, type Outline, type SentenceJson } from './model'
 import {
   Doc,
+  EmptySentenceBackspace,
   LeanLink,
   LinkSuggest,
   SentenceItem,
   Status,
   allSentences,
   currentItem,
+  Relations,
   editorContentFromOutline,
+  movePremiseBefore,
   outlineFromEditor,
+  relationsKey,
   statusKey,
 } from './editor'
 
@@ -30,11 +34,10 @@ export default function App() {
   const timer = useRef<number | undefined>(undefined)
   const sentencesRef = useRef<SentenceJson[]>([])
   const [status, setStatus] = useState('起動中…')
-  const [arrows, setArrows] = useState<ArrowJson[]>([])
   const [problems, setProblems] = useState<string[]>([])
   const [diags, setDiags] = useState<Diagnostic[]>([])
   const [selected, setSelected] = useState<Selected>(null)
-  const [tick, setTick] = useState(0)
+  const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
 
   const editor = useEditor({
@@ -45,6 +48,8 @@ export default function App() {
       LeanLink,
       LinkSuggest,
       Status,
+      Relations,
+      EmptySentenceBackspace,
     ],
     content: { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] },
     onUpdate: () => {
@@ -66,7 +71,6 @@ export default function App() {
     (doc: DocJson, ds: Diagnostic[]) => {
       lastDoc.current = doc
       sentencesRef.current = doc.sentences
-      setArrows(doc.arrows)
       setProblems(doc.problems)
       if (!editor) return
       // エラーを文に結びつける（エラーの行を含む文）
@@ -76,7 +80,9 @@ export default function App() {
         const s = doc.sentences.find((s) => s.range.start.line <= d.range.start.line && d.range.start.line <= s.range.end.line)
         if (s) errors[s.id] = (errors[s.id] ? errors[s.id] + '\n' : '') + d.message
       }
-      editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors))
+      editor.view.dispatch(
+        editor.state.tr.setMeta(statusKey, errors).setMeta(relationsKey, doc.arrows.filter((a) => a.kind === 'proof')),
+      )
     },
     [editor],
   )
@@ -152,6 +158,13 @@ export default function App() {
     updateSelected(editor)
   }
 
+  /** 根拠を足す。前提が同じ階層の後ろにあれば、根拠を持つ文の前へ移す */
+  const addPremise = (id: string) => {
+    if (!editor || !selected) return
+    setAttrs({ froms: [...selected.froms, id] })
+    if (movePremiseBefore(editor, selected.pos, id)) updateSelected(editor)
+  }
+
   const sentences = editor ? allSentences(editor) : []
   const labelOf = (id: string) => sentences.find((s) => s.id === id)?.label || id
   const otherDiags = diags.filter((d) => d.severity === 1)
@@ -164,7 +177,9 @@ export default function App() {
         <span className="status">{status}</span>
       </header>
       <main>
-        <EditorWithArrows editor={editor} arrows={arrows} tick={tick} />
+        <div className="editor-wrap">
+          <EditorContent editor={editor} className="editor" />
+        </div>
         <aside>
           <section>
             <h3>選択中の文</h3>
@@ -185,7 +200,7 @@ export default function App() {
                   ))}
                   <select
                     value=""
-                    onChange={(e) => e.target.value && setAttrs({ froms: [...selected.froms, e.target.value] })}
+                    onChange={(e) => e.target.value && addPremise(e.target.value)}
                   >
                     <option value="">根拠を追加…</option>
                     {sentences
@@ -224,67 +239,6 @@ export default function App() {
           </section>
         </aside>
       </main>
-    </div>
-  )
-}
-
-/** エディタと、その右側に重ねた矢印 */
-function EditorWithArrows({ editor, arrows, tick }: { editor: Editor | null; arrows: ArrowJson[]; tick: number }) {
-  const wrap = useRef<HTMLDivElement>(null)
-  const [paths, setPaths] = useState<{ d: string; kind: string; key: string }[]>([])
-  const [size, setSize] = useState({ w: 0, h: 0 })
-
-  const layout = useCallback(() => {
-    const w = wrap.current
-    if (!w) return
-    const box = w.getBoundingClientRect()
-    const yOf = (id: string) => {
-      const p = w.querySelector(`li[data-id="${id}"] > p`)
-      if (!p) return null
-      const r = p.getBoundingClientRect()
-      return r.top - box.top + w.scrollTop + r.height / 2
-    }
-    const x = box.width - 24
-    // 同じ2文の間の矢印は1本にまとめる（follows を優先）
-    const uniq = new Map<string, ArrowJson>()
-    for (const a of arrows) if (!uniq.has(a.src + '>' + a.dst) || a.kind === 'follows') uniq.set(a.src + '>' + a.dst, a)
-    const out: { d: string; kind: string; key: string }[] = []
-    for (const a of uniq.values()) {
-      const y1 = yOf(a.src)
-      const y2 = yOf(a.dst)
-      if (y1 === null || y2 === null) continue
-      const bulge = Math.min(140, 24 + Math.abs(y2 - y1) * 0.25)
-      out.push({ d: `M ${x - 8} ${y1} C ${x + bulge - 40} ${y1}, ${x + bulge - 40} ${y2}, ${x - 8} ${y2}`, kind: a.kind, key: a.src + '>' + a.dst })
-    }
-    setPaths(out)
-    setSize({ w: box.width, h: w.scrollHeight })
-  }, [arrows])
-
-  useLayoutEffect(() => {
-    layout()
-  }, [layout, tick, editor])
-
-  useEffect(() => {
-    window.addEventListener('resize', layout)
-    return () => window.removeEventListener('resize', layout)
-  }, [layout])
-
-  return (
-    <div className="editor-wrap" ref={wrap}>
-      <EditorContent editor={editor} className="editor" />
-      <svg className="arrows" width={size.w} height={size.h}>
-        <defs>
-          <marker id="head-follows" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" className="head-follows" />
-          </marker>
-          <marker id="head-proof" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" className="head-proof" />
-          </marker>
-        </defs>
-        {paths.map((p) => (
-          <path key={p.key} d={p.d} className={`arrow ${p.kind}`} markerEnd={`url(#head-${p.kind})`} />
-        ))}
-      </svg>
     </div>
   )
 }
