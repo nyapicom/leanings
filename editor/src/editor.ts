@@ -81,6 +81,51 @@ export const EmptySentenceBackspace = Extension.create({
   },
 })
 
+/**
+ * Enter で文を分けるときの調整。既定（splitListItem）は子を後ろ半分の新しい文へ渡すので、
+ * 子を持つ文の末尾で Enter を押すと、元の文が子（前提）を失い、子が新しい文の下へ移ってしまう。
+ * - 子を持つ文で Enter：カーソルより後ろを、最初の子として新しい文にする（子は元の文に残る）
+ * - 空でない文の先頭で Enter：前に空の文を足す（ID・主張・前提は元の文に残る）
+ */
+export const SentenceEnter = Extension.create({
+  name: 'sentenceEnter',
+  priority: 1000, // ListKeymap・ListItem より先に
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => {
+        const { state, view } = this.editor
+        const sel = state.selection
+        if (!sel.empty) return false
+        const $from = sel.$from
+        const para = $from.parent
+        if (para.type.name !== 'paragraph') return false
+        const d = $from.depth - 1
+        const item = $from.node(d)
+        if (item?.type.name !== 'listItem' || $from.index(d) !== 0) return false
+        const itemPos = $from.before(d)
+        const { listItem, paragraph } = state.schema.nodes
+        if ($from.parentOffset === 0 && para.content.size > 0) {
+          const tr = state.tr.insert(itemPos, listItem.create(null, paragraph.create()))
+          view.dispatch(tr.scrollIntoView())
+          return true
+        }
+        let subPos = -1
+        item.forEach((c, off) => {
+          if (c.type.name === 'bulletList') subPos = itemPos + 1 + off
+        })
+        if (subPos < 0) return false
+        const rest = para.content.cut($from.parentOffset)
+        const tr = state.tr.delete($from.pos, $from.end())
+        const at = tr.mapping.map(subPos) + 1
+        tr.insert(at, listItem.create(null, paragraph.create(null, rest)))
+        tr.setSelection(TextSelection.create(tr.doc, at + 2))
+        view.dispatch(tr.scrollIntoView())
+        return true
+      },
+    }
+  },
+})
+
 /** 文中のリンク `[[ID|表示名]]`。表示は表示名、なければリンク先の文の本文 */
 export const LeanLink = Node.create({
   name: 'leanLink',

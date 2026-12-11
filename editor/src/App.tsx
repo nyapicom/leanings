@@ -7,6 +7,7 @@ import { outlineFromLean, outlineToLean, type DocJson, type Outline, type Senten
 import {
   Doc,
   EmptySentenceBackspace,
+  SentenceEnter,
   LeanLink,
   LinkSuggest,
   SentenceItem,
@@ -50,6 +51,7 @@ export default function App() {
       Status,
       Relations,
       EmptySentenceBackspace,
+      SentenceEnter,
     ],
     content: { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] },
     onUpdate: () => {
