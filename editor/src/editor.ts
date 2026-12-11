@@ -25,8 +25,17 @@ export const SentenceItem = ListItem.extend({
         parseHTML: (el) => el.getAttribute('data-claimed') === 'true',
         renderHTML: (a) => (a.claimed ? { 'data-claimed': 'true' } : {}),
       },
-      froms: { default: [], rendered: false },
-      supports: { default: false, rendered: false },
+      // DOM にも書き出す。入力（日本語の変換など）で ProseMirror が DOM を読み直しても消えないように
+      froms: {
+        default: [],
+        parseHTML: (el) => (el.getAttribute('data-froms') ?? '').split(' ').filter(Boolean),
+        renderHTML: (a) => (a.froms?.length ? { 'data-froms': a.froms.join(' ') } : {}),
+      },
+      supports: {
+        default: false,
+        parseHTML: (el) => el.getAttribute('data-supports') === 'true',
+        renderHTML: (a) => (a.supports ? { 'data-supports': 'true' } : {}),
+      },
     }
   },
   addKeyboardShortcuts() {

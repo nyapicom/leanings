@@ -72,6 +72,9 @@ export default function App() {
     onSelectionUpdate: ({ editor }) => updateSelected(editor),
   })
 
+  // 開発時はブラウザから操作して確かめられるように
+  if (import.meta.env.DEV && editor) (window as unknown as { editor: Editor }).editor = editor
+
   const updateSelected = (ed: Editor) => {
     const it = currentItem(ed)
     if (!it) return setSelected(null)
@@ -178,6 +181,15 @@ export default function App() {
     updateSelected(editor)
   }
 
+  /**
+   * 右の欄で操作したら、編集中の文へフォーカスを戻す。選択欄にフォーカスが残ると、
+   * 打った文字で選択肢が選ばれて関係が変わってしまう（WKWebView）
+   */
+  const backToEditor = (el?: EventTarget | null) => {
+    if (el instanceof HTMLElement) el.blur()
+    editor?.commands.focus()
+  }
+
   /** 前提を足し、その文を子へ移す */
   const addPremise = (id: string) => {
     if (!editor || !selected) return
@@ -207,7 +219,10 @@ export default function App() {
               <>
                 <div className="muted">ID: {selected.id}</div>
                 <label>
-                  <input type="checkbox" checked={selected.claimed} onChange={(e) => setAttrs({ claimed: e.target.checked })} />
+                  <input type="checkbox" checked={selected.claimed} onChange={(e) => {
+                      setAttrs({ claimed: e.target.checked })
+                      backToEditor(e.target)
+                    }} />
                   主張する（⌘Enter）
                 </label>
                 {selected.parent && (
@@ -219,6 +234,7 @@ export default function App() {
                         if (!editor) return
                         setParentRelation(editor, selected.pos, e.target.value as ParentRelation)
                         updateSelected(editor)
+                        backToEditor(e.target)
                       }}
                     >
                       {(Object.keys(parentRelationLabels) as ParentRelation[]).map((k) => (
@@ -234,12 +250,22 @@ export default function App() {
                   {selected.froms.map((f) => (
                     <div key={f} className="from">
                       <span>{labelOf(f)}</span>
-                      <button onClick={() => setAttrs({ froms: selected.froms.filter((x) => x !== f) })}>×</button>
+                      <button
+                        onClick={(e) => {
+                          setAttrs({ froms: selected.froms.filter((x) => x !== f) })
+                          backToEditor(e.currentTarget)
+                        }}
+                      >
+                        ×
+                      </button>
                     </div>
                   ))}
                   <select
                     value=""
-                    onChange={(e) => e.target.value && addPremise(e.target.value)}
+                    onChange={(e) => {
+                      if (e.target.value) addPremise(e.target.value)
+                      backToEditor(e.target)
+                    }}
                   >
                     <option value="">前提を追加…</option>
                     {sentences
