@@ -55,7 +55,7 @@ def thinkingLevels : List Thing := [underthink, moderate, overthink]
 def Expands (x : Thing) : Prop := Stmt s!"{x.name}だと世界は広がる"
 
 /-- 両端が悪く、間が良い。間が良いことは本文に明示されていないが、
-「判断を打ち切って行動することもある」から筆者が引き受けていると読んだ -/
+「判断を打ち切って行動することもある」から筆者が引き受けていると読んだ（筆者に確認済み） -/
 theorem golden (h1 : ¬ Expands underthink) (h2 : Expands moderate) (h3 : ¬ Expands overthink) :
     GoldenMean thinkingLevels Expands :=
   ⟨underthink, moderate, overthink, ⟨0, 1, rfl, rfl, by decide⟩, ⟨1, 2, rfl, rfl, by decide⟩, h1, h2, h3⟩
@@ -128,7 +128,7 @@ def doc : Doc := [
              .conjecture (Stmt "ビュリダンのロバは解像度が上がれば避けられる")] [],
           .sent `GreatestDesire.s_balance "考えすぎても行動できなくて世界は広がらないし、考えなさ過ぎても世界は広がらない。"
             [.claim (¬ Expands overthink), .claim (¬ Expands underthink),
-             .claim (Expands moderate),  -- 暗黙（上の golden の注）
+             .claim (Expands moderate),  -- 本文には明示されていない（筆者に確認済み）
              .claim (GoldenMean thinkingLevels Expands), .proof _ @golden] []
         ],
         .sent `GreatestDesire.s_ask "人に聞くこともある。「その人に聞いたら視界がひらけるかもしれない」という自分のモデルを信じて聞くことになる。AIに意見を聞くこともある。"
