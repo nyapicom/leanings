@@ -67,8 +67,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.via-proof::before { color: var(--proof); }
 /* 形式化された文（ADR 0011） */
 /* 状態の欄：本文の前に幅を決めて置き、行によって本文の位置がずれないようにする */
-.editor li > p::before { content: ""; display: inline-block; width: 1.2em; color: var(--proof); font-size: 0.85em; user-select: none; }
-.editor li[data-formal] > p::before { content: "✓"; }
+/* 未形式化は薄い ○、形式化済みは ✓（ADR 0011） */
+.editor li > p::before { content: "○"; display: inline-block; width: 1.2em; color: var(--line); font-size: 0.85em; user-select: none; }
+.editor li[data-formal] > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
