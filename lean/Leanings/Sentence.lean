@@ -7,11 +7,14 @@ import Leanings.Basic
 ```
 sentence s_7f3a9c "最大の欲求：世界の全貌を認識したい"
 sentence s_1b2c3d in s_7f3a9c "食器は[[s_aa11bb|耐久財]]" ⊢ ⇐ s_x s_y
+sentence s_4e5f6a in s_7f3a9c "うちの食器は1位以外捨てても困らなかった" +
 ```
 
 - `sentence <ID>` で文を1つ宣言する。ID はエディタが自動採番する。
 - `in <ID>` は親の文。なければ根（ノートの題に当たる）。
 - 本文は文字列。`[[ID]]`・`[[ID|表示名]]` がリンク。
+- `+` はこの文が親を裏付けること（帰納・類推。ADR 0006）。導きはしないので `→` にはしない。
+  記録として残すだけで、閉包にも矛盾の検出にも入れない。親がなければエラー。
 - `⊢` は筆者がこの文を主張していること。
 - `⇐ A B …` は「A かつ B … ならばこの文」を筆者が引き受けていること（Lean の `→`）。
   前提の文は後ろに書かれていてもよい（結論を先に書くため）。前提の存在確認は RPC で行う。
@@ -33,6 +36,8 @@ structure SentenceEntry where
   text     : String
   claimed  : Bool
   froms    : Array Name
+  /-- 親を裏付ける（`+`） -/
+  supports : Bool := false
   startPos : Nat
   stopPos  : Nat
   deriving Inhabited, Repr
@@ -63,21 +68,23 @@ def parseText (s : String) : Text :=
       | [] => []
 
 syntax (name := sentenceCmd)
-  "sentence " ident (" in " ident)? str (" ⊢")? (" ⇐" (ppSpace ident)+)? : command
+  "sentence " ident (" in " ident)? str (" +")? (" ⊢")? (" ⇐" (ppSpace ident)+)? : command
 
 @[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
   let id := stx[1]
   -- 省略可能な並び（`(" in " ident)?`）は、あれば2要素・なければ0要素の node になる
   let parent := if stx[2].getNumArgs == 2 then some stx[2][1].getId else none
   let some text := stx[3].isStrLit? | throwErrorAt stx[3] "本文は文字列で書く"
-  let isClaimed := stx[4].getOptional?.isSome
-  let froms := if stx[5].getNumArgs == 2 then stx[5][1].getArgs.map (·.getId) else #[]
+  let supports := stx[4].getOptional?.isSome
+  if supports && parent.isNone then throwErrorAt stx[4] "裏付け（+）は親のある文にだけ書ける"
+  let isClaimed := stx[5].getOptional?.isSome
+  let froms := if stx[6].getNumArgs == 2 then stx[6][1].getArgs.map (·.getId) else #[]
   let idStx : Ident := ⟨id⟩
   let textStx : StrLit := ⟨stx[3]⟩
   elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => sentenceExt.addEntry env {
-    id := id.getId, parent, text, claimed := isClaimed, froms
+    id := id.getId, parent, text, claimed := isClaimed, froms, supports
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 end Leanings

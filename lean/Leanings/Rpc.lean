@@ -17,10 +17,12 @@ structure SentenceJson where
   text     : String
   claimed  : Bool
   froms    : Array String
+  supports : Bool
   range    : Lsp.Range
   deriving ToJson, FromJson
 
-/-- 文の間の矢印。`kind` は `follows`（文に書いた「⇐」）か `proof`（ユーザーが書いた定理） -/
+/-- 文の間の矢印。`kind` は `follows`（文に書いた「⇐」）・`proof`（ユーザーが書いた定理）・
+`supports`（裏付け `+`。導かない） -/
 structure ArrowJson where
   src  : String
   dst  : String
@@ -65,6 +67,11 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
         arrows := arrows.push { src := f.toString, dst := e.id.toString, kind := "follows" }
       else
         problems := problems.push s!"{e.id} の前提 {f} がない"
+  -- 裏付け（`+`）：子から親へ
+  for e in entries do
+    if e.supports then
+      if let some p := e.parent then
+        arrows := arrows.push { src := e.id.toString, dst := p.toString, kind := "supports" }
   -- ユーザーが書いた定理：前提と結論が文の定数なら矢印にする
   for (n, ci) in env.constants.map₂.toList do
     if let .thmInfo _ := ci then
@@ -79,7 +86,8 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let sentences := entries.map fun e =>
     let r : Lsp.Range := ⟨text.utf8PosToLspPos ⟨e.startPos⟩, text.utf8PosToLspPos ⟨e.stopPos⟩⟩
     { id := e.id.toString, parent := e.parent.map (·.toString), text := e.text
-      claimed := e.claimed, froms := e.froms.map (·.toString), range := r : SentenceJson }
+      claimed := e.claimed, froms := e.froms.map (·.toString)
+      supports := e.supports, range := r : SentenceJson }
   return { sentences, arrows, problems }
 
 @[server_rpc_method]

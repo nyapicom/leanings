@@ -17,6 +17,10 @@ import {
   Relations,
   editorContentFromOutline,
   movePremiseUnder,
+  parentRelation,
+  parentRelationLabels,
+  setParentRelation,
+  type ParentRelation,
   outlineFromEditor,
   relationsKey,
   statusKey,
@@ -24,7 +28,13 @@ import {
 
 const DEBOUNCE_MS = 400
 
-type Selected = { pos: number; id: string; claimed: boolean; froms: string[] } | null
+type Selected = {
+  pos: number
+  id: string
+  claimed: boolean
+  froms: string[]
+  parent: { id: string; kind: ParentRelation } | null
+} | null
 
 export default function App() {
   const lean = useRef(new LeanClient())
@@ -64,7 +74,15 @@ export default function App() {
 
   const updateSelected = (ed: Editor) => {
     const it = currentItem(ed)
-    setSelected(it ? { pos: it.pos, id: it.node.attrs.id, claimed: it.node.attrs.claimed, froms: it.node.attrs.froms } : null)
+    if (!it) return setSelected(null)
+    const rel = parentRelation(ed.state.doc, it.pos)
+    setSelected({
+      pos: it.pos,
+      id: it.node.attrs.id,
+      claimed: it.node.attrs.claimed,
+      froms: it.node.attrs.froms,
+      parent: rel && { id: rel.id, kind: rel.kind },
+    })
   }
 
   /** Lean の結果を画面に反映する */
@@ -192,6 +210,25 @@ export default function App() {
                   <input type="checkbox" checked={selected.claimed} onChange={(e) => setAttrs({ claimed: e.target.checked })} />
                   主張する（⌘Enter）
                 </label>
+                {selected.parent && (
+                  <div className="froms">
+                    <div>親「{labelOf(selected.parent.id)}」との関係</div>
+                    <select
+                      value={selected.parent.kind}
+                      onChange={(e) => {
+                        if (!editor) return
+                        setParentRelation(editor, selected.pos, e.target.value as ParentRelation)
+                        updateSelected(editor)
+                      }}
+                    >
+                      {(Object.keys(parentRelationLabels) as ParentRelation[]).map((k) => (
+                        <option key={k} value={k}>
+                          {parentRelationLabels[k]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="froms">
                   <div>この文の前提（これらが成り立つならこの文が成り立つ）</div>
                   {selected.froms.map((f) => (

@@ -26,6 +26,7 @@ export const SentenceItem = ListItem.extend({
         renderHTML: (a) => (a.claimed ? { 'data-claimed': 'true' } : {}),
       },
       froms: { default: [], rendered: false },
+      supports: { default: false, rendered: false },
     }
   },
   addKeyboardShortcuts() {
@@ -206,7 +207,7 @@ function idsAndLabels() {
         if (!id || seen.has(id)) {
           const fresh = newId()
           seen.add(fresh)
-          tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: fresh, claimed: false, froms: [] })
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: fresh, claimed: false, froms: [], supports: false })
           changed = true
         } else seen.add(id)
         return true
@@ -265,7 +266,9 @@ export const Status = Extension.create({
 /**
  * 文の左の記号で、親や兄弟との関係を示す（矢印の代わり）。
  * - ∵：親の前提（親の ⇐ にこの文がある）
- * - ∴：子以外の文から導かれる（前に置いた前提などから）
+ * - ∴：子以外の文から導かれる（親からの当てはめ、前に置いた前提などから）
+ * - +：親を裏付ける（帰納・類推。導かない）
+ * - 記号なし：例示など（論理の役割はない）
  * 前提は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
  */
 export const relationsKey = new PluginKey<ArrowJson[]>('relations')
@@ -297,6 +300,7 @@ export const Relations = Extension.create({
                 let cls: string | null = null
                 if (parent && follows(parent).has(id)) cls = 'rel-because'
                 else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof'
+                else if (parent && item.attrs.supports) cls = 'rel-supports'
                 else if ([...follows(item)].some((f) => !children.has(f))) cls = 'rel-therefore'
                 else if ([...proved(item)].some((f) => !children.has(f))) cls = 'rel-therefore via-proof'
                 if (cls) decos.push(Decoration.node(pos, pos + item.nodeSize, { class: cls }))
@@ -329,14 +333,20 @@ export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseI
     return premPos < 0
   })
   if (premPos < 0) return false
-  const prem = state.doc.nodeAt(premPos)!
+  const found = state.doc.nodeAt(premPos)!
+  // 前提になったので、前の親への裏付けは外す
+  const prem = found.type.create({ ...found.attrs, supports: false }, found.content, found.marks)
   if (premPos <= conclusionPos && conclusionPos < premPos + prem.nodeSize) return false // 祖先
   const $p = state.doc.resolve(premPos)
-  if ($p.depth >= 2 && $p.before($p.depth - 1) === conclusionPos) return false // すでに子
+  if ($p.depth >= 2 && $p.before($p.depth - 1) === conclusionPos) {
+    // すでに子：動かさず、裏付けの印だけ外す
+    if (found.attrs.supports) editor.view.dispatch(state.tr.setNodeMarkup(premPos, undefined, prem.attrs))
+    return false
+  }
   // 消す範囲（兄弟がいなければ入れ子の箇条書きごと）
   const list = $p.parent
   const [from, to] =
-    list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + prem.nodeSize]
+    list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + found.nodeSize]
   // 入れる位置：結論の子の箇条書きで、最後の前提の後ろ
   const froms: string[] = conclusion.attrs.froms ?? []
   const tr = state.tr
@@ -358,6 +368,54 @@ export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseI
   tr.delete(tr.mapping.map(from), tr.mapping.map(to))
   editor.view.dispatch(tr)
   return true
+}
+
+/** 親との関係（ADR 0006）。当てはめは子の ⇐ に親があること */
+export type ParentRelation = 'premise' | 'applies' | 'supports' | 'none'
+
+export const parentRelationLabels: Record<ParentRelation, string> = {
+  premise: '∵ 前提（親を導く）',
+  applies: '∴ 当てはめ・帰結（親から導かれる）',
+  supports: '+ 裏付け（親を支えるが導かない）',
+  none: '例示・その他（論理の役割なし）',
+}
+
+/** 文の親と、親との関係。根の文なら null */
+export function parentRelation(doc: PMNode, pos: number): { pos: number; id: string; kind: ParentRelation } | null {
+  const $p = doc.resolve(pos)
+  if ($p.depth < 2) return null
+  const parentPos = $p.before($p.depth - 1)
+  const parent = doc.nodeAt(parentPos)!
+  const item = doc.nodeAt(pos)!
+  const pid: string = parent.attrs.id
+  const kind: ParentRelation = (parent.attrs.froms ?? []).includes(item.attrs.id)
+    ? 'premise'
+    : (item.attrs.froms ?? []).includes(pid)
+      ? 'applies'
+      : item.attrs.supports
+        ? 'supports'
+        : 'none'
+  return { pos: parentPos, id: pid, kind }
+}
+
+/** 親との関係を変える。他の種類の印（親の ⇐・子の ⇐ 親・裏付け）は外す */
+export function setParentRelation(editor: Editor, pos: number, kind: ParentRelation): void {
+  const doc = editor.state.doc
+  const rel = parentRelation(doc, pos)
+  const item = doc.nodeAt(pos)
+  if (!rel || !item) return
+  const parent = doc.nodeAt(rel.pos)!
+  const id: string = item.attrs.id
+  const pFroms: string[] = (parent.attrs.froms ?? []).filter((f: string) => f !== id)
+  const iFroms: string[] = (item.attrs.froms ?? []).filter((f: string) => f !== rel.id)
+  const tr = editor.state.tr
+  tr.setNodeMarkup(rel.pos, undefined, { ...parent.attrs, froms: kind === 'premise' ? [...pFroms, id] : pFroms })
+  tr.setNodeMarkup(pos, undefined, {
+    ...item.attrs,
+    froms: kind === 'applies' ? [...iFroms, rel.id] : iFroms,
+    supports: kind === 'supports',
+  })
+  editor.view.dispatch(tr)
 }
 
 type SuggestItem = { id?: string; label: string; create?: string }
@@ -487,13 +545,13 @@ export function editorContentFromOutline(o: Outline): JSONContent {
   }
   const item = (s: Sentence): JSONContent => ({
     type: 'listItem',
-    attrs: { id: s.id, claimed: s.claimed, froms: s.froms },
+    attrs: { id: s.id, claimed: s.claimed, froms: s.froms, supports: s.supports },
     content: [
       { type: 'paragraph', content: s.text ? inlineFromText(s.text, labelOf) : [] },
       ...(s.children.length ? [{ type: 'bulletList', content: s.children.map(item) }] : []),
     ],
   })
-  const roots = o.roots.length ? o.roots : [{ id: newId(), text: '', claimed: false, froms: [], children: [] }]
+  const roots = o.roots.length ? o.roots : [{ id: newId(), text: '', claimed: false, froms: [], supports: false, children: [] }]
   return { type: 'doc', content: [{ type: 'bulletList', content: roots.map(item) }] }
 }
 
@@ -516,6 +574,7 @@ export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
       text: paras.map(textOfParagraph).join(' '),
       claimed: !!li.attrs?.claimed,
       froms: li.attrs?.froms ?? [],
+      supports: !!li.attrs?.supports,
       children: lists.flatMap((l) => (l.content ?? []).map(item)),
     }
   }
@@ -528,6 +587,12 @@ export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
     s.children.forEach(collect)
   }
   roots.forEach(collect)
-  const prune = (s: Sentence): Sentence => ({ ...s, froms: s.froms.filter((f) => ids.has(f)), children: s.children.map(prune) })
-  return { header: base.header, rawAfter: base.rawAfter, roots: roots.map(prune) }
+  // 根の文は裏付ける親がない
+  const prune = (s: Sentence, root: boolean): Sentence => ({
+    ...s,
+    froms: s.froms.filter((f) => ids.has(f)),
+    supports: s.supports && !root,
+    children: s.children.map((c) => prune(c, false)),
+  })
+  return { header: base.header, rawAfter: base.rawAfter, roots: roots.map((r) => prune(r, true)) }
 }
