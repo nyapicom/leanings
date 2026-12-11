@@ -18,6 +18,7 @@
 - ADR 0007：例示の記号 `∋`（`sentence s in p "…" ∋`）。何も付けない子は「その他」。Chrome で確かめた。Leanings を変えたので言語サーバーの再起動が要る。
 - ADR 0008（∋ は所属の命題）・0009（前提の組 `⇐ a b ⇐ c`、括弧の表示、子の並べ直し、支え／派生の色）を実装した。Chrome で確かめた。Leanings を変えたので言語サーバーの再起動が要る。
 - ADR 0011（文の形式化 `sentence s ≝ 項`・✓・組の証明 `sentence s ⇐ a b := 項`）を実装した。Lean で証明済み・エラーの判定、Chrome で右の欄を確かめた。Leanings を変えたので言語サーバーの再起動が要る。
+- ✓ は本文の前の決まった幅の欄に出す（行によって本文の位置がずれない）。
 - 開発時は `window.editor` で TipTap を触れる。ヘッドレス Chrome（CDP）で `npx vite --port 1421 --bypass-lock` を開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない）。
 - 上はアプリで未確認（型検査・`npm test`・`vite build` は通る）。Leanings を変えたので言語サーバーの再起動が要る。
 
