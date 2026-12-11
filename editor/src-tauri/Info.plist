@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  tauri-build が実行ファイルに埋め込む Info.plist に合流させる。
+  `tauri dev` の実行ファイルは .app に入っていないので、ここで CFBundleIdentifier を与えないと
+  macOS からアプリとして識別されず、音声入力（fn 2回など）が始まらない。
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>dev.leanings.editor</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>音声入力で文を書くためにマイクを使います。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>音声入力で文を書くために音声認識を使います。</string>
+</dict>
+</plist>
