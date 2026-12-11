@@ -6,7 +6,7 @@ import { NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } fro
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
-import { groupOf, groupsAdd, groupsRemove, newId, parsePieces, piecesToText, type ArrowJson, type Groups, type Outline, type Piece, type Sentence } from './model'
+import { groupOf, groupsAdd, groupsRemove, newId, proofKey, parsePieces, piecesToText, type ArrowJson, type Groups, type Outline, type Piece, type Sentence } from './model'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -45,6 +45,23 @@ export const SentenceItem = ListItem.extend({
         default: false,
         parseHTML: (el) => el.getAttribute('data-exemplifies') === 'true',
         renderHTML: (a) => (a.exemplifies ? { 'data-exemplifies': 'true' } : {}),
+      },
+      // 形式化（ADR 0011）。あれば ✓ を出す（CSS の li[data-formal]）
+      formal: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-formal'),
+        renderHTML: (a) => (a.formal?.trim() ? { 'data-formal': a.formal } : {}),
+      },
+      proofs: {
+        default: {},
+        parseHTML: (el) => {
+          try {
+            return JSON.parse(el.getAttribute('data-proofs') ?? '{}')
+          } catch {
+            return {}
+          }
+        },
+        renderHTML: (a) => (a.proofs && Object.keys(a.proofs).length ? { 'data-proofs': JSON.stringify(a.proofs) } : {}),
       },
     }
   },
@@ -212,6 +229,12 @@ export const SentenceClipboard = Extension.create({
                       ...n.attrs,
                       id: rename.get(n.attrs.id) ?? n.attrs.id,
                       froms: ((n.attrs.froms ?? []) as Groups).map((g) => g.map((f) => rename.get(f) ?? f)),
+                      proofs: Object.fromEntries(
+                        Object.entries((n.attrs.proofs ?? {}) as Record<string, string>).map(([k, v]) => [
+                          k.split(' ').map((f) => rename.get(f) ?? f).join(' '),
+                          v,
+                        ]),
+                      ),
                     }
                   : n.attrs
               return n.type.create(attrs, Fragment.from(kids), n.marks)
@@ -282,11 +305,11 @@ export function itemLabel(item: PMNode): string {
   return s
 }
 
-/** すべての文（ID と表示用の本文） */
-export function allSentences(editor: Editor): { id: string; label: string }[] {
-  const out: { id: string; label: string }[] = []
+/** すべての文（ID・表示用の本文・形式化されているか） */
+export function allSentences(editor: Editor): { id: string; label: string; formal: boolean }[] {
+  const out: { id: string; label: string; formal: boolean }[] = []
   editor.state.doc.descendants((n) => {
-    if (n.type.name === 'listItem' && n.attrs.id) out.push({ id: n.attrs.id, label: itemLabel(n) })
+    if (n.type.name === 'listItem' && n.attrs.id) out.push({ id: n.attrs.id, label: itemLabel(n), formal: !!n.attrs.formal?.trim() })
     return true
   })
   return out
@@ -311,7 +334,7 @@ function idsAndLabels() {
         if (!id || seen.has(id)) {
           const fresh = newId()
           seen.add(fresh)
-          tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: fresh, claimed: false, froms: [], supports: false, exemplifies: false })
+          tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: fresh, claimed: false, froms: [], supports: false, exemplifies: false, formal: null, proofs: {} })
           changed = true
         } else seen.add(id)
         return true
@@ -376,21 +399,24 @@ export const Status = Extension.create({
  * - 記号なし：その他（補足・説明など）
  * 前提は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
  */
-export const relationsKey = new PluginKey<ArrowJson[]>('relations')
+/** Lean の結果：直接書いた定理の矢印（proof）と、証明済みの前提の組（`<ID>|<proofKey>`） */
+export type RelationsState = { proofs: ArrowJson[]; done: string[] }
+export const relationsKey = new PluginKey<RelationsState>('relations')
 
 export const Relations = Extension.create({
   name: 'relations',
   addProseMirrorPlugins() {
     return [
-      new Plugin<ArrowJson[]>({
+      new Plugin<RelationsState>({
         key: relationsKey,
         state: {
-          init: () => [],
+          init: () => ({ proofs: [], done: [] }),
           apply: (tr, v) => tr.getMeta(relationsKey) ?? v,
         },
         props: {
           decorations(state) {
-            const proofs = relationsKey.getState(state) ?? []
+            const { proofs, done } = relationsKey.getState(state) ?? { proofs: [], done: [] }
+            const doneSet = new Set(done)
             const follows = (n: PMNode) => new Set<string>(((n.attrs.froms ?? []) as Groups).flat())
             const proved = (n: PMNode) => new Set(proofs.filter((a) => a.dst === n.attrs.id).map((a) => a.src))
             const decos: Decoration[] = []
@@ -411,6 +437,7 @@ export const Relations = Extension.create({
                   cls = 'rel-because'
                   if (gs[index - 1] !== g) cls += ' g-start'
                   if (gs[index + 1] !== g) cls += ' g-end'
+                  if (doneSet.has(`${parent.attrs.id}|${proofKey(groups[g])}`)) cls += ' via-proof'
                 }
                 else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof g-start g-end'
                 else if (parent && item.attrs.supports) cls = 'rel-supports'
@@ -696,13 +723,21 @@ export function editorContentFromOutline(o: Outline): JSONContent {
   }
   const item = (s: Sentence): JSONContent => ({
     type: 'listItem',
-    attrs: { id: s.id, claimed: s.claimed, froms: s.froms, supports: s.supports, exemplifies: s.exemplifies },
+    attrs: {
+      id: s.id,
+      claimed: s.claimed,
+      froms: s.froms,
+      supports: s.supports,
+      exemplifies: s.exemplifies,
+      formal: s.formal,
+      proofs: s.proofs,
+    },
     content: [
       { type: 'paragraph', content: s.text ? inlineFromText(s.text, labelOf) : [] },
       ...(s.children.length ? [{ type: 'bulletList', content: s.children.map(item) }] : []),
     ],
   })
-  const roots = o.roots.length ? o.roots : [{ id: newId(), text: '', claimed: false, froms: [], supports: false, exemplifies: false, children: [] }]
+  const roots = o.roots.length ? o.roots : [{ id: newId(), text: '', claimed: false, froms: [], supports: false, exemplifies: false, formal: null, proofs: {}, children: [] }]
   return { type: 'doc', content: [{ type: 'bulletList', content: roots.map(item) }] }
 }
 
@@ -727,6 +762,8 @@ export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
       froms: li.attrs?.froms ?? [],
       supports: !!li.attrs?.supports,
       exemplifies: !!li.attrs?.exemplifies,
+      formal: li.attrs?.formal?.trim() ? li.attrs.formal : null,
+      proofs: li.attrs?.proofs ?? {},
       children: lists.flatMap((l) => (l.content ?? []).map(item)),
     }
   }

@@ -65,6 +65,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.rel-because.g-end::after { bottom: 0.45em; border-bottom: 1.5px solid var(--follows); }
 .editor li.rel-because.via-proof::after { border-color: var(--proof); }
 .editor li.via-proof::before { color: var(--proof); }
+/* 形式化された文（ADR 0011） */
+.editor li[data-formal] > p::after { content: " ✓"; color: var(--proof); font-size: 0.85em; }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
 .lean-link::before { content: "[["; opacity: .4; }
@@ -79,6 +81,10 @@ aside label { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .group-head { display: flex; justify-content: space-between; font-size: 12px; }
 .group .proved { color: var(--proof); }
 .group .prop { font-size: 11px; color: var(--muted); word-break: break-all; }
+.group .error, .formal .error { color: var(--error); font-size: 12px; white-space: pre-wrap; }
+aside textarea { width: 100%; min-height: 3.5em; font: 12px ui-monospace, Menlo, monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; resize: vertical; }
+.group textarea { min-height: 5.5em; }
+.formal { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .from { display: flex; justify-content: space-between; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
 .from button, button.link { border: none; background: none; color: inherit; cursor: pointer; padding: 0; font: inherit; }
 select { font: inherit; margin-top: 4px; }

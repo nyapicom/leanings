@@ -10,6 +10,8 @@ export interface SentenceJson {
   froms: string[][]
   supports: boolean
   exemplifies: boolean
+  formal: string | null
+  proofs: { premises: string[]; text: string; done: boolean }[]
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 
@@ -21,10 +23,19 @@ export interface ArrowJson {
   group?: number | null
 }
 
+export interface ExtraJson {
+  id: string
+  kind: 'formal' | 'proof'
+  premises?: string[]
+  range: SentenceJson['range']
+}
+
 export interface DocJson {
   sentences: SentenceJson[]
   arrows: ArrowJson[]
   problems: string[]
+  /** 形式化と証明のコマンド（エディタが作り直す） */
+  extra: ExtraJson[]
 }
 
 /** エディタが持つ文 */
@@ -38,6 +49,10 @@ export interface Sentence {
   supports: boolean
   /** 親の例示（`∋`。ADR 0007） */
   exemplifies: boolean
+  /** 形式化の Lean の項（ADR 0011）。未形式化なら null */
+  formal: string | null
+  /** 前提の組の証明。キーは組の前提の ID を空白でつないだもの（proofKey） */
+  proofs: Record<string, string>
   children: Sentence[]
 }
 
@@ -71,6 +86,26 @@ export function groupsAdd(groups: Groups, id: string, at?: number): Groups {
   return groups.map((g, j) => (j === i && !g.includes(id) ? [...g, id] : g))
 }
 
+/** 組の証明のキー */
+export function proofKey(group: string[]): string {
+  return group.join(' ')
+}
+
+/** 2行目からの共通の字下げを外す（Lean に書くときは2文字下げる。往復で変わらないように） */
+export function dedent(text: string): string {
+  const lines = text.split('\n')
+  const rest = lines.slice(1).filter((l) => l.trim())
+  const n = rest.length ? Math.min(...rest.map((l) => l.length - l.trimStart().length)) : 0
+  return [lines[0], ...lines.slice(1).map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))].join('\n')
+}
+
+function indent(text: string): string {
+  return text
+    .split('\n')
+    .map((l, i) => (i && l.trim() ? '  ' + l : l))
+    .join('\n')
+}
+
 export function newId(): string {
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('')
   return `s_${hex}`
@@ -85,19 +120,37 @@ function offsetOf(lineStarts: number[], pos: { line: number; character: number }
 export function outlineFromLean(source: string, doc: DocJson): Outline {
   const lineStarts = [0]
   for (let i = 0; i < source.length; i++) if (source[i] === '\n') lineStarts.push(i + 1)
-  const sorted = [...doc.sentences].sort(
-    (a, b) => offsetOf(lineStarts, a.range.start) - offsetOf(lineStarts, b.range.start),
-  )
-  const header = sorted.length ? source.slice(0, offsetOf(lineStarts, sorted[0].range.start)) : source
+  const at = (p: { line: number; character: number }) => offsetOf(lineStarts, p)
+  // 文・形式化・証明のコマンドを並べ、その間にあるユーザーの Lean のコードを、直前の文に結びつける
+  const cmds = [
+    ...doc.sentences.map((s) => ({ id: s.id, sentence: true, range: s.range })),
+    ...(doc.extra ?? []).map((e) => ({ id: e.id, sentence: false, range: e.range })),
+  ].sort((a, b) => at(a.range.start) - at(b.range.start))
+  const sorted = cmds.filter((c) => c.sentence).map((c) => doc.sentences.find((s) => s.id === c.id)!)
+  let header = cmds.length ? source.slice(0, at(cmds[0].range.start)) : source
   const rawAfter: Record<string, string> = {}
-  sorted.forEach((s, i) => {
-    const end = offsetOf(lineStarts, s.range.end)
-    const next = i + 1 < sorted.length ? offsetOf(lineStarts, sorted[i + 1].range.start) : source.length
-    const raw = source.slice(end, next).trim()
-    if (raw) rawAfter[s.id] = raw
+  let last: string | null = null
+  cmds.forEach((c, i) => {
+    if (c.sentence) last = c.id
+    const next = i + 1 < cmds.length ? at(cmds[i + 1].range.start) : source.length
+    const raw = source.slice(at(c.range.end), next).trim()
+    if (!raw) return
+    if (last) rawAfter[last] = rawAfter[last] ? rawAfter[last] + '\n\n' + raw : raw
+    else header = header.trimEnd() + '\n\n' + raw + '\n'
   })
   const byId = new Map<string, Sentence>()
-  for (const s of sorted) byId.set(s.id, { id: s.id, text: s.text, claimed: s.claimed, froms: s.froms, supports: s.supports, exemplifies: s.exemplifies, children: [] })
+  for (const s of sorted)
+    byId.set(s.id, {
+      id: s.id,
+      text: s.text,
+      claimed: s.claimed,
+      froms: s.froms,
+      supports: s.supports,
+      exemplifies: s.exemplifies,
+      formal: s.formal == null ? null : dedent(s.formal),
+      proofs: Object.fromEntries((s.proofs ?? []).map((p) => [proofKey(p.premises), dedent(p.text)])),
+      children: [],
+    })
   const roots: Sentence[] = []
   for (const s of sorted) {
     const node = byId.get(s.id)!
@@ -128,6 +181,15 @@ export function outlineToLean(o: Outline): string {
   const out: string[] = []
   const header = o.header.trim() || 'import Leanings'
   out.push(header, '')
+  // 形式化は文より前に（文の定数になる）。証明は文より後に（前提と結論の定数が要る）
+  const all: Sentence[] = []
+  const flat = (s: Sentence) => {
+    all.push(s)
+    s.children.forEach(flat)
+  }
+  o.roots.forEach(flat)
+  const formals = all.filter((s) => s.formal?.trim()).map((s) => `sentence ${s.id} ≝ ${indent(s.formal!.trim())}`)
+  if (formals.length) out.push(...formals, '')
   const used = new Set<string>()
   const walk = (s: Sentence, parent: string | null) => {
     used.add(s.id)
@@ -139,6 +201,12 @@ export function outlineToLean(o: Outline): string {
   for (const r of o.roots) walk(r, null)
   // 文が消えても、その後ろにあった Lean のコードは残す
   for (const [id, raw] of Object.entries(o.rawAfter)) if (!used.has(id)) out.push('', raw, '')
+  const proofs = all.flatMap((s) =>
+    s.froms
+      .filter((g) => s.proofs[proofKey(g)]?.trim())
+      .map((g) => `sentence ${s.id} ⇐ ${g.join(' ')} := ${indent(s.proofs[proofKey(g)].trim())}`),
+  )
+  if (proofs.length) out.push('', ...proofs)
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
 }
 

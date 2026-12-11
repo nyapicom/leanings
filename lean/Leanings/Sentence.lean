@@ -24,6 +24,22 @@ sentence s_5a6b7c in s_7f3a9c "たとえば2番目に好きな茶碗" ∋
   「C かつ D」でもこの文が導ける（ADR 0009）。
   前提の文は後ろに書かれていてもよい（結論を先に書くため）。前提の存在確認は RPC で行う。
 
+## 形式化と証明（ADR 0011）
+
+```
+sentence s_1b2c3d ≝ ∀ x, 食器 x → 耐久財 x
+sentence s_7f3a9c ⇐ s_x s_y := by
+  intro hx hy
+  exact …
+```
+
+- `sentence <ID> ≝ <項>` は文の形式化。文の定数 `<ID>` は `Stmt "…"` ではなくこの項になる
+  （型は項から決まる。名詞なら述語でよい）。本文の `sentence` より前に書く
+  （エディタはファイルの頭にまとめる）。後で本文の `sentence` が来たら、定数は作り直さない。
+- `sentence <ID> ⇐ A B := <項>` は前提の組の証明。定理 `<ID>.«⇐ A B» : A → B → <ID>` になる。
+  前提と結論の定数が要るので、文の後ろに書く（エディタはファイルの末尾にまとめる）。
+- エディタは形式化を ✓ で示し、組の文がすべて形式化されていれば証明を書けるようにする。
+
 英単語のキーワード（`claimed` など）にすると、この構文を import した文書でその単語を
 名前に使えなくなるので、既存のキーワード `in` と記号だけを使う。
 
@@ -81,6 +97,64 @@ partial def firstAtom : Syntax → Option String
   | .node _ _ args => args.findSome? firstAtom
   | _ => none
 
+/-- 形式化の記録 -/
+structure FormalEntry where
+  id       : Name
+  /-- 項のソース -/
+  text     : String
+  startPos : Nat
+  stopPos  : Nat
+  deriving Inhabited, Repr
+
+/-- 前提の組の証明の記録 -/
+structure ProofEntry where
+  id       : Name
+  premises : Array Name
+  thm      : Name
+  text     : String
+  startPos : Nat
+  stopPos  : Nat
+  deriving Inhabited, Repr
+
+initialize formalExt : SimplePersistentEnvExtension FormalEntry (Array FormalEntry) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
+
+initialize proofExt : SimplePersistentEnvExtension ProofEntry (Array ProofEntry) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
+
+/-- 組の証明の定理の名前：`<ID>.«⇐ A B»` -/
+def proofName (id : Name) (premises : Array Name) : Name :=
+  id ++ Name.mkSimple ("⇐ " ++ " ".intercalate (premises.map (·.toString)).toList)
+
+/-- 項のソース（前後の空白を除く） -/
+def sourceOf (stx : Syntax) : String :=
+  (stx.reprint.getD "").trimAscii.toString
+
+syntax (name := sentenceFormalCmd) "sentence " ident " ≝ " term : command
+
+@[command_elab sentenceFormalCmd] def elabSentenceFormal : CommandElab := fun stx => do
+  let idStx : Ident := ⟨stx[1]⟩
+  let t : Term := ⟨stx[3]⟩
+  elabCommand (← `(def $idStx := $t))
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  modifyEnv fun env => formalExt.addEntry env {
+    id := idStx.getId, text := sourceOf stx[3]
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
+syntax (name := sentenceProofCmd) "sentence " ident " ⇐" (ppSpace ident)+ " := " term : command
+
+@[command_elab sentenceProofCmd] def elabSentenceProof : CommandElab := fun stx => do
+  let idStx : Ident := ⟨stx[1]⟩
+  let ps : Array Ident := stx[3].getArgs.map (⟨·⟩)
+  let t : Term := ⟨stx[5]⟩
+  let thm := proofName idStx.getId (ps.map (·.getId))
+  let ty ← ps.foldrM (fun p acc => `($p → $acc)) (idStx : Term)
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  modifyEnv fun env => proofExt.addEntry env {
+    id := idStx.getId, premises := ps.map (·.getId), thm, text := sourceOf stx[5]
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  elabCommand (← `(theorem $(mkIdentFrom stx[1] thm) : $ty := $t))
+
 syntax (name := sentenceCmd)
   "sentence " ident (" in " ident)? str (" +" <|> " ∋")? (" ⊢")? (" ⇐" (ppSpace ident)+)* : command
 
@@ -98,7 +172,9 @@ syntax (name := sentenceCmd)
   let froms := stx[6].getArgs.map fun g => g[1].getArgs.map (·.getId)
   let idStx : Ident := ⟨id⟩
   let textStx : StrLit := ⟨stx[3]⟩
-  elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
+  -- 形式化（`sentence <ID> ≝ …`）が前にあれば、定数はもうある
+  unless (← getEnv).contains idStx.getId do
+    elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => sentenceExt.addEntry env {
     id := id.getId, parent, text, claimed := isClaimed, froms, supports, exemplifies

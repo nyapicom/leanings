@@ -3,7 +3,7 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
 import { LeanClient, type Diagnostic } from './lsp'
-import { groupsAdd, outlineFromLean, outlineToLean, type DocJson, type Groups, type Outline, type SentenceJson } from './model'
+import { groupsAdd, proofKey, outlineFromLean, outlineToLean, type DocJson, type Groups, type Outline, type SentenceJson } from './model'
 import {
   Doc,
   EmptySentenceBackspace,
@@ -34,6 +34,8 @@ type Selected = {
   id: string
   claimed: boolean
   froms: Groups
+  formal: string | null
+  proofs: Record<string, string>
   parent: { id: string; kind: ParentRelation } | null
 } | null
 
@@ -51,6 +53,8 @@ export default function App() {
   const [selected, setSelected] = useState<Selected>(null)
   const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
+  /** 形式化（`formal:<ID>`）と証明（`proof:<ID>|<proofKey>`）のエラー */
+  const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
 
   const editor = useEditor({
     extensions: [
@@ -86,6 +90,8 @@ export default function App() {
       id: it.node.attrs.id,
       claimed: it.node.attrs.claimed,
       froms: it.node.attrs.froms,
+      formal: it.node.attrs.formal,
+      proofs: it.node.attrs.proofs ?? {},
       parent: rel && { id: rel.id, kind: rel.kind },
     })
   }
@@ -100,13 +106,27 @@ export default function App() {
       if (!editor) return
       // エラーを文に結びつける（エラーの行を含む文）
       const errors: Record<string, string> = {}
+      const extraErrs: Record<string, string> = {}
+      const add = (m: Record<string, string>, k: string, msg: string) => (m[k] = m[k] ? m[k] + '\n' + msg : msg)
+      const within = (r: SentenceJson['range'], line: number) => r.start.line <= line && line <= r.end.line
       for (const d of ds) {
         if (d.severity !== 1) continue
-        const s = doc.sentences.find((s) => s.range.start.line <= d.range.start.line && d.range.start.line <= s.range.end.line)
-        if (s) errors[s.id] = (errors[s.id] ? errors[s.id] + '\n' : '') + d.message
+        const line = d.range.start.line
+        const s = doc.sentences.find((s) => within(s.range, line))
+        if (s) add(errors, s.id, d.message)
+        const e = (doc.extra ?? []).find((e) => within(e.range, line))
+        if (e) {
+          // 形式化のエラーは文にも出す。証明のエラーは右の欄の組にだけ出す
+          if (e.kind === 'formal') add(errors, e.id, d.message)
+          add(extraErrs, e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
+        }
       }
+      setExtraErrors(extraErrs)
+      const done = doc.sentences.flatMap((s) => (s.proofs ?? []).filter((p) => p.done).map((p) => `${s.id}|${proofKey(p.premises)}`))
       editor.view.dispatch(
-        editor.state.tr.setMeta(statusKey, errors).setMeta(relationsKey, doc.arrows.filter((a) => a.kind === 'proof')),
+        editor.state.tr
+          .setMeta(statusKey, errors)
+          .setMeta(relationsKey, { proofs: doc.arrows.filter((a) => a.kind === 'proof'), done }),
       )
     },
     [editor],
@@ -169,7 +189,7 @@ export default function App() {
     })()
   }, [editor, applyDoc])
 
-  const setAttrs = (attrs: Partial<{ claimed: boolean; froms: Groups }>) => {
+  const setAttrs = (attrs: Partial<{ claimed: boolean; froms: Groups; formal: string | null; proofs: Record<string, string> }>) => {
     if (!editor || !selected) return
     editor
       .chain()
@@ -197,6 +217,14 @@ export default function App() {
     if (!editor || !selected) return
     setAttrs({ froms: groupsAdd(selected.froms, id, group) })
     if (movePremiseUnder(editor, selected.pos, id)) updateSelected(editor)
+  }
+
+  /** 組の証明（ADR 0011）の状態 */
+  const proofStatus = (id: string, group: string[]) => {
+    const key = proofKey(group)
+    const err = extraErrors[`proof:${id}|${key}`]
+    const p = lastDoc.current?.sentences.find((s) => s.id === id)?.proofs?.find((p) => proofKey(p.premises) === key)
+    return { err, done: !!p?.done && !err }
   }
 
   /** 組の前提だけを使って、この文を結論にする定理（Lean に直接書いたもの） */
@@ -236,6 +264,17 @@ export default function App() {
                     }} />
                   主張する（⌘Enter）
                 </label>
+                <div className="formal">
+                  <div>
+                    形式化（Lean の項。名詞なら述語でよい）{selected.formal?.trim() ? ' ✓' : ''}
+                  </div>
+                  <textarea
+                    value={selected.formal ?? ''}
+                    placeholder="例：∀ x, 食器 x → 耐久財 x"
+                    onChange={(e) => setAttrs({ formal: e.target.value || null })}
+                  />
+                  {extraErrors[`formal:${selected.id}`] && <div className="error">{extraErrors[`formal:${selected.id}`]}</div>}
+                </div>
                 {selected.parent && (
                   <div className="froms">
                     <div>親「{labelOf(selected.parent.id)}」との関係</div>
@@ -260,12 +299,22 @@ export default function App() {
                   <div>この文の前提（組ごとに、組の前提がすべて成り立てばこの文が成り立つ）</div>
                   {selected.froms.map((g, gi) => {
                     const thms = proofsOf(selected.id, g)
+                    const key = proofKey(g)
+                    const st = proofStatus(selected.id, g)
+                    const unformal = [...g, selected.id].filter((x) => !sentences.find((s) => s.id === x)?.formal)
+                    const proofText = selected.proofs[key] ?? ''
                     return (
                       <div key={gi} className="group">
                         <div className="group-head">
                           <span>組 {gi + 1}</span>
-                          <span className={thms.length ? 'proved' : 'muted'}>
-                            {thms.length ? `証明あり（${thms.join('、')}）` : '引き受け（⇐）'}
+                          <span className={st.done || thms.length ? 'proved' : 'muted'}>
+                            {st.done
+                              ? '証明済み'
+                              : thms.length
+                                ? `証明あり（${thms.join('、')}）`
+                                : proofText.trim()
+                                  ? '証明を書きかけ'
+                                  : '引き受け（⇐）'}
                           </span>
                         </div>
                         {g.map((f) => (
@@ -284,6 +333,25 @@ export default function App() {
                           </div>
                         ))}
                         <code className="prop">{[...g, selected.id].join(' → ')}</code>
+                        {unformal.length === 0 ? (
+                          <>
+                            <textarea
+                              value={proofText}
+                              placeholder={'証明（Lean の項）。例：\nby\nintro h1 h2\nexact …'}
+                              onChange={(e) => {
+                                const proofs = { ...selected.proofs }
+                                if (e.target.value) proofs[key] = e.target.value
+                                else delete proofs[key]
+                                setAttrs({ proofs })
+                              }}
+                            />
+                            {st.err && <div className="error">{st.err}</div>}
+                          </>
+                        ) : (
+                          <div className="muted">
+                            組の文がすべて形式化（✓）されると証明を書ける。未形式化：{unformal.map(labelOf).join('、')}
+                          </div>
+                        )}
                         <PremiseSelect
                           label="この組に前提を追加…"
                           options={sentences.filter((s) => s.id !== selected.id && !g.includes(s.id))}

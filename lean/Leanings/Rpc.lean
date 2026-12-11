@@ -11,6 +11,22 @@ import Leanings.Sentence
 namespace Leanings
 open Lean Server Lsp RequestM
 
+/-- 前提の組の証明。`done` は定理があり `sorry`（エラーを含む）に頼らないこと -/
+structure ProofJson where
+  premises : Array String
+  text     : String
+  done     : Bool
+  deriving ToJson, FromJson
+
+/-- 形式化（`formal`）と証明（`proof`）のコマンドの範囲 -/
+structure ExtraJson where
+  id    : String
+  kind  : String
+  /-- 証明なら組の前提 -/
+  premises : Array String := #[]
+  range : Lsp.Range
+  deriving ToJson, FromJson
+
 structure SentenceJson where
   id       : String
   parent   : Option String
@@ -19,6 +35,9 @@ structure SentenceJson where
   froms    : Array (Array String)
   supports : Bool
   exemplifies : Bool
+  /-- 形式化の項のソース（`sentence <ID> ≝ …`）。未形式化なら none -/
+  formal   : Option String
+  proofs   : Array ProofJson
   range    : Lsp.Range
   deriving ToJson, FromJson
 
@@ -37,6 +56,8 @@ structure DocJson where
   sentences : Array SentenceJson
   arrows    : Array ArrowJson
   problems  : Array String
+  /-- 形式化と証明のコマンドの範囲（エディタが作り直すので、ユーザーの Lean のコードと区別する） -/
+  extra     : Array ExtraJson
   deriving ToJson, FromJson
 
 structure GetDocParams where
@@ -87,12 +108,31 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
               if ids.contains pn then
                 arrows := arrows.push
                   { src := pn.toString, dst := qn.toString, kind := "proof", via := some n.toString }
+  let formals := formalExt.getState env
+  let proofs := proofExt.getState env
+  let rangeOf (a b : Nat) : Lsp.Range := ⟨text.utf8PosToLspPos ⟨a⟩, text.utf8PosToLspPos ⟨b⟩⟩
+  for f in formals do
+    unless ids.contains f.id do problems := problems.push s!"形式化した {f.id} の文がない"
+  for p in proofs do
+    unless ids.contains p.id do problems := problems.push s!"証明した {p.id} の文がない"
+  let extra : Array ExtraJson :=
+    formals.map (fun f => { id := f.id.toString, kind := "formal", range := rangeOf f.startPos f.stopPos }) ++
+    proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), range := rangeOf p.startPos p.stopPos })
+  let done (thm : Name) : Bool := match env.find? thm with
+    | some ci => match ci.value? (allowOpaque := true) with
+      | some v => !v.hasSorry
+      | none => false
+    | none => false
   let sentences := entries.map fun e =>
-    let r : Lsp.Range := ⟨text.utf8PosToLspPos ⟨e.startPos⟩, text.utf8PosToLspPos ⟨e.stopPos⟩⟩
+    let r : Lsp.Range := rangeOf e.startPos e.stopPos
     { id := e.id.toString, parent := e.parent.map (·.toString), text := e.text
       claimed := e.claimed, froms := e.froms.map (·.map (·.toString))
-      supports := e.supports, exemplifies := e.exemplifies, range := r : SentenceJson }
-  return { sentences, arrows, problems }
+      supports := e.supports, exemplifies := e.exemplifies
+      formal := (formals.find? (·.id == e.id)).map (·.text)
+      proofs := (proofs.filter (·.id == e.id)).map fun p =>
+        { premises := p.premises.map (·.toString), text := p.text, done := done p.thm }
+      range := r : SentenceJson }
+  return { sentences, arrows, problems, extra }
 
 @[server_rpc_method]
 def getDoc (_ : GetDocParams) : RequestM (RequestTask DocJson) := do
