@@ -8,3 +8,5 @@ name = "Leanings"
 [[lean_lib]]
 name = "Docs"
 globs = ["Docs.+"]
+# 消した文の名前を使うと、変数にせず「ない」と報告させる
+leanOptions = { autoImplicit = false }

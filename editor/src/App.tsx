@@ -15,7 +15,7 @@ import {
   currentItem,
   Relations,
   editorContentFromOutline,
-  movePremiseBefore,
+  movePremiseUnder,
   outlineFromEditor,
   relationsKey,
   statusKey,
@@ -158,11 +158,11 @@ export default function App() {
     updateSelected(editor)
   }
 
-  /** 根拠を足す。前提が同じ階層の後ろにあれば、根拠を持つ文の前へ移す */
+  /** 前提を足し、その文を子へ移す */
   const addPremise = (id: string) => {
     if (!editor || !selected) return
     setAttrs({ froms: [...selected.froms, id] })
-    if (movePremiseBefore(editor, selected.pos, id)) updateSelected(editor)
+    if (movePremiseUnder(editor, selected.pos, id)) updateSelected(editor)
   }
 
   const sentences = editor ? allSentences(editor) : []
@@ -191,7 +191,7 @@ export default function App() {
                   主張する（⌘Enter）
                 </label>
                 <div className="froms">
-                  <div>この文の根拠（これらが成り立つならこの文が成り立つ）</div>
+                  <div>この文の前提（これらが成り立つならこの文が成り立つ）</div>
                   {selected.froms.map((f) => (
                     <div key={f} className="from">
                       <span>{labelOf(f)}</span>
@@ -202,7 +202,7 @@ export default function App() {
                     value=""
                     onChange={(e) => e.target.value && addPremise(e.target.value)}
                   >
-                    <option value="">根拠を追加…</option>
+                    <option value="">前提を追加…</option>
                     {sentences
                       .filter((s) => s.id !== selected.id && !selected.froms.includes(s.id))
                       .map((s) => (

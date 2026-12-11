@@ -11,7 +11,7 @@ import { newId, parsePieces, piecesToText, type ArrowJson, type Outline, type Pi
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
 
-/** 文。ID・主張しているか・根拠（⇐）を属性に持つ */
+/** 文。ID・主張しているか・前提（⇐）を属性に持つ */
 export const SentenceItem = ListItem.extend({
   addAttributes() {
     return {
@@ -219,9 +219,9 @@ export const Status = Extension.create({
 
 /**
  * 文の左の記号で、親や兄弟との関係を示す（矢印の代わり）。
- * - ∵：親の根拠（親の ⇐ にこの文がある）
+ * - ∵：親の前提（親の ⇐ にこの文がある）
  * - ∴：子以外の文から導かれる（前に置いた前提などから）
- * 根拠は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
+ * 前提は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
  */
 export const relationsKey = new PluginKey<ArrowJson[]>('relations')
 
@@ -271,26 +271,46 @@ export const Relations = Extension.create({
 })
 
 /**
- * 前提を後から足したとき、前提が同じ階層で後ろにあれば、根拠を持つ文の直前へ移す
- * （前提 → 定理 → 証明（子）の順に並べる）。移したら true
+ * 前提を足したら、その文（と子孫）を結論の子へ移す。子の中では前提を先に並べる
+ * （前提 → その他の子（具体例など））。結論の祖先や、すでに子の文は動かさない。移したら true
  */
-export function movePremiseBefore(editor: Editor, theoremPos: number, premiseId: string): boolean {
+export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseId: string): boolean {
   const { state } = editor
-  const $t = state.doc.resolve(theoremPos)
-  const list = $t.parent
-  if (list.type.name !== 'bulletList') return false
+  const conclusion = state.doc.nodeAt(conclusionPos)
+  if (!conclusion) return false
   let premPos = -1
-  let prem: PMNode | null = null
-  list.forEach((n, off) => {
-    const p = $t.start() + off
-    if (n.attrs.id === premiseId && p > theoremPos) {
-      premPos = p
-      prem = n
-    }
+  state.doc.descendants((n, pos) => {
+    if (premPos < 0 && n.type.name === 'listItem' && n.attrs.id === premiseId) premPos = pos
+    return premPos < 0
   })
-  if (!prem || premPos < 0) return false
-  const node = prem as PMNode
-  const tr = state.tr.delete(premPos, premPos + node.nodeSize).insert(theoremPos, node)
+  if (premPos < 0) return false
+  const prem = state.doc.nodeAt(premPos)!
+  if (premPos <= conclusionPos && conclusionPos < premPos + prem.nodeSize) return false // 祖先
+  const $p = state.doc.resolve(premPos)
+  if ($p.depth >= 2 && $p.before($p.depth - 1) === conclusionPos) return false // すでに子
+  // 消す範囲（兄弟がいなければ入れ子の箇条書きごと）
+  const list = $p.parent
+  const [from, to] =
+    list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + prem.nodeSize]
+  // 入れる位置：結論の子の箇条書きで、最後の前提の後ろ
+  const froms: string[] = conclusion.attrs.froms ?? []
+  const tr = state.tr
+  let sub: { node: PMNode; pos: number } | null = null
+  conclusion.forEach((c, off) => {
+    if (c.type.name === 'bulletList') sub = { node: c, pos: conclusionPos + 1 + off }
+  })
+  if (sub) {
+    const { node, pos } = sub as { node: PMNode; pos: number }
+    let at = pos + 1
+    node.forEach((c, off) => {
+      if (c.attrs.id !== premiseId && froms.includes(c.attrs.id)) at = pos + 1 + off + c.nodeSize
+    })
+    tr.insert(at, prem)
+  } else {
+    const listType = state.schema.nodes.bulletList
+    tr.insert(conclusionPos + conclusion.nodeSize - 1, listType.create(null, prem))
+  }
+  tr.delete(tr.mapping.map(from), tr.mapping.map(to))
   editor.view.dispatch(tr)
   return true
 }
@@ -456,5 +476,13 @@ export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
   }
   const list = json.content?.[0]
   const roots = (list?.content ?? []).filter((li) => li.attrs?.id).map(item)
-  return { header: base.header, rawAfter: base.rawAfter, roots }
+  // 消した文を前提から外す（エディタの属性には残すので、元に戻せば復活する）
+  const ids = new Set<string>()
+  const collect = (s: Sentence): void => {
+    ids.add(s.id)
+    s.children.forEach(collect)
+  }
+  roots.forEach(collect)
+  const prune = (s: Sentence): Sentence => ({ ...s, froms: s.froms.filter((f) => ids.has(f)), children: s.children.map(prune) })
+  return { header: base.header, rawAfter: base.rawAfter, roots: roots.map(prune) }
 }
