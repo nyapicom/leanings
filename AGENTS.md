@@ -36,6 +36,7 @@
 - `samples/`: 実験に使う既存のメモ（Obsidian 形式）
 - `docs/adr/`: 意思決定の記録
 - `experiments/`: 実験の成果物
+- `reports/`・`research_notes/`: 調査レポートとその元ノート（先行研究調査など）
 
 ## 環境
 
