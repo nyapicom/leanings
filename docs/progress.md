@@ -11,7 +11,9 @@
 - ✓（形式化済み）・薄い ○（未形式化）を本文の前の決まった幅の欄に出す。
 - 上はヘッドレス Chrome とテストで確かめた（配置、本文の同時更新、Enter・Tab・Shift+Tab・Backspace・⌘X/⌘C/⌘V・⌘Z、書き出した正本が Lean で通る）。アプリ（WKWebView）では未確認。日本語の変換中の同時更新も未確認。
 - 開発時は `window.editor`・`window.store` で触れる。ヘッドレス Chrome（CDP）で `npx vite --port 1421 --bypass-lock` を開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。
-- mac の音声入力のため `editor/src-tauri/Info.plist` に CFBundleIdentifier を入れた（`tauri dev` の実行ファイルに埋め込まれる。なければ音声入力が始まらなかった）。アプリで話して入るかは未確認。
+- mac の音声入力のため `editor/src-tauri/Info.plist` に CFBundleIdentifier を入れた（`tauri dev` の実行ファイルに埋め込まれる）。音声入力は始まるようになったが、始まらないこともある（WebKit の既知の不具合 277236：空の欄では始まらないことがある、が候補。未調査）。
+- 日本語の二重入力：App の描き直しのたびに useEditor が view.updateState を呼んでいた（設定のオブジェクトが毎回新しかった）のを止めた。Lean の結果の反映は変換が終わってから。アプリでの再確認はまだ。
+- ⌘X はその場で文を外す（親がなくなれば ⌘V まで隠す。`layout(o, hidden)`）。切り取り中の文は取り消しの履歴にも入る。
 - Leanings を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
 
 ## 次にやること・未決

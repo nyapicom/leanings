@@ -11,6 +11,8 @@ export type Clip = { id: string; mode: 'move' | 'ref'; from: { parent: string | 
 
 const TYPING_MS = 1000
 
+type Snapshot = { outline: Outline; clip: Clip | null }
+
 class DocStore {
   outline: Outline = { header: 'import Leanings', sentences: [], rawAfter: {} }
   layout: Layout = layout(this.outline)
@@ -19,8 +21,9 @@ class DocStore {
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
   renderer: ((hint?: Hint) => void) | null = null
-  private history: Outline[] = []
-  private future: Outline[] = []
+  /** 取り消しの単位。切り取り中（⌘X）の文も一緒に戻す */
+  private history: Snapshot[] = []
+  private future: Snapshot[] = []
   private lastTyping = 0
   private listeners = new Set<() => void>()
 
@@ -29,13 +32,19 @@ class DocStore {
     return () => this.listeners.delete(f)
   }
 
+  /** 配置を作る（切り取り中で親のなくなった文は出さない） */
+  private relayout() {
+    this.layout = layout(this.outline, this.clip?.mode === 'move' ? this.clip.id : undefined)
+  }
+
   private notify() {
     this.listeners.forEach((f) => f())
   }
 
   load(o: Outline) {
     this.outline = o
-    this.layout = layout(o)
+    this.clip = null
+    this.relayout()
     this.history = []
     this.future = []
     this.renderer?.()
@@ -46,45 +55,53 @@ class DocStore {
    * 文書を変える。typing なら続けて打った変更を1つの取り消し単位にまとめる。
    * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）
    */
-  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean } = {}) {
-    if (next === this.outline) return
+  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean; clip?: Clip | null } = {}) {
+    if (next === this.outline && opts.clip === undefined) return
     const now = Date.now()
     if (!opts.typing || now - this.lastTyping > TYPING_MS) {
-      this.history.push(this.outline)
+      this.history.push(this.snapshot())
       if (this.history.length > 200) this.history.shift()
     }
     this.lastTyping = opts.typing ? now : 0
     this.future = []
-    this.outline = next
-    this.layout = layout(next)
-    if (opts.render ?? !opts.typing) this.renderer?.(opts.hint)
-    this.notify()
+    if (opts.clip !== undefined) this.clip = opts.clip
+    this.restore({ outline: next, clip: this.clip }, opts.render ?? !opts.typing, opts.hint)
   }
 
   undo(hint?: Hint) {
     const prev = this.history.pop()
     if (!prev) return
-    this.future.push(this.outline)
-    this.outline = prev
-    this.layout = layout(prev)
+    this.future.push(this.snapshot())
     this.lastTyping = 0
-    this.renderer?.(hint)
-    this.notify()
+    this.restore(prev, true, hint)
   }
 
   redo(hint?: Hint) {
     const next = this.future.pop()
     if (!next) return
-    this.history.push(this.outline)
-    this.outline = next
-    this.layout = layout(next)
+    this.history.push(this.snapshot())
     this.lastTyping = 0
-    this.renderer?.(hint)
+    this.restore(next, true, hint)
+  }
+
+  /** 写し（⌘C）を覚える。文書は変えないので取り消しの単位にしない */
+  setClip(c: Clip | null) {
+    this.clip = c
+    this.relayout()
+    this.renderer?.()
     this.notify()
   }
 
-  setClip(c: Clip | null) {
-    this.clip = c
+  private snapshot(): Snapshot {
+    return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null }
+  }
+
+  private restore(s: Snapshot, render: boolean, hint?: Hint) {
+    this.outline = s.outline
+    // 写し（⌘C）は取り消しに関わらず残す
+    if (s.clip || this.clip?.mode === 'move') this.clip = s.clip
+    this.relayout()
+    if (render) this.renderer?.(hint)
     this.notify()
   }
 }

@@ -22,6 +22,7 @@ import {
   pullTexts,
   render,
   statusKey,
+  whenNotComposing,
 } from './editor.ts'
 
 const DEBOUNCE_MS = 400
@@ -32,6 +33,37 @@ const relLabels: Record<'premise' | ItemKind, string> = {
   '+': '+ 裏付け（親を支えるが導かない）',
   '∋': '∋ 例示（子は親（概念）の一例）',
   '•': '• その他（補足・説明など）',
+}
+
+/**
+ * エディタの設定は描き直しのたびに同じオブジェクトを渡す。TipTap の useEditor は、設定が前と違うと
+ * 描き直しのたびに view.updateState を呼び、日本語の変換中だと WKWebView で文字が二重に入る
+ */
+const extensions = [
+  StarterKit.configure({
+    document: false,
+    listItem: false,
+    link: false,
+    codeBlock: false,
+    heading: false,
+    blockquote: false,
+    horizontalRule: false,
+    orderedList: false,
+    undoRedo: false, // 取り消しは文書のモデルで行う（store.ts）
+    listKeymap: false,
+    dropcursor: false,
+  }),
+  Doc,
+  SentenceItem,
+  LeanLink,
+  LinkSuggest,
+  Status,
+  Proved,
+  SentenceKeys,
+]
+const initialContent = {
+  type: 'doc',
+  content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }],
 }
 
 export default function App() {
@@ -51,29 +83,8 @@ export default function App() {
   const diagsRef = useRef<Diagnostic[]>([])
 
   const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        document: false,
-        listItem: false,
-        link: false,
-        codeBlock: false,
-        heading: false,
-        blockquote: false,
-        horizontalRule: false,
-        orderedList: false,
-        undoRedo: false, // 取り消しは文書のモデルで行う（store.ts）
-        listKeymap: false,
-        dropcursor: false,
-      }),
-      Doc,
-      SentenceItem,
-      LeanLink,
-      LinkSuggest,
-      Status,
-      Proved,
-      SentenceKeys,
-    ],
-    content: { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] },
+    extensions,
+    content: initialContent,
     onUpdate: ({ editor }) => {
       if (!store.rendering) pullTexts(editor)
     },
@@ -108,7 +119,7 @@ export default function App() {
       }
       setExtraErrors(extraErrs)
       const done = doc.sentences.flatMap((s) => (s.proofs ?? []).filter((p) => p.done).map((p) => `${s.id}|${proofKey(p.premises)}`))
-      editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done))
+      whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done)))
     },
     [editor],
   )

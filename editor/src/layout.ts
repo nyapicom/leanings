@@ -57,7 +57,10 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: 
   return out
 }
 
-export function layout(o: Outline): Layout {
+/**
+ * hidden：切り取り中（⌘X）で親のなくなった文。根に出さず、その子孫も（ほかで出なければ）出さない
+ */
+export function layout(o: Outline, hidden?: string): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
   const exists = (id: string) => byId.has(id)
@@ -146,7 +149,9 @@ export function layout(o: Outline): Layout {
     }
   }
   const roots: Occ[] = []
-  for (const id of rootIds) roots.push(build(id, null, { kind: 'root' }, ''))
+  for (const id of rootIds) if (id !== hidden) roots.push(build(id, null, { kind: 'root' }, ''))
+  // 隠す文はほかの根の後にたどり、子孫を訪れたことにする（どこからもたどれない文として根に出さない）
+  if (hidden && rootIds.includes(hidden)) build(hidden, null, { kind: 'root' }, '')
   const warnings: string[] = []
   // どの根からもたどれない文
   for (const s of o.sentences) {

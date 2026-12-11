@@ -82,3 +82,17 @@ test('関係の付け外し', () => {
   assert.deepEqual(o.sentences[0].froms, [])
   assert.equal(addRel(o, 'P', { kind: '•' }, 'P'), o) // 自分自身は子にしない
 })
+
+test('切り取り中（hidden）で親のなくなった文は、子孫ごと出さない', () => {
+  const o = doc(s('A', { items: [{ kind: '•', id: 'B' }] }), s('B', { items: [{ kind: '•', id: 'C' }] }), s('C'))
+  const cut = removeRel(o, 'A', { kind: '•' }, 'B')
+  assert.deepEqual(show(layout(cut, 'B').roots), ['A'])
+  assert.deepEqual(layout(cut, 'B').warnings, [])
+  // ほかの親が残っていれば、そこには出る
+  assert.deepEqual(show(layout(doc(s('X', { items: [{ kind: '•', id: 'B' }] }), ...cut.sentences), 'B').roots), [
+    'X',
+    '  •B',
+    '    •C',
+    'A',
+  ])
+})

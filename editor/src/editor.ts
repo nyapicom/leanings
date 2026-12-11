@@ -11,7 +11,7 @@ import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
 import type { Occ, Rel } from './layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
-import { store, type Hint } from './store.ts'
+import { store, type Clip, type Hint } from './store.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -255,6 +255,15 @@ export function pullTexts(editor: Editor) {
   if (!editor.view.composing) syncOccurrences(editor)
 }
 
+/** 変換が終わったら実行する処理（変換中に文書を書き換えると WKWebView で文字が二重に入る） */
+const afterCompose: (() => void)[] = []
+
+/** 日本語の変換中でなければすぐに、変換中なら変換が終わってから f を実行する */
+export function whenNotComposing(editor: Editor, f: () => void) {
+  if (editor.view.composing) afterCompose.push(f)
+  else f()
+}
+
 /** 同じ文の出現どうしと、リンクの表示を、モデルに合わせる */
 function syncOccurrences(editor: Editor) {
   const o = store.outline
@@ -415,7 +424,10 @@ function copyText(editor: Editor, text: string) {
   }
 }
 
-/** ⌘X（移す）・⌘C（参照を足す）：何も選んでいないとき、カーソルのある文を覚える */
+/**
+ * ⌘X（移す）・⌘C（参照を足す）：何も選んでいないとき、カーソルのある文を覚える。
+ * ⌘X はその場所から文を外す（⌘V で置くまで、ほかで使われていなければ画面から消える）
+ */
 function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   if (!editor.state.selection.empty) return false
   pullTexts(editor)
@@ -424,8 +436,23 @@ function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   const text = get(store.outline, c.id)?.text ?? ''
   const at = editor.state.selection.from
   copyText(editor, text)
-  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)).setMeta('leanings', true))
-  store.setClip({ id: c.id, mode, from: { parent: c.parent, rel: c.rel }, text })
+  const cl: Clip = { id: c.id, mode, from: { parent: c.parent, rel: c.rel }, text }
+  if (mode === 'ref') {
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)).setMeta('leanings', true))
+    store.setClip(cl)
+    return true
+  }
+  // カーソルを移す先：前の行。なければ、この文の子孫より後の行
+  const all = rows(editor.state.doc)
+  const i = all.findIndex((r) => r.pos === c.pos)
+  const to = all[i - 1] ?? all.find((r) => r.pos >= c.pos + c.node.nodeSize)
+  if (!to) return true // 最後の1文は切り取らない
+  let o = store.outline
+  // 前に切り取ったまま置いていない文は、元の場所へ戻す
+  const prev = store.clip
+  if (prev?.mode === 'move' && get(o, prev.id)) o = addRel(o, prev.from.parent, prev.from.rel, prev.id)
+  o = removeRel(o, c.parent, c.rel, c.id)
+  store.commit(o, { clip: cl, hint: { key: to.node.attrs.key, id: to.node.attrs.id, end: true } })
   return true
 }
 
@@ -434,18 +461,16 @@ function pasteClip(editor: Editor): boolean {
   const cl = store.clip
   pullTexts(editor)
   const c = currentOcc(editor)
-  if (!cl || !c || cl.id === c.id) return true
+  if (!cl || !c || !c.id || cl.id === c.id) return true
   let o = store.outline
   if (!get(o, cl.id)) return true
-  if (cl.mode === 'move') o = removeRel(o, cl.from.parent, cl.from.rel, cl.id)
   const s = get(o, c.id)!
   const replace =
     s.text === '' && !s.froms.length && !s.items.length && (store.layout.occurrences.get(c.id)?.length ?? 0) <= 1
   o = addRel(o, c.parent, c.rel, cl.id, { id: c.id, after: true })
   if (!c.parent) o = moveAfter(o, cl.id, c.id)
   if (replace) o = deleteSentence(removeRel(o, c.parent, c.rel, c.id), c.id)
-  if (cl.mode === 'move') store.setClip(null)
-  store.commit(o, { hint: { id: cl.id, parent: c.parent, end: true } })
+  store.commit(o, { hint: { id: cl.id, parent: c.parent, end: true }, ...(cl.mode === 'move' ? { clip: null } : {}) })
   return true
 }
 
@@ -513,6 +538,17 @@ export const SentenceKeys = Extension.create({
             return false
           },
           handleDrop: () => true,
+          handleDOMEvents: {
+            // ProseMirror が変換の結果を読み終えてから、ほかの出現を合わせ、待たせていた処理を行う
+            compositionend: () => {
+              setTimeout(() => {
+                if (editor.view.composing) return
+                pullTexts(editor)
+                afterCompose.splice(0).forEach((f) => f())
+              }, 50)
+              return false
+            },
+          },
         },
       }),
     ]
