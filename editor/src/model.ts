@@ -9,6 +9,7 @@ export interface SentenceJson {
   claimed: boolean
   froms: string[]
   supports: boolean
+  exemplifies: boolean
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 
@@ -33,6 +34,8 @@ export interface Sentence {
   froms: string[]
   /** 親を裏付ける（`+`。ADR 0006） */
   supports: boolean
+  /** 親の例示（`∋`。ADR 0007） */
+  exemplifies: boolean
   children: Sentence[]
 }
 
@@ -72,7 +75,7 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
     if (raw) rawAfter[s.id] = raw
   })
   const byId = new Map<string, Sentence>()
-  for (const s of sorted) byId.set(s.id, { id: s.id, text: s.text, claimed: s.claimed, froms: s.froms, supports: s.supports, children: [] })
+  for (const s of sorted) byId.set(s.id, { id: s.id, text: s.text, claimed: s.claimed, froms: s.froms, supports: s.supports, exemplifies: s.exemplifies, children: [] })
   const roots: Sentence[] = []
   for (const s of sorted) {
     const node = byId.get(s.id)!
@@ -92,6 +95,7 @@ export function sentenceCommand(s: Sentence, parent: string | null): string {
   if (parent) line += ` in ${parent}`
   line += ` ${leanString(s.text)}`
   if (s.supports && parent) line += ' +'
+  else if (s.exemplifies && parent) line += ' ∋'
   if (s.claimed) line += ' ⊢'
   if (s.froms.length) line += ' ⇐ ' + s.froms.join(' ')
   return line

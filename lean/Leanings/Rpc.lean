@@ -18,6 +18,7 @@ structure SentenceJson where
   claimed  : Bool
   froms    : Array String
   supports : Bool
+  exemplifies : Bool
   range    : Lsp.Range
   deriving ToJson, FromJson
 
@@ -87,7 +88,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
     let r : Lsp.Range := ⟨text.utf8PosToLspPos ⟨e.startPos⟩, text.utf8PosToLspPos ⟨e.stopPos⟩⟩
     { id := e.id.toString, parent := e.parent.map (·.toString), text := e.text
       claimed := e.claimed, froms := e.froms.map (·.toString)
-      supports := e.supports, range := r : SentenceJson }
+      supports := e.supports, exemplifies := e.exemplifies, range := r : SentenceJson }
   return { sentences, arrows, problems }
 
 @[server_rpc_method]
