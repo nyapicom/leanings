@@ -16,7 +16,7 @@ structure SentenceJson where
   parent   : Option String
   text     : String
   claimed  : Bool
-  froms    : Array String
+  froms    : Array (Array String)
   supports : Bool
   exemplifies : Bool
   range    : Lsp.Range
@@ -29,6 +29,8 @@ structure ArrowJson where
   dst  : String
   kind : String
   via  : Option String := none
+  /-- `follows` の矢印が属する前提の組（0 から） -/
+  group : Option Nat := none
   deriving ToJson, FromJson
 
 structure DocJson where
@@ -63,11 +65,12 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let mut arrows := #[]
   -- 文に書いた「⇐」
   for e in entries do
-    for f in e.froms do
-      if ids.contains f then
-        arrows := arrows.push { src := f.toString, dst := e.id.toString, kind := "follows" }
-      else
-        problems := problems.push s!"{e.id} の前提 {f} がない"
+    for h : i in [0:e.froms.size] do
+      for f in e.froms[i] do
+        if ids.contains f then
+          arrows := arrows.push { src := f.toString, dst := e.id.toString, kind := "follows", group := some i }
+        else
+          problems := problems.push s!"{e.id} の前提 {f} がない"
   -- 裏付け（`+`）：子から親へ
   for e in entries do
     if e.supports then
@@ -87,7 +90,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let sentences := entries.map fun e =>
     let r : Lsp.Range := ⟨text.utf8PosToLspPos ⟨e.startPos⟩, text.utf8PosToLspPos ⟨e.stopPos⟩⟩
     { id := e.id.toString, parent := e.parent.map (·.toString), text := e.text
-      claimed := e.claimed, froms := e.froms.map (·.toString)
+      claimed := e.claimed, froms := e.froms.map (·.map (·.toString))
       supports := e.supports, exemplifies := e.exemplifies, range := r : SentenceJson }
   return { sentences, arrows, problems }
 

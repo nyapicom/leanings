@@ -3,7 +3,7 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
 import { LeanClient, type Diagnostic } from './lsp'
-import { outlineFromLean, outlineToLean, type DocJson, type Outline, type SentenceJson } from './model'
+import { groupsAdd, outlineFromLean, outlineToLean, type DocJson, type Groups, type Outline, type SentenceJson } from './model'
 import {
   Doc,
   EmptySentenceBackspace,
@@ -33,7 +33,7 @@ type Selected = {
   pos: number
   id: string
   claimed: boolean
-  froms: string[]
+  froms: Groups
   parent: { id: string; kind: ParentRelation } | null
 } | null
 
@@ -169,7 +169,7 @@ export default function App() {
     })()
   }, [editor, applyDoc])
 
-  const setAttrs = (attrs: Partial<{ claimed: boolean; froms: string[] }>) => {
+  const setAttrs = (attrs: Partial<{ claimed: boolean; froms: Groups }>) => {
     if (!editor || !selected) return
     editor
       .chain()
@@ -192,11 +192,20 @@ export default function App() {
     editor?.commands.focus()
   }
 
-  /** 前提を足し、その文を子へ移す */
-  const addPremise = (id: string) => {
+  /** 前提を組 group に足し（組の数なら新しい組）、その文を子へ移す */
+  const addPremise = (id: string, group: number) => {
     if (!editor || !selected) return
-    setAttrs({ froms: [...selected.froms, id] })
+    setAttrs({ froms: groupsAdd(selected.froms, id, group) })
     if (movePremiseUnder(editor, selected.pos, id)) updateSelected(editor)
+  }
+
+  /** 組の前提だけを使って、この文を結論にする定理（Lean に直接書いたもの） */
+  const proofsOf = (id: string, group: string[]) => {
+    const byThm = new Map<string, string[]>()
+    for (const a of lastDoc.current?.arrows ?? []) {
+      if (a.kind === 'proof' && a.dst === id && a.via) byThm.set(a.via, [...(byThm.get(a.via) ?? []), a.src])
+    }
+    return [...byThm].filter(([, srcs]) => srcs.every((s) => group.includes(s))).map(([t]) => t)
   }
 
   const sentences = editor ? allSentences(editor) : []
@@ -248,36 +257,52 @@ export default function App() {
                   </div>
                 )}
                 <div className="froms">
-                  <div>この文の前提（これらが成り立つならこの文が成り立つ）</div>
-                  {selected.froms.map((f) => (
-                    <div key={f} className="from">
-                      <span>{labelOf(f)}</span>
-                      <button
-                        onClick={(e) => {
-                          setAttrs({ froms: selected.froms.filter((x) => x !== f) })
-                          backToEditor(e.currentTarget)
-                        }}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) addPremise(e.target.value)
-                      backToEditor(e.target)
+                  <div>この文の前提（組ごとに、組の前提がすべて成り立てばこの文が成り立つ）</div>
+                  {selected.froms.map((g, gi) => {
+                    const thms = proofsOf(selected.id, g)
+                    return (
+                      <div key={gi} className="group">
+                        <div className="group-head">
+                          <span>組 {gi + 1}</span>
+                          <span className={thms.length ? 'proved' : 'muted'}>
+                            {thms.length ? `証明あり（${thms.join('、')}）` : '引き受け（⇐）'}
+                          </span>
+                        </div>
+                        {g.map((f) => (
+                          <div key={f} className="from">
+                            <span>{labelOf(f)}</span>
+                            <button
+                              onClick={(e) => {
+                                setAttrs({
+                                  froms: selected.froms.map((h, hi) => (hi === gi ? h.filter((x) => x !== f) : h)).filter((h) => h.length),
+                                })
+                                backToEditor(e.currentTarget)
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                        <code className="prop">{[...g, selected.id].join(' → ')}</code>
+                        <PremiseSelect
+                          label="この組に前提を追加…"
+                          options={sentences.filter((s) => s.id !== selected.id && !g.includes(s.id))}
+                          onPick={(id, el) => {
+                            addPremise(id, gi)
+                            backToEditor(el)
+                          }}
+                        />
+                      </div>
+                    )
+                  })}
+                  <PremiseSelect
+                    label={selected.froms.length ? '別の組（別の導き方）で前提を追加…' : '前提を追加…'}
+                    options={sentences.filter((s) => s.id !== selected.id)}
+                    onPick={(id, el) => {
+                      addPremise(id, selected.froms.length)
+                      backToEditor(el)
                     }}
-                  >
-                    <option value="">前提を追加…</option>
-                    {sentences
-                      .filter((s) => s.id !== selected.id && !selected.froms.includes(s.id))
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.label || '（空の文）'}
-                        </option>
-                      ))}
-                  </select>
+                  />
                 </div>
               </>
             ) : (
@@ -307,5 +332,22 @@ export default function App() {
         </aside>
       </main>
     </div>
+  )
+}
+
+function PremiseSelect(props: {
+  label: string
+  options: { id: string; label: string }[]
+  onPick: (id: string, el: HTMLSelectElement) => void
+}) {
+  return (
+    <select value="" onChange={(e) => e.target.value && props.onPick(e.target.value, e.target)}>
+      <option value="">{props.label}</option>
+      {props.options.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.label || '（空の文）'}
+        </option>
+      ))}
+    </select>
   )
 }

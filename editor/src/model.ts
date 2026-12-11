@@ -7,7 +7,7 @@ export interface SentenceJson {
   parent: string | null
   text: string
   claimed: boolean
-  froms: string[]
+  froms: string[][]
   supports: boolean
   exemplifies: boolean
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
@@ -18,6 +18,7 @@ export interface ArrowJson {
   dst: string
   kind: 'follows' | 'proof' | 'supports'
   via?: string | null
+  group?: number | null
 }
 
 export interface DocJson {
@@ -31,7 +32,8 @@ export interface Sentence {
   id: string
   text: string // `[[ID]]`・`[[ID|表示名]]` を含む本文
   claimed: boolean
-  froms: string[]
+  /** 前提の組（ADR 0009）。組ごとに「組の前提がすべて成り立てばこの文」 */
+  froms: Groups
   /** 親を裏付ける（`+`。ADR 0006） */
   supports: boolean
   /** 親の例示（`∋`。ADR 0007） */
@@ -47,6 +49,26 @@ export interface Outline {
   header: string
   roots: Sentence[]
   rawAfter: Record<string, string>
+}
+
+/** 前提の組の並び（ADR 0009） */
+export type Groups = string[][]
+
+/** id が入っている最初の組。なければ -1 */
+export function groupOf(groups: Groups, id: string): number {
+  return groups.findIndex((g) => g.includes(id))
+}
+
+/** id をすべての組から外す。空になった組は消す */
+export function groupsRemove(groups: Groups, id: string): Groups {
+  return groups.map((g) => g.filter((x) => x !== id)).filter((g) => g.length)
+}
+
+/** id を組 at に足す（at が組の数以上なら新しい組）。at を省くと最後の組（なければ新しい組） */
+export function groupsAdd(groups: Groups, id: string, at?: number): Groups {
+  const i = at ?? Math.max(groups.length - 1, 0)
+  if (i >= groups.length) return [...groups, [id]]
+  return groups.map((g, j) => (j === i && !g.includes(id) ? [...g, id] : g))
 }
 
 export function newId(): string {
@@ -97,7 +119,7 @@ export function sentenceCommand(s: Sentence, parent: string | null): string {
   if (s.supports && parent) line += ' +'
   else if (s.exemplifies && parent) line += ' ∋'
   if (s.claimed) line += ' ⊢'
-  if (s.froms.length) line += ' ⇐ ' + s.froms.join(' ')
+  for (const g of s.froms) if (g.length) line += ' ⇐ ' + g.join(' ')
   return line
 }
 

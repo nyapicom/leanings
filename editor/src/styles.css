@@ -5,6 +5,7 @@
   --line: #e5e1d8;
   --panel: #f3f1ec;
   --follows: #2563eb;
+  --derives: #b45309;
   --proof: #16a34a;
   --error: #dc2626;
   --link: #7c3aed;
@@ -18,6 +19,7 @@
     --line: #2e3036;
     --panel: #1f2125;
     --follows: #60a5fa;
+    --derives: #fbbf24;
     --proof: #4ade80;
     --error: #f87171;
     --link: #c4b5fd;
@@ -47,7 +49,19 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.rel-because::before { content: "∵"; }
 .editor li.rel-therefore::before { content: "∴"; }
 .editor li.rel-supports::before { content: "+"; }
-.editor li.rel-example::before { content: "∋"; color: var(--muted); }
+.editor li.rel-example::before { content: "∋"; }
+/* 向き（ADR 0009）：親を支える（∵ +）は青、親から出る（∴ ∋）は橙 */
+.editor li.rel-therefore::before, .editor li.rel-example::before { color: var(--derives); }
+/* 前提の組：組の最初の文にだけ ∵ を出し、組を括弧でくくる */
+.editor li.rel-because:not(.g-start)::before { content: ""; }
+.editor li.rel-because::before { left: -24px; }
+.editor li.rel-because::after {
+  content: ""; position: absolute; left: -8px; top: 0; bottom: 0; width: 4px;
+  border-left: 1.5px solid var(--follows); pointer-events: none;
+}
+.editor li.rel-because.g-start::after { top: 0.45em; border-top: 1.5px solid var(--follows); }
+.editor li.rel-because.g-end::after { bottom: 0.45em; border-bottom: 1.5px solid var(--follows); }
+.editor li.rel-because.via-proof::after { border-color: var(--proof); }
 .editor li.via-proof::before { color: var(--proof); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
@@ -59,6 +73,10 @@ aside section:first-child h3 { margin-top: 0; }
 aside label { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .muted { color: var(--muted); }
 .froms { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.group { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--follows); padding-left: 8px; margin: 4px 0; }
+.group-head { display: flex; justify-content: space-between; font-size: 12px; }
+.group .proved { color: var(--proof); }
+.group .prop { font-size: 11px; color: var(--muted); word-break: break-all; }
 .from { display: flex; justify-content: space-between; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
 .from button, button.link { border: none; background: none; color: inherit; cursor: pointer; padding: 0; font: inherit; }
 select { font: inherit; margin-top: 4px; }

@@ -20,6 +20,8 @@ sentence s_5a6b7c in s_7f3a9c "たとえば2番目に好きな茶碗" ∋
   何も付けない子は「その他」（補足・説明など）。
 - `⊢` は筆者がこの文を主張していること。
 - `⇐ A B …` は「A かつ B … ならばこの文」を筆者が引き受けていること（Lean の `→`）。
+  `⇐ A B ⇐ C D` のように何度も書くと、前提の組（別々の導き方）になる。「A かつ B」でも
+  「C かつ D」でもこの文が導ける（ADR 0009）。
   前提の文は後ろに書かれていてもよい（結論を先に書くため）。前提の存在確認は RPC で行う。
 
 英単語のキーワード（`claimed` など）にすると、この構文を import した文書でその単語を
@@ -38,7 +40,8 @@ structure SentenceEntry where
   parent   : Option Name
   text     : String
   claimed  : Bool
-  froms    : Array Name
+  /-- 前提の組。組ごとに「組の前提がすべて成り立てばこの文」 -/
+  froms    : Array (Array Name)
   /-- 親を裏付ける（`+`） -/
   supports : Bool := false
   /-- 親の例示（`∋`） -/
@@ -79,7 +82,7 @@ partial def firstAtom : Syntax → Option String
   | _ => none
 
 syntax (name := sentenceCmd)
-  "sentence " ident (" in " ident)? str (" +" <|> " ∋")? (" ⊢")? (" ⇐" (ppSpace ident)+)? : command
+  "sentence " ident (" in " ident)? str (" +" <|> " ∋")? (" ⊢")? (" ⇐" (ppSpace ident)+)* : command
 
 @[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
   let id := stx[1]
@@ -91,7 +94,8 @@ syntax (name := sentenceCmd)
   let supports := mark == some "+"
   let exemplifies := mark == some "∋"
   let isClaimed := stx[5].getOptional?.isSome
-  let froms := if stx[6].getNumArgs == 2 then stx[6][1].getArgs.map (·.getId) else #[]
+  -- `(" ⇐" (ppSpace ident)+)*` は、組ごとに [⇐, 名前の並び] の node が並ぶ
+  let froms := stx[6].getArgs.map fun g => g[1].getArgs.map (·.getId)
   let idStx : Ident := ⟨id⟩
   let textStx : StrLit := ⟨stx[3]⟩
   elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))

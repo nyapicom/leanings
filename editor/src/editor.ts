@@ -2,11 +2,11 @@
 // 文書は1つの箇条書き。箇条書きの項目が文で、入れ子が文の親子（ノートという単位はない）。
 import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
-import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
-import { newId, parsePieces, piecesToText, type ArrowJson, type Outline, type Piece, type Sentence } from './model'
+import { groupOf, groupsAdd, groupsRemove, newId, parsePieces, piecesToText, type ArrowJson, type Groups, type Outline, type Piece, type Sentence } from './model'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -28,8 +28,13 @@ export const SentenceItem = ListItem.extend({
       // DOM にも書き出す。入力（日本語の変換など）で ProseMirror が DOM を読み直しても消えないように
       froms: {
         default: [],
-        parseHTML: (el) => (el.getAttribute('data-froms') ?? '').split(' ').filter(Boolean),
-        renderHTML: (a) => (a.froms?.length ? { 'data-froms': a.froms.join(' ') } : {}),
+        // 組は「|」、組の中は空白で区切る
+        parseHTML: (el) =>
+          (el.getAttribute('data-froms') ?? '')
+            .split('|')
+            .map((g) => g.split(' ').filter(Boolean))
+            .filter((g) => g.length),
+        renderHTML: (a) => (a.froms?.length ? { 'data-froms': (a.froms as Groups).map((g) => g.join(' ')).join('|') } : {}),
       },
       supports: {
         default: false,
@@ -206,7 +211,7 @@ export const SentenceClipboard = Extension.create({
                   ? {
                       ...n.attrs,
                       id: rename.get(n.attrs.id) ?? n.attrs.id,
-                      froms: (n.attrs.froms ?? []).map((f: string) => rename.get(f) ?? f),
+                      froms: ((n.attrs.froms ?? []) as Groups).map((g) => g.map((f) => rename.get(f) ?? f)),
                     }
                   : n.attrs
               return n.type.create(attrs, Fragment.from(kids), n.marks)
@@ -364,7 +369,7 @@ export const Status = Extension.create({
 
 /**
  * 文の左の記号で、親や兄弟との関係を示す（矢印の代わり）。
- * - ∵：親の前提（親の ⇐ にこの文がある）
+ * - ∵：親の前提（親の ⇐ にこの文がある）。前提の組（ADR 0009）は括弧でくくり、組の最初の文にだけ ∵ を出す
  * - ∴：子以外の文から導かれる（親からの当てはめ、前に置いた前提などから）
  * - +：親を裏付ける（帰納・類推。導かない）
  * - ∋：親の例示（子は親（概念）を満たす。ADR 0008）
@@ -386,11 +391,14 @@ export const Relations = Extension.create({
         props: {
           decorations(state) {
             const proofs = relationsKey.getState(state) ?? []
-            const follows = (n: PMNode) => new Set<string>(n.attrs.froms ?? [])
+            const follows = (n: PMNode) => new Set<string>(((n.attrs.froms ?? []) as Groups).flat())
             const proved = (n: PMNode) => new Set(proofs.filter((a) => a.dst === n.attrs.id).map((a) => a.src))
             const decos: Decoration[] = []
             const walk = (list: PMNode, listPos: number, parent: PMNode | null) => {
-              list.forEach((item, offset) => {
+              const groups: Groups = parent?.attrs.froms ?? []
+              const gs: number[] = []
+              list.forEach((c) => void gs.push(groupOf(groups, c.attrs.id)))
+              list.forEach((item, offset, index) => {
                 const pos = listPos + 1 + offset
                 const id = item.attrs.id
                 const children = new Set<string>()
@@ -398,8 +406,13 @@ export const Relations = Extension.create({
                   if (c.type.name === 'bulletList') c.forEach((g) => void children.add(g.attrs.id))
                 })
                 let cls: string | null = null
-                if (parent && follows(parent).has(id)) cls = 'rel-because'
-                else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof'
+                const g = gs[index]
+                if (parent && g >= 0) {
+                  cls = 'rel-because'
+                  if (gs[index - 1] !== g) cls += ' g-start'
+                  if (gs[index + 1] !== g) cls += ' g-end'
+                }
+                else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof g-start g-end'
                 else if (parent && item.attrs.supports) cls = 'rel-supports'
                 else if (parent && item.attrs.exemplifies) cls = 'rel-example'
                 else if ([...follows(item)].some((f) => !children.has(f))) cls = 'rel-therefore'
@@ -421,8 +434,49 @@ export const Relations = Extension.create({
 })
 
 /**
- * 前提を足したら、その文（と子孫）を結論の子へ移す。子の中では前提を先に並べる
- * （前提 → その他の子（具体例など））。結論の祖先や、すでに子の文は動かさない。移したら true
+ * 子を並べ直す：前提（組の順。同じ組は続けて）→ 裏付け → その他（当てはめ・例示などは元の順のまま）。
+ * 親を支える子（∵ +）が先、親から出る子（∴ ∋）が後になる。カーソルは同じ文の同じ位置に保つ
+ */
+export function arrangeChildren(tr: Transaction, parentPos: number): void {
+  const parent = tr.doc.nodeAt(parentPos)
+  if (!parent) return
+  let listPos = -1
+  parent.forEach((c, off) => {
+    if (c.type.name === 'bulletList') listPos = parentPos + 1 + off
+  })
+  if (listPos < 0) return
+  const list = tr.doc.nodeAt(listPos)!
+  const groups: Groups = parent.attrs.froms ?? []
+  const key = (c: PMNode) => {
+    const g = groupOf(groups, c.attrs.id)
+    return g >= 0 ? g : c.attrs.supports ? groups.length : groups.length + 1
+  }
+  const kids: PMNode[] = []
+  list.forEach((c) => void kids.push(c))
+  const sorted = kids.map((c, i) => ({ c, i })).sort((a, b) => key(a.c) - key(b.c) || a.i - b.i).map((x) => x.c)
+  if (sorted.every((c, i) => c === kids[i])) return
+  // カーソルのある子と、その中での位置を覚えておく
+  const head = tr.selection.head
+  let keep: { id: string; off: number } | null = null
+  list.forEach((c, off) => {
+    const start = listPos + 1 + off
+    if (start < head && head < start + c.nodeSize) keep = { id: c.attrs.id, off: head - start }
+  })
+  tr.replaceWith(listPos + 1, listPos + list.nodeSize - 1, sorted)
+  if (keep) {
+    const { id, off } = keep as { id: string; off: number }
+    let at = listPos + 1
+    for (const c of sorted) {
+      if (c.attrs.id === id) break
+      at += c.nodeSize
+    }
+    tr.setSelection(TextSelection.near(tr.doc.resolve(at + off)))
+  }
+}
+
+/**
+ * 前提を足したら、その文（と子孫）を結論の子へ移し、子を並べ直す（arrangeChildren）。
+ * 前の親への裏付け・例示の印は外す。結論の祖先は動かさない。動かしたら true
  */
 export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseId: string): boolean {
   const { state } = editor
@@ -435,38 +489,26 @@ export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseI
   })
   if (premPos < 0) return false
   const found = state.doc.nodeAt(premPos)!
-  // 前提になったので、前の親への裏付け・例示は外す
+  if (premPos <= conclusionPos && conclusionPos < premPos + found.nodeSize) return false // 祖先
   const prem = found.type.create({ ...found.attrs, supports: false, exemplifies: false }, found.content, found.marks)
-  if (premPos <= conclusionPos && conclusionPos < premPos + prem.nodeSize) return false // 祖先
+  const tr = state.tr
   const $p = state.doc.resolve(premPos)
   if ($p.depth >= 2 && $p.before($p.depth - 1) === conclusionPos) {
-    // すでに子：動かさず、裏付け・例示の印だけ外す
-    if (found.attrs.supports || found.attrs.exemplifies) editor.view.dispatch(state.tr.setNodeMarkup(premPos, undefined, prem.attrs))
-    return false
-  }
-  // 消す範囲（兄弟がいなければ入れ子の箇条書きごと）
-  const list = $p.parent
-  const [from, to] =
-    list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + found.nodeSize]
-  // 入れる位置：結論の子の箇条書きで、最後の前提の後ろ
-  const froms: string[] = conclusion.attrs.froms ?? []
-  const tr = state.tr
-  let sub: { node: PMNode; pos: number } | null = null
-  conclusion.forEach((c, off) => {
-    if (c.type.name === 'bulletList') sub = { node: c, pos: conclusionPos + 1 + off }
-  })
-  if (sub) {
-    const { node, pos } = sub as { node: PMNode; pos: number }
-    let at = pos + 1
-    node.forEach((c, off) => {
-      if (c.attrs.id !== premiseId && froms.includes(c.attrs.id)) at = pos + 1 + off + c.nodeSize
-    })
-    tr.insert(at, prem)
+    tr.setNodeMarkup(premPos, undefined, prem.attrs) // すでに子：動かさず、印だけ外す
   } else {
-    const listType = state.schema.nodes.bulletList
-    tr.insert(conclusionPos + conclusion.nodeSize - 1, listType.create(null, prem))
+    // 消す範囲（兄弟がいなければ入れ子の箇条書きごと）
+    const list = $p.parent
+    const [from, to] =
+      list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + found.nodeSize]
+    let sub = -1
+    conclusion.forEach((c, off) => {
+      if (c.type.name === 'bulletList') sub = conclusionPos + 1 + off
+    })
+    if (sub >= 0) tr.insert(sub + state.doc.nodeAt(sub)!.nodeSize - 1, prem)
+    else tr.insert(conclusionPos + conclusion.nodeSize - 1, state.schema.nodes.bulletList.create(null, prem))
+    tr.delete(tr.mapping.map(from), tr.mapping.map(to))
   }
-  tr.delete(tr.mapping.map(from), tr.mapping.map(to))
+  arrangeChildren(tr, tr.mapping.map(conclusionPos))
   editor.view.dispatch(tr)
   return true
 }
@@ -490,9 +532,9 @@ export function parentRelation(doc: PMNode, pos: number): { pos: number; id: str
   const parent = doc.nodeAt(parentPos)!
   const item = doc.nodeAt(pos)!
   const pid: string = parent.attrs.id
-  const kind: ParentRelation = (parent.attrs.froms ?? []).includes(item.attrs.id)
+  const kind: ParentRelation = groupOf(parent.attrs.froms ?? [], item.attrs.id) >= 0
     ? 'premise'
-    : (item.attrs.froms ?? []).includes(pid)
+    : groupOf(item.attrs.froms ?? [], pid) >= 0
       ? 'applies'
       : item.attrs.supports
         ? 'supports'
@@ -502,7 +544,10 @@ export function parentRelation(doc: PMNode, pos: number): { pos: number; id: str
   return { pos: parentPos, id: pid, kind }
 }
 
-/** 親との関係を変える。他の種類の印（親の ⇐・子の ⇐ 親・裏付け・例示）は外す */
+/**
+ * 親との関係を変える。他の種類の印（親の ⇐・子の ⇐ 親・裏付け・例示）は外し、子を並べ直す。
+ * 前提にするときは親の最後の組に足す。当てはめは子の ⇐ に親だけの組を足す
+ */
 export function setParentRelation(editor: Editor, pos: number, kind: ParentRelation): void {
   const doc = editor.state.doc
   const rel = parentRelation(doc, pos)
@@ -510,16 +555,17 @@ export function setParentRelation(editor: Editor, pos: number, kind: ParentRelat
   if (!rel || !item) return
   const parent = doc.nodeAt(rel.pos)!
   const id: string = item.attrs.id
-  const pFroms: string[] = (parent.attrs.froms ?? []).filter((f: string) => f !== id)
-  const iFroms: string[] = (item.attrs.froms ?? []).filter((f: string) => f !== rel.id)
+  const pFroms = groupsRemove(parent.attrs.froms ?? [], id)
+  const iFroms = groupsRemove(item.attrs.froms ?? [], rel.id)
   const tr = editor.state.tr
-  tr.setNodeMarkup(rel.pos, undefined, { ...parent.attrs, froms: kind === 'premise' ? [...pFroms, id] : pFroms })
+  tr.setNodeMarkup(rel.pos, undefined, { ...parent.attrs, froms: kind === 'premise' ? groupsAdd(pFroms, id) : pFroms })
   tr.setNodeMarkup(pos, undefined, {
     ...item.attrs,
-    froms: kind === 'applies' ? [...iFroms, rel.id] : iFroms,
+    froms: kind === 'applies' ? [...iFroms, [rel.id]] : iFroms,
     supports: kind === 'supports',
     exemplifies: kind === 'example',
   })
+  arrangeChildren(tr, rel.pos)
   editor.view.dispatch(tr)
 }
 
@@ -696,7 +742,7 @@ export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
   // 根の文には裏付け・例示の相手（親）がない
   const prune = (s: Sentence, root: boolean): Sentence => ({
     ...s,
-    froms: s.froms.filter((f) => ids.has(f)),
+    froms: s.froms.map((g) => g.filter((f) => ids.has(f))).filter((g) => g.length),
     supports: s.supports && !root,
     exemplifies: s.exemplifies && !root,
     children: s.children.map((c) => prune(c, false)),
