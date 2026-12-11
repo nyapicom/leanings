@@ -57,7 +57,7 @@ partial def collect (cur : Option Name) (b : Expr) : MetaM (Array Item) := do
   | Block.claim p => return #[{ sid := n, kind := .claim, e := p }]
   | Block.proof p _ => return #[{ sid := n, kind := .proof, e := p }]
   | Block.wants _ g => return #[{ sid := n, kind := .goal, e := g }]
-  | Block.samePred p q => return #[{ sid := n, kind := .goal, e := p }, { sid := n, kind := .goal, e := q }]
+  | Block.same _ p q => return #[{ sid := n, kind := .goal, e := p }, { sid := n, kind := .goal, e := q }]
   | Block.guess inner => collect cur inner
   | Block.means m g => return #[{ sid := n, kind := .means, e := m, e2 := g }]
   | _ => return #[]

@@ -94,8 +94,9 @@ inductive Block : Type 1 where
   | reason (target : Prop) (s : Text)
   /-- 主張 `p` は（型に現れる仮定のもとで）厳密に導かれる -/
   | proof (p : Prop) (pf : p)
-  /-- 筆者は `p` と `q` を同じ意味だと考えている（記録） -/
-  | same (p q : Prop)
+  /-- 筆者は `p` と `q` を同じ意味だと考えている（記録）。穴の数によらず1つの形：
+  性質（穴1個）は `α := Thing`、主張（穴0個）は `α := Unit`（`Block.sameP` を使う） -/
+  | same {α : Type} (p q : α → Prop)
   /-- 筆者は「P なら典型的には Q」と考えている（記録） -/
   | typically {α : Type} (p q : α → Prop)
   /-- 筆者は `p` を推測として述べている（「〜かもしれない」）。引き受けた主張ではない -/
@@ -106,8 +107,6 @@ inductive Block : Type 1 where
   /-- 筆者は「`m` は `g` の手段」と考えている（記録）。必要条件（`g → m`）とは別物：
   必要条件には副作用も含まれるが、手段は筆者が選んだものだけ -/
   | means (m g : Thing → Prop)
-  /-- 筆者は性質 `p` と `q` を同じ意味だと考えている（「言い換えると」。性質版の `same`） -/
-  | samePred (p q : Thing → Prop)
   /-- 記録 `b` を推測として述べている（「〜のでは？」）。閉包には入れない -/
   | guess (b : Block)
   /-- `source` が `p` を述べている・問うている（言及）。筆者は `p` を引き受けていない -/
@@ -231,18 +230,24 @@ end Rel
 A と B を同じと考えるなら B と A も同じと考えているはずなので、
 反射律・対称律・推移律を定義そのものに入れている。 -/
 
-inductive ThinksSame (doc : Doc) : Prop → Prop → Prop where
-  | recorded {p q : Prop} : Block.same p q ∈ doc → ThinksSame doc p q
-  | refl (p : Prop) : ThinksSame doc p p
-  | symm {p q : Prop} : ThinksSame doc p q → ThinksSame doc q p
-  | trans {p q r : Prop} : ThinksSame doc p q → ThinksSame doc q r → ThinksSame doc p r
+inductive ThinksSame (doc : Doc) {α : Type} : (α → Prop) → (α → Prop) → Prop where
+  | recorded {p q} : Block.same p q ∈ doc → ThinksSame doc p q
+  | refl (p) : ThinksSame doc p p
+  | symm {p q} : ThinksSame doc p q → ThinksSame doc q p
+  | trans {p q r} : ThinksSame doc p q → ThinksSame doc q r → ThinksSame doc p r
 
 /-- 定義から、どの文書についても同値関係になる -/
-theorem ThinksSame.equivalence (doc : Doc) : Equivalence (ThinksSame doc) :=
+theorem ThinksSame.equivalence (doc : Doc) {α : Type} : Equivalence (@ThinksSame doc α) :=
   ⟨ThinksSame.refl, ThinksSame.symm, ThinksSame.trans⟩
 
-instance (doc : Doc) : Std.Refl (ThinksSame doc) := ⟨ThinksSame.refl⟩
-instance (doc : Doc) : Std.Symm (ThinksSame doc) := ⟨fun _ _ => ThinksSame.symm⟩
+instance (doc : Doc) {α : Type} : Std.Refl (@ThinksSame doc α) := ⟨ThinksSame.refl⟩
+instance (doc : Doc) {α : Type} : Std.Symm (@ThinksSame doc α) := ⟨fun _ _ => ThinksSame.symm⟩
+
+/-- 主張（穴0個の文）を穴0個の性質として見る -/
+abbrev Claim (p : Prop) : Unit → Prop := fun _ => p
+
+/-- 主張どうしの「同じと考えている」の記録 -/
+abbrev Block.sameP (p q : Prop) : Block := .same (Claim p) (Claim q)
 
 /-! ## 「典型的には言えると考えている」関係
 
@@ -257,7 +262,7 @@ instance (doc : Doc) : Std.Symm (ThinksSame doc) := ⟨fun _ _ => ThinksSame.sym
 inductive Wanted (doc : List Block) : Thing → (Thing → Prop) → Prop where
   | recorded {x who g} : Block.wants who g ∈ doc → who x → Wanted doc x g
   | means {x m g} : Wanted doc x g → Block.means m g ∈ doc → Wanted doc x m
-  | same {x p q} : Wanted doc x p → Block.samePred p q ∈ doc ∨ Block.samePred q p ∈ doc → Wanted doc x q
+  | same {x p q} : Wanted doc x p → ThinksSame doc p q → Wanted doc x q
 
 /-- どの望みも、たどれば記録された望み（手段でない望み）に接地している -/
 theorem Wanted.grounded {doc x p} (h : Wanted doc x p) :
@@ -335,5 +340,44 @@ UI ではタイムラインとして描ける。 -/
 
 def Before {α : Type} (l : List α) (x y : α) : Prop :=
   ∃ i j : Nat, l[i]? = some x ∧ l[j]? = some y ∧ i < j
+
+/-- 重複のない列では、同じ要素の位置は1つに決まる -/
+theorem nodup_index_unique {α : Type} [DecidableEq α] {l : List α} (hn : l.Nodup)
+    {i j : Nat} {x : α} (hi : l[i]? = some x) (hj : l[j]? = some x) : i = j := by
+  obtain ⟨hi', ei⟩ := List.getElem?_eq_some_iff.mp hi
+  obtain ⟨hj', ej⟩ := List.getElem?_eq_some_iff.mp hj
+  have a := hn.idxOf_getElem i hi'
+  have b := hn.idxOf_getElem j hj'
+  rw [ei] at a; rw [ej] at b
+  exact a.symm.trans b
+
+/-! `Before` の律。列に重複があると成り立たない（例：`[a, b, a]` では a は b の前にも後にもあり、
+a は a 自身の前にもある）。重複がなければ、非反射・推移・非対称（狭義の順序）になる。
+エディタでは列の要素は文の ID（重複しない）なので、この前提は自動的に満たされる。 -/
+
+theorem Before.irrefl {α : Type} [DecidableEq α] {l : List α} (hn : l.Nodup) (x : α) :
+    ¬ Before l x x := by
+  rintro ⟨i, j, hi, hj, hlt⟩
+  have := nodup_index_unique hn hi hj
+  omega
+
+theorem Before.trans {α : Type} [DecidableEq α] {l : List α} (hn : l.Nodup) {x y z : α} :
+    Before l x y → Before l y z → Before l x z := by
+  rintro ⟨i, j, hi, hj, h1⟩ ⟨j', k, hj', hk, h2⟩
+  have := nodup_index_unique hn hj hj'
+  exact ⟨i, k, hi, hk, by omega⟩
+
+theorem Before.asymm {α : Type} [DecidableEq α] {l : List α} (hn : l.Nodup) {x y : α} :
+    Before l x y → ¬ Before l y x := by
+  rintro ⟨i, j, hi, hj, h1⟩ ⟨j', i', hj', hi', h2⟩
+  have := nodup_index_unique hn hi hi'
+  have := nodup_index_unique hn hj hj'
+  omega
+
+/-- 中庸（最適解が間にある）：列の中に「悪い・良い・悪い」の並びがある。
+両端（考えなさ過ぎ・考えすぎ）が悪く、その間に良いものがある。
+サンプル04の「数回逆転する」の片方と同じ形 -/
+def GoldenMean {α : Type} (l : List α) (good : α → Prop) : Prop :=
+  ∃ a b c, Before l a b ∧ Before l b c ∧ ¬ good a ∧ good b ∧ ¬ good c
 
 end Leanings

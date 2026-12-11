@@ -46,6 +46,20 @@ def GoodThings (x : Thing) : Prop := Stmt s!"{x.name}は楽しい趣味や美し
 def FEP (x : Thing) : Prop := Stmt s!"{x.name}は自由エネルギー原理に従って予測誤差を最小化する"
 def NothingSpecial (x : Thing) : Prop := Stmt s!"{x.name}は成長の過程で特に何も無かった"
 
+/-! ## 考える量（中庸） -/
+
+def underthink : Thing := ⟨"考えなさ過ぎ"⟩
+def moderate   : Thing := ⟨"ほどほどに考えて行動する"⟩
+def overthink  : Thing := ⟨"考えすぎ"⟩
+def thinkingLevels : List Thing := [underthink, moderate, overthink]
+def Expands (x : Thing) : Prop := Stmt s!"{x.name}だと世界は広がる"
+
+/-- 両端が悪く、間が良い。間が良いことは本文に明示されていないが、
+「判断を打ち切って行動することもある」から筆者が引き受けていると読んだ -/
+theorem golden (h1 : ¬ Expands underthink) (h2 : Expands moderate) (h3 : ¬ Expands overthink) :
+    GoldenMean thinkingLevels Expands :=
+  ⟨underthink, moderate, overthink, ⟨0, 1, rfl, rfl, by decide⟩, ⟨1, 2, rfl, rfl, by decide⟩, h1, h2, h3⟩
+
 /-! ## 子どもの話（厳密な主張として） -/
 
 def IsChild     (x : Thing) : Prop := Stmt s!"{x.name}は子どもである"
@@ -81,7 +95,7 @@ def doc : Doc := [
       [.link `GreatestDesire.coverage (some Rel.revises), .str "や",
        .link `GreatestDesire.purpose (some Rel.revises), .str "について再考して思い直したこと。"] [] [],
     .sent `GreatestDesire.s_desire "自身の最大の欲求：世界の全貌を認識したい。言い換えると、自己の世界モデルを完全にしたい。"
-      [.wants (· = me) WorldAll, .samePred WorldAll WorldModel] [
+      [.wants (· = me) WorldAll, .same WorldAll WorldModel] [
       .sent `GreatestDesire.s_means "そのために情報量の多そうなフィールドに行くし、情報量の多そうな場面に行くための環境や能力を得る必要もある。"
         [.means InfoField WorldModel, .means EnvAbility InfoField] [
         .sent `GreatestDesire.s_eng "エンジニアの文化や考え方を知るには、エンジニアになるための素養や能力が必要になる。リーダーになってから見える光景を見るには、リーダーになる能力が要求される。"
@@ -113,7 +127,9 @@ def doc : Doc := [
             [.claim (Stmt "人間もしばしばビュリダンのロバに陥る"),
              .conjecture (Stmt "ビュリダンのロバは解像度が上がれば避けられる")] [],
           .sent `GreatestDesire.s_balance "考えすぎても行動できなくて世界は広がらないし、考えなさ過ぎても世界は広がらない。"
-            [.claim (Stmt "考えすぎると世界は広がらない"), .claim (Stmt "考えなさ過ぎると世界は広がらない")] []
+            [.claim (¬ Expands overthink), .claim (¬ Expands underthink),
+             .claim (Expands moderate),  -- 暗黙（上の golden の注）
+             .claim (GoldenMean thinkingLevels Expands), .proof _ @golden] []
         ],
         .sent `GreatestDesire.s_ask "人に聞くこともある。「その人に聞いたら視界がひらけるかもしれない」という自分のモデルを信じて聞くことになる。AIに意見を聞くこともある。"
           [.means AskPeople UpdateModel, .means AskAI UpdateModel] []
@@ -134,7 +150,7 @@ def doc : Doc := [
       .sent `GreatestDesire.s_instinct "割と本能のままでは？と思っている。"
         [.conjecture (Stmt "この欲求は割と本能のままである")] [
         .sent `GreatestDesire.s_fep "脳モデルの有力な仮説の一つである自由エネルギー原理そのものなので。"
-          [.samePred WorldModel FEP] [],
+          [.same WorldModel FEP] [],
         .sent `GreatestDesire.s_others "なので、成長の過程で特に何か無ければ他の人もデフォルトでこうなるのでは？と心のなかでは思っている。"
           [.guess (.wants NothingSpecial WorldAll)] []  -- 他の人の望みも同じ書き方。推測なので guess
       ]
@@ -158,7 +174,7 @@ theorem greatest {p} (h : Wanted doc.records me p) :
 /-- 例：エンジニアの素養を得ることも（手段として）望んでいる -/
 example : Wanted doc.records me EngAbility :=
   have h0 : Wanted doc.records me WorldAll   := .recorded (who := (· = me)) (by simp [doc, Block.flat, Block.flatList]) rfl
-  have h1 : Wanted doc.records me WorldModel := .same h0 (.inl (by simp [doc, Block.flat, Block.flatList]))
+  have h1 : Wanted doc.records me WorldModel := .same h0 (.recorded (by simp [doc, Block.flat, Block.flatList]))
   have h2 : Wanted doc.records me InfoField  := .means h1 (by simp [doc, Block.flat, Block.flatList])
   have h3 : Wanted doc.records me KnowEng    := .means h2 (by simp [doc, Block.flat, Block.flatList])
   .means h3 (by simp [doc, Block.flat, Block.flatList])

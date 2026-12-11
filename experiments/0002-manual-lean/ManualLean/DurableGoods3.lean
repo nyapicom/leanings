@@ -65,17 +65,17 @@ example : KeepBest dishes = u1 := rfl
 def doc : Doc := [
   .claim u1,
   .claim u2,
-  .same u2 Law,
+  .sameP u2 Law,
   .proof (Law → DishesABCD → DishesKeep) dishes_keep,
-  .same u1 DishesKeep
+  .sameP u1 DishesKeep
 ]
 
 /-- 記録は u1 → DishesKeep の向きだけだが、逆向きも導ける（対称律） -/
-example : ThinksSame doc DishesKeep u1 :=
+example : ThinksSame doc (Claim DishesKeep) (Claim u1) :=
   .symm (.recorded (by simp [doc]))
 
 /-- 記録されていない組は導けない、ということは Lean の中では示せない（記録は開いている）。
 導けた組だけが「筆者が同じと考えている」。 -/
-example : Equivalence (ThinksSame doc) := ThinksSame.equivalence doc
+example : Equivalence (@ThinksSame doc Unit) := ThinksSame.equivalence doc
 
 end DurableGoods3
