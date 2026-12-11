@@ -1,0 +1,92 @@
+// 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
+// 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
+import { layout, type Layout, type Rel } from './layout.ts'
+import type { Outline } from './model.ts'
+
+/** 描き直した後にカーソルを置く場所 */
+export type Hint = { key?: string; id: string; parent?: string | null; offset?: number; end?: boolean }
+
+/** 文ごとの切り取り・写し（⌘X / ⌘C） */
+export type Clip = { id: string; mode: 'move' | 'ref'; from: { parent: string | null; rel: Rel }; text: string }
+
+const TYPING_MS = 1000
+
+class DocStore {
+  outline: Outline = { header: 'import Leanings', sentences: [], rawAfter: {} }
+  layout: Layout = layout(this.outline)
+  clip: Clip | null = null
+  /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
+  rendering = false
+  /** 描き直す関数（editor.ts が登録する） */
+  renderer: ((hint?: Hint) => void) | null = null
+  private history: Outline[] = []
+  private future: Outline[] = []
+  private lastTyping = 0
+  private listeners = new Set<() => void>()
+
+  subscribe(f: () => void): () => void {
+    this.listeners.add(f)
+    return () => this.listeners.delete(f)
+  }
+
+  private notify() {
+    this.listeners.forEach((f) => f())
+  }
+
+  load(o: Outline) {
+    this.outline = o
+    this.layout = layout(o)
+    this.history = []
+    this.future = []
+    this.renderer?.()
+    this.notify()
+  }
+
+  /**
+   * 文書を変える。typing なら続けて打った変更を1つの取り消し単位にまとめる。
+   * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）
+   */
+  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean } = {}) {
+    if (next === this.outline) return
+    const now = Date.now()
+    if (!opts.typing || now - this.lastTyping > TYPING_MS) {
+      this.history.push(this.outline)
+      if (this.history.length > 200) this.history.shift()
+    }
+    this.lastTyping = opts.typing ? now : 0
+    this.future = []
+    this.outline = next
+    this.layout = layout(next)
+    if (opts.render ?? !opts.typing) this.renderer?.(opts.hint)
+    this.notify()
+  }
+
+  undo(hint?: Hint) {
+    const prev = this.history.pop()
+    if (!prev) return
+    this.future.push(this.outline)
+    this.outline = prev
+    this.layout = layout(prev)
+    this.lastTyping = 0
+    this.renderer?.(hint)
+    this.notify()
+  }
+
+  redo(hint?: Hint) {
+    const next = this.future.pop()
+    if (!next) return
+    this.history.push(this.outline)
+    this.outline = next
+    this.layout = layout(next)
+    this.lastTyping = 0
+    this.renderer?.(hint)
+    this.notify()
+  }
+
+  setClip(c: Clip | null) {
+    this.clip = c
+    this.notify()
+  }
+}
+
+export const store = new DocStore()

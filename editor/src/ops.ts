@@ -1,0 +1,116 @@
+// 文書（Outline）を変える操作。どれも新しい Outline を返す（元は変えない）。
+// エディタの構造の操作（Enter・Tab・貼り付けなど）は、すべてここの関係の変更になる（ADR 0010）。
+import { groupsRemove, type ItemKind, type Outline, type Sentence } from './model.ts'
+import type { Rel } from './layout.ts'
+
+export function clone(o: Outline): Outline {
+  return {
+    header: o.header,
+    rawAfter: { ...o.rawAfter },
+    sentences: o.sentences.map((s) => ({
+      ...s,
+      froms: s.froms.map((g) => [...g]),
+      items: s.items.map((i) => ({ ...i })),
+      proofs: { ...s.proofs },
+    })),
+  }
+}
+
+export function get(o: Outline, id: string): Sentence | undefined {
+  return o.sentences.find((s) => s.id === id)
+}
+
+/** 文を足す。anchor の後ろ（before なら前）に置く。anchor がなければ末尾 */
+export function addSentence(o: Outline, s: Sentence, anchor?: string | null, before = false): Outline {
+  const n = clone(o)
+  const i = anchor ? n.sentences.findIndex((x) => x.id === anchor) : -1
+  if (i < 0) n.sentences.push(s)
+  else n.sentences.splice(before ? i : i + 1, 0, s)
+  return n
+}
+
+/** 文を消し、他の文の関係からも外す */
+export function deleteSentence(o: Outline, id: string): Outline {
+  const n = clone(o)
+  n.sentences = n.sentences.filter((s) => s.id !== id)
+  for (const s of n.sentences) {
+    s.froms = groupsRemove(s.froms, id)
+    s.items = s.items.filter((i) => i.id !== id)
+  }
+  return n
+}
+
+export function update(o: Outline, id: string, f: (s: Sentence) => void): Outline {
+  const n = clone(o)
+  const s = get(n, id)
+  if (s) f(s)
+  return n
+}
+
+/** 文の順を変える：id を anchor の後ろへ */
+export function moveAfter(o: Outline, id: string, anchor: string): Outline {
+  if (id === anchor) return o
+  const n = clone(o)
+  const s = get(n, id)
+  if (!s) return o
+  n.sentences = n.sentences.filter((x) => x.id !== id)
+  const i = n.sentences.findIndex((x) => x.id === anchor)
+  n.sentences.splice(i < 0 ? n.sentences.length : i + 1, 0, s)
+  return n
+}
+
+/** どこかの文の子（前提・∋・+・•）になっているか */
+export function isReferenced(o: Outline, id: string): boolean {
+  return o.sentences.some((s) => s.froms.some((g) => g.includes(id)) || s.items.some((i) => i.id === id))
+}
+
+/** 親 parent から、関係 rel の子 child を外す（根なら何もしない） */
+export function removeRel(o: Outline, parent: string | null, rel: Rel, child: string): Outline {
+  if (!parent || rel.kind === 'root') return o
+  return update(o, parent, (p) => {
+    if (rel.kind === 'premise') {
+      const g = p.froms[rel.group]
+      if (!g) return
+      const ng = g.filter((x) => x !== child)
+      p.froms = ng.length ? p.froms.map((h, i) => (i === rel.group ? ng : h)) : p.froms.filter((_, i) => i !== rel.group)
+    } else {
+      const i = p.items.findIndex((it) => it.kind === rel.kind && it.id === child)
+      if (i >= 0) p.items.splice(i, 1)
+    }
+  })
+}
+
+/**
+ * 親 parent に関係 rel の子 child を足す。anchor（同じ親の子）の前後に置く。
+ * 前提の組の番号が組の数以上なら新しい組。同じ関係がすでにあれば何もしない。自分自身は子にしない
+ */
+export function addRel(
+  o: Outline,
+  parent: string | null,
+  rel: Rel,
+  child: string,
+  anchor?: { id: string; after: boolean },
+): Outline {
+  if (!parent || rel.kind === 'root' || parent === child) return o
+  return update(o, parent, (p) => {
+    if (rel.kind === 'premise') {
+      if (rel.group >= p.froms.length) {
+        p.froms.push([child])
+        return
+      }
+      const g = p.froms[rel.group].filter((x) => x !== child)
+      const a = anchor ? g.indexOf(anchor.id) : -1
+      if (a < 0) g.push(child)
+      else g.splice(anchor!.after ? a + 1 : a, 0, child)
+      p.froms[rel.group] = g
+    } else {
+      if (p.items.some((it) => it.kind === rel.kind && it.id === child)) return
+      const item = { kind: rel.kind as ItemKind, id: child }
+      const a = anchor ? p.items.findIndex((it) => it.id === anchor.id) : -1
+      if (a >= 0) p.items.splice(anchor!.after ? a + 1 : a, 0, item)
+      else if (anchor && !anchor.after) p.items.unshift(item)
+      else if (anchor && p.froms.some((g) => g.includes(anchor.id))) p.items.unshift(item) // 前提の後ろ＝子の先頭
+      else p.items.push(item)
+    }
+  })
+}

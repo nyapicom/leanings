@@ -27,14 +27,18 @@ structure ExtraJson where
   range : Lsp.Range
   deriving ToJson, FromJson
 
+/-- 前提以外の子（`∋`・`+`・`•`） -/
+structure ItemJson where
+  kind : String
+  id   : String
+  deriving ToJson, FromJson
+
 structure SentenceJson where
   id       : String
-  parent   : Option String
   text     : String
   claimed  : Bool
   froms    : Array (Array String)
-  supports : Bool
-  exemplifies : Bool
+  items    : Array ItemJson
   /-- 形式化の項のソース（`sentence <ID> ≝ …`）。未形式化なら none -/
   formal   : Option String
   proofs   : Array ProofJson
@@ -81,8 +85,8 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   for e in entries do
     if seen.contains e.id then problems := problems.push s!"ID が重複している: {e.id}"
     seen := seen.insert e.id
-    if let some p := e.parent then
-      unless ids.contains p do problems := problems.push s!"{e.id} の親 {p} がない"
+    for (k, c) in e.items do
+      unless ids.contains c do problems := problems.push s!"{e.id} の子（{k}）{c} がない"
   let mut arrows := #[]
   -- 文に書いた「⇐」
   for e in entries do
@@ -94,9 +98,9 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
           problems := problems.push s!"{e.id} の前提 {f} がない"
   -- 裏付け（`+`）：子から親へ
   for e in entries do
-    if e.supports then
-      if let some p := e.parent then
-        arrows := arrows.push { src := e.id.toString, dst := p.toString, kind := "supports" }
+    for (k, c) in e.items do
+      if k == "+" && ids.contains c then
+        arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "supports" }
   -- ユーザーが書いた定理：前提と結論が文の定数なら矢印にする
   for (n, ci) in env.constants.map₂.toList do
     if let .thmInfo _ := ci then
@@ -125,9 +129,9 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
     | none => false
   let sentences := entries.map fun e =>
     let r : Lsp.Range := rangeOf e.startPos e.stopPos
-    { id := e.id.toString, parent := e.parent.map (·.toString), text := e.text
+    { id := e.id.toString, text := e.text
       claimed := e.claimed, froms := e.froms.map (·.map (·.toString))
-      supports := e.supports, exemplifies := e.exemplifies
+      items := e.items.map fun (k, c) => { kind := k, id := c.toString }
       formal := (formals.find? (·.id == e.id)).map (·.text)
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
         { premises := p.premises.map (·.toString), text := p.text, done := done p.thm }

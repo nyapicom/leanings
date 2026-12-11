@@ -1,0 +1,194 @@
+// 配置：文と関係から、表示する木を作る（ADR 0010）。
+// - 骨格は → だけで作る（前提 P は結論 X の下）。→ の強連結成分（同値類）を1つにまとめた DAG の
+//   極大を根にする。ただし ∋・+・• でどこかの子になっている文は根にしない。
+// - ∋（集合 → 元）・+（一般法則 → 裏付け）・•（親 → 子）は親の下に描く。
+// - 同じ文が何度出てきても、展開するのは最初の1度だけ（深さ優先・根はファイルの順）。
+// - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
+// - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
+import { proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
+
+export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind }
+
+export interface Occ {
+  /** 出現を区別する鍵（根からの道） */
+  key: string
+  id: string
+  parent: string | null
+  rel: Rel
+  /** 子を展開しているか（最初の出現だけ） */
+  expanded: boolean
+  /** 子を持つか（展開していなくても） */
+  hasChildren: boolean
+  children: Occ[]
+  /** 前提の組の最初・最後 */
+  gstart?: boolean
+  gend?: boolean
+  /** 前提の組の鍵（`<結論>|<proofKey>`。証明済みの表示に使う） */
+  gkey?: string
+}
+
+export interface Layout {
+  roots: Occ[]
+  warnings: string[]
+  /** 文ごとの出現の鍵（表示の順） */
+  occurrences: Map<string, string[]>
+}
+
+export function relKey(r: Rel): string {
+  return r.kind === 'premise' ? `∵${r.group}` : r.kind
+}
+
+/** 子の一覧（前提の組の順 → 前提以外の子を書いた順） */
+export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string }[] {
+  const out: { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string }[] = []
+  s.froms.forEach((g, gi) => {
+    const members = g.filter(exists)
+    members.forEach((p, i) =>
+      out.push({
+        id: p,
+        rel: { kind: 'premise', group: gi },
+        gstart: i === 0,
+        gend: i === members.length - 1,
+        gkey: `${s.id}|${proofKey(g)}`,
+      }),
+    )
+  })
+  for (const it of s.items) if (exists(it.id)) out.push({ id: it.id, rel: { kind: it.kind } })
+  return out
+}
+
+export function layout(o: Outline): Layout {
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const order = new Map(o.sentences.map((s, i) => [s.id, i]))
+  const exists = (id: string) => byId.has(id)
+  const name = (id: string) => {
+    const t = byId.get(id)?.text ?? id
+    return t.length > 20 ? t.slice(0, 20) + '…' : t
+  }
+  // → の辺：前提 P → 結論 X
+  const up = new Map<string, string[]>() // P → [X]
+  for (const s of o.sentences) for (const g of s.froms) for (const p of g) if (exists(p)) up.set(p, [...(up.get(p) ?? []), s.id])
+  const itemChild = new Set<string>()
+  for (const s of o.sentences) for (const it of s.items) if (exists(it.id)) itemChild.add(it.id)
+
+  // 強連結成分（Tarjan）
+  const comp = new Map<string, number>()
+  {
+    let index = 0
+    let c = 0
+    const idx = new Map<string, number>()
+    const low = new Map<string, number>()
+    const stack: string[] = []
+    const on = new Set<string>()
+    const visit = (v: string) => {
+      idx.set(v, index)
+      low.set(v, index)
+      index++
+      stack.push(v)
+      on.add(v)
+      for (const w of up.get(v) ?? []) {
+        if (!idx.has(w)) {
+          visit(w)
+          low.set(v, Math.min(low.get(v)!, low.get(w)!))
+        } else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!))
+      }
+      if (low.get(v) === idx.get(v)) {
+        let w: string
+        do {
+          w = stack.pop()!
+          on.delete(w)
+          comp.set(w, c)
+        } while (w !== v)
+        c++
+      }
+    }
+    for (const s of o.sentences) if (!idx.has(s.id)) visit(s.id)
+  }
+  // 同値類から外へ出る辺がなければ極大
+  const notMaximal = new Set<number>()
+  for (const [p, xs] of up) for (const x of xs) if (comp.get(x) !== comp.get(p)) notMaximal.add(comp.get(p)!)
+  const maximal = (id: string) => !notMaximal.has(comp.get(id)!)
+
+  // 根：→ の極大で、∋・+・• の子でない文。同値類からは1つ（ファイルで最初の文）
+  const rootIds: string[] = []
+  const usedComp = new Set<number>()
+  for (const s of o.sentences) {
+    if (!maximal(s.id) || itemChild.has(s.id)) continue
+    const c = comp.get(s.id)!
+    if (usedComp.has(c)) continue
+    usedComp.add(c)
+    rootIds.push(s.id)
+  }
+
+  const visited = new Set<string>()
+  const occurrences = new Map<string, string[]>()
+  const build = (
+    id: string,
+    parent: string | null,
+    rel: Rel,
+    prefix: string,
+    extra: { gstart?: boolean; gend?: boolean; gkey?: string } = {},
+  ): Occ => {
+    const key = `${prefix}/${relKey(rel)}:${id}`
+    occurrences.set(id, [...(occurrences.get(id) ?? []), key])
+    const kids = childrenOf(byId.get(id)!, exists)
+    const first = !visited.has(id)
+    visited.add(id)
+    return {
+      key,
+      id,
+      parent,
+      rel,
+      expanded: first,
+      hasChildren: kids.length > 0,
+      children: first ? kids.map((k) => build(k.id, id, k.rel, key, k)) : [],
+      ...extra,
+    }
+  }
+  const roots: Occ[] = []
+  for (const id of rootIds) roots.push(build(id, null, { kind: 'root' }, ''))
+  const warnings: string[] = []
+  // どの根からもたどれない文
+  for (const s of o.sentences) {
+    if (visited.has(s.id)) continue
+    warnings.push(`「${name(s.id)}」はどの根からもたどれない（関係が循環している）ので、根に出した`)
+    roots.push(build(s.id, null, { kind: 'root' }, ''))
+  }
+  roots.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
+
+  // ∋・+ の親が子から導かれる（子 →* 親）なら警告
+  const reaches = (from: string, to: string) => {
+    const seen = new Set<string>()
+    const st = [from]
+    while (st.length) {
+      const v = st.pop()!
+      if (v === to) return true
+      if (seen.has(v)) continue
+      seen.add(v)
+      st.push(...(up.get(v) ?? []))
+    }
+    return false
+  }
+  for (const s of o.sentences)
+    for (const it of s.items) {
+      if (it.kind === '•' || !exists(it.id)) continue
+      if (comp.get(s.id) === comp.get(it.id) || reaches(s.id, it.id))
+        warnings.push(
+          `「${name(s.id)}」${it.kind}「${name(it.id)}」：「${name(it.id)}」は「${name(s.id)}」から導かれるので、${
+            it.kind === '∋' ? '例示' : '裏付け'
+          }としてはおかしい`,
+        )
+    }
+  return { roots, warnings, occurrences }
+}
+
+/** 表示の順に並べた出現 */
+export function flatten(roots: Occ[]): Occ[] {
+  const out: Occ[] = []
+  const walk = (o: Occ) => {
+    out.push(o)
+    o.children.forEach(walk)
+  }
+  roots.forEach(walk)
+  return out
+}

@@ -1,256 +1,56 @@
 // エディタ本体（TipTap / ProseMirror）の拡張。
-// 文書は1つの箇条書き。箇条書きの項目が文で、入れ子が文の親子（ノートという単位はない）。
+// 文書のモデルは store.ts が持ち、ここではモデルから作った配置（layout.ts）を箇条書きとして描く。
+// 1つの項目が1つの出現。同じ文は何か所にも出る（展開するのは最初の1か所だけ）。
+// 本文の入力はモデルへ写し、構造の操作（Enter・Tab・Backspace・切り取りなど）は関係の変更にする（ADR 0010）。
 import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
-import { NodeSelection, Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
-import { groupOf, groupsAdd, groupsRemove, newId, proofKey, parsePieces, piecesToText, type ArrowJson, type Groups, type Outline, type Piece, type Sentence } from './model'
+import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
+import type { Occ, Rel } from './layout.ts'
+import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
+import { store, type Hint } from './store.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
 
-/** 文。ID・主張しているか・前提（⇐）を属性に持つ */
+const dataAttr = (name: string, def: unknown = null) => ({
+  default: def,
+  parseHTML: (el: HTMLElement) => {
+    const v = el.getAttribute(`data-${name}`)
+    if (v === null) return def
+    if (typeof def === 'boolean') return v === 'true'
+    if (name === 'group') return Number(v)
+    return v
+  },
+  renderHTML: (a: Record<string, unknown>) =>
+    a[name] === null || a[name] === false || a[name] === undefined ? {} : { [`data-${name}`]: String(a[name]) },
+})
+
+/** 文の出現。属性は描き直すたびに配置から決まる（CSS の記号にも使う） */
 export const SentenceItem = ListItem.extend({
   addAttributes() {
     return {
-      id: {
-        default: null,
-        parseHTML: (el) => el.getAttribute('data-id'),
-        renderHTML: (a) => (a.id ? { 'data-id': a.id } : {}),
-      },
-      claimed: {
-        default: false,
-        parseHTML: (el) => el.getAttribute('data-claimed') === 'true',
-        renderHTML: (a) => (a.claimed ? { 'data-claimed': 'true' } : {}),
-      },
-      // DOM にも書き出す。入力（日本語の変換など）で ProseMirror が DOM を読み直しても消えないように
-      froms: {
-        default: [],
-        // 組は「|」、組の中は空白で区切る
-        parseHTML: (el) =>
-          (el.getAttribute('data-froms') ?? '')
-            .split('|')
-            .map((g) => g.split(' ').filter(Boolean))
-            .filter((g) => g.length),
-        renderHTML: (a) => (a.froms?.length ? { 'data-froms': (a.froms as Groups).map((g) => g.join(' ')).join('|') } : {}),
-      },
-      supports: {
-        default: false,
-        parseHTML: (el) => el.getAttribute('data-supports') === 'true',
-        renderHTML: (a) => (a.supports ? { 'data-supports': 'true' } : {}),
-      },
-      exemplifies: {
-        default: false,
-        parseHTML: (el) => el.getAttribute('data-exemplifies') === 'true',
-        renderHTML: (a) => (a.exemplifies ? { 'data-exemplifies': 'true' } : {}),
-      },
-      // 形式化（ADR 0011）。あれば ✓ を出す（CSS の li[data-formal]）
-      formal: {
-        default: null,
-        parseHTML: (el) => el.getAttribute('data-formal'),
-        renderHTML: (a) => (a.formal?.trim() ? { 'data-formal': a.formal } : {}),
-      },
-      proofs: {
-        default: {},
-        parseHTML: (el) => {
-          try {
-            return JSON.parse(el.getAttribute('data-proofs') ?? '{}')
-          } catch {
-            return {}
-          }
-        },
-        renderHTML: (a) => (a.proofs && Object.keys(a.proofs).length ? { 'data-proofs': JSON.stringify(a.proofs) } : {}),
-      },
+      key: dataAttr('key'),
+      id: dataAttr('id'),
+      parent: dataAttr('parent'),
+      /** root・premise・∋・+・• */
+      rel: dataAttr('rel', 'root'),
+      group: dataAttr('group'),
+      gstart: dataAttr('gstart', false),
+      gend: dataAttr('gend', false),
+      gkey: dataAttr('gkey'),
+      /** 2回目以降の出現で、子を畳んでいる */
+      collapsed: dataAttr('collapsed', false),
+      claimed: dataAttr('claimed', false),
+      formal: dataAttr('formal', false),
     }
   },
+  // 構造の操作は SentenceKeys が受け持つ
   addKeyboardShortcuts() {
-    return {
-      ...this.parent?.(),
-      // ⌘Enter で「主張」を切り替える
-      'Mod-Enter': () => {
-        const item = currentItem(this.editor)
-        if (!item) return false
-        return this.editor
-          .chain()
-          .command(({ tr }) => {
-            tr.setNodeMarkup(item.pos, undefined, { ...item.node.attrs, claimed: !item.node.attrs.claimed })
-            return true
-          })
-          .run()
-      },
-    }
-  },
-  addProseMirrorPlugins() {
-    return [idsAndLabels()]
-  },
-})
-
-/**
- * 空の文（子なし）で Backspace を押したら、その文を消して前の文の末尾へ移る。
- * 既定（ListKeymap）は空の子を親の階層へ持ち上げるだけで、空行が残る。
- */
-export const EmptySentenceBackspace = Extension.create({
-  name: 'emptySentenceBackspace',
-  priority: 1000, // ListKeymap より先に
-  addKeyboardShortcuts() {
-    return {
-      Backspace: () => {
-        const { state, view } = this.editor
-        const sel = state.selection
-        if (!sel.empty) return false
-        const $from = sel.$from
-        if ($from.parent.type.name !== 'paragraph' || $from.parent.content.size !== 0) return false
-        const d = $from.depth - 1
-        const item = $from.node(d)
-        if (item?.type.name !== 'listItem' || item.childCount !== 1) return false
-        const list = $from.node(d - 1)
-        if (d - 1 === 1 && list.childCount === 1) return false // 文書に文が1つだけなら残す
-        // 兄弟がいなければ、入れ子の箇条書きごと消す
-        const [from, to] = list.childCount === 1 ? [$from.before(d - 1), $from.after(d - 1)] : [$from.before(d), $from.after(d)]
-        const tr = state.tr.delete(from, to)
-        tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(from, tr.doc.content.size)), -1))
-        view.dispatch(tr.scrollIntoView())
-        return true
-      },
-    }
-  },
-})
-
-/**
- * Enter で文を分けるときの調整。既定（splitListItem）は子を後ろ半分の新しい文へ渡すので、
- * 子を持つ文の末尾で Enter を押すと、元の文が子（前提）を失い、子が新しい文の下へ移ってしまう。
- * - 子を持つ文で Enter：カーソルより後ろを、最初の子として新しい文にする（子は元の文に残る）
- * - 空でない文の先頭で Enter：前に空の文を足す（ID・主張・前提は元の文に残る）
- */
-export const SentenceEnter = Extension.create({
-  name: 'sentenceEnter',
-  priority: 1000, // ListKeymap・ListItem より先に
-  addKeyboardShortcuts() {
-    return {
-      Enter: () => {
-        const { state, view } = this.editor
-        const sel = state.selection
-        if (!sel.empty) return false
-        const $from = sel.$from
-        const para = $from.parent
-        if (para.type.name !== 'paragraph') return false
-        const d = $from.depth - 1
-        const item = $from.node(d)
-        if (item?.type.name !== 'listItem' || $from.index(d) !== 0) return false
-        const itemPos = $from.before(d)
-        const { listItem, paragraph } = state.schema.nodes
-        if ($from.parentOffset === 0 && para.content.size > 0) {
-          const tr = state.tr.insert(itemPos, listItem.create(null, paragraph.create()))
-          view.dispatch(tr.scrollIntoView())
-          return true
-        }
-        let subPos = -1
-        item.forEach((c, off) => {
-          if (c.type.name === 'bulletList') subPos = itemPos + 1 + off
-        })
-        if (subPos < 0) return false
-        const rest = para.content.cut($from.parentOffset)
-        const tr = state.tr.delete($from.pos, $from.end())
-        const at = tr.mapping.map(subPos) + 1
-        tr.insert(at, listItem.create(null, paragraph.create(null, rest)))
-        tr.setSelection(TextSelection.create(tr.doc, at + 2))
-        view.dispatch(tr.scrollIntoView())
-        return true
-      },
-    }
-  },
-})
-
-/**
- * 文ごとのカット・コピー・ペースト（Obsidian の ⌘X に当たる）。
- * - 何も選んでいないときの ⌘X / ⌘C は、カーソルのある文を子ごと切り取る・写す
- *   （子は親との関係（前提・裏付けなど）を持つので、行だけ動かすと関係が崩れる）
- * - 文ごとの内容を ⌘V すると、カーソルのある文が空ならそこに、そうでなければ次（弟）に入れる
- * - 文書にまだある ID（コピーしたもの）には新しい ID を振り、貼った中の前提も付け替える。
- *   切り取った文は ID・関係を保つ（移動になる）
- */
-export const SentenceClipboard = Extension.create({
-  name: 'sentenceClipboard',
-  priority: 1000,
-  addKeyboardShortcuts() {
-    const whole = (cmd: 'cut' | 'copy') => () => {
-      const { state, view } = this.editor
-      if (!state.selection.empty) return false
-      const item = currentItem(this.editor)
-      if (!item) return false
-      const before = state.selection
-      view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, item.pos)))
-      const ok = document.execCommand(cmd) // ProseMirror の cut / copy の処理が今の選択を使う
-      if (cmd === 'copy' || !ok) view.dispatch(view.state.tr.setSelection(before.map(view.state.doc, view.state.tr.mapping)))
-      return true
-    }
-    return { 'Mod-x': whole('cut'), 'Mod-c': whole('copy') }
-  },
-  addProseMirrorPlugins() {
-    const editor = this.editor
-    return [
-      new Plugin({
-        key: new PluginKey('sentenceClipboard'),
-        props: {
-          handlePaste(view, _event, slice) {
-            if (!view.state.selection.empty || slice.openStart !== 0 || slice.openEnd !== 0) return false
-            const items: PMNode[] = []
-            let whole = slice.content.childCount > 0
-            slice.content.forEach((n) => {
-              if (n.type.name === 'listItem') items.push(n)
-              else if (n.type.name === 'bulletList') n.forEach((c) => void items.push(c))
-              else whole = false
-            })
-            if (!whole) return false
-            const cur = currentItem(editor)
-            if (!cur) return false
-            const replace = cur.node.childCount === 1 && cur.node.firstChild!.content.size === 0
-            // 文書にある ID（貼る先の空の文を除く）
-            const used = new Set<string>()
-            view.state.doc.descendants((n, pos) => {
-              if (n.type.name === 'listItem' && !(replace && pos === cur.pos)) used.add(n.attrs.id)
-              return true
-            })
-            const rename = new Map<string, string>()
-            const collect = (n: PMNode) => {
-              if (n.type.name === 'listItem' && (!n.attrs.id || used.has(n.attrs.id))) rename.set(n.attrs.id, newId())
-              n.forEach(collect)
-            }
-            items.forEach(collect)
-            const rebuild = (n: PMNode): PMNode => {
-              if (n.isText || n.isLeaf) return n
-              const kids: PMNode[] = []
-              n.forEach((c) => void kids.push(rebuild(c)))
-              const attrs =
-                n.type.name === 'listItem'
-                  ? {
-                      ...n.attrs,
-                      id: rename.get(n.attrs.id) ?? n.attrs.id,
-                      froms: ((n.attrs.froms ?? []) as Groups).map((g) => g.map((f) => rename.get(f) ?? f)),
-                      proofs: Object.fromEntries(
-                        Object.entries((n.attrs.proofs ?? {}) as Record<string, string>).map(([k, v]) => [
-                          k.split(' ').map((f) => rename.get(f) ?? f).join(' '),
-                          v,
-                        ]),
-                      ),
-                    }
-                  : n.attrs
-              return n.type.create(attrs, Fragment.from(kids), n.marks)
-            }
-            const nodes = items.map(rebuild)
-            const at = replace ? cur.pos : cur.pos + cur.node.nodeSize
-            const tr = view.state.tr
-            if (replace) tr.replaceWith(cur.pos, cur.pos + cur.node.nodeSize, nodes)
-            else tr.insert(at, nodes)
-            tr.setSelection(TextSelection.create(tr.doc, at + 2 + nodes[0].firstChild!.content.size))
-            view.dispatch(tr.scrollIntoView())
-            return true
-          },
-        },
-      }),
-    ]
+    return {}
   },
 })
 
@@ -283,81 +83,443 @@ export const LeanLink = Node.create({
   },
 })
 
-/** カーソルのある文 */
-export function currentItem(editor: Editor): { pos: number; node: PMNode } | null {
+// ---- 出現とモデルの対応 ----
+
+/** カーソルのある出現 */
+export interface Current {
+  pos: number
+  node: PMNode
+  key: string
+  id: string
+  parent: string | null
+  rel: Rel
+  /** 段落の中のカーソルの位置 */
+  offset: number
+  /** 同じ箇条書きの中での番号 */
+  index: number
+}
+
+export function relOf(attrs: Record<string, unknown>): Rel {
+  const r = attrs.rel as string
+  if (r === 'premise') return { kind: 'premise', group: Number(attrs.group ?? 0) }
+  if (r === '∋' || r === '+' || r === '•') return { kind: r }
+  return { kind: 'root' }
+}
+
+export function currentOcc(editor: Editor): Current | null {
   const $from = editor.state.selection.$from
   for (let d = $from.depth; d > 0; d--) {
     const node = $from.node(d)
-    if (node.type.name === 'listItem') return { pos: $from.before(d), node }
+    if (node.type.name === 'listItem') {
+      const inPara = $from.parent.type.name === 'paragraph' && $from.depth === d + 1
+      return {
+        pos: $from.before(d),
+        node,
+        key: node.attrs.key,
+        id: node.attrs.id,
+        parent: node.attrs.parent ?? null,
+        rel: relOf(node.attrs),
+        offset: inPara ? $from.parentOffset : 0,
+        index: $from.index(d - 1),
+      }
+    }
   }
   return null
 }
 
-/** 文の表示用の本文（リンクは表示名かリンク先の本文） */
-export function itemLabel(item: PMNode): string {
-  const para = item.firstChild
-  if (!para) return ''
-  let s = ''
-  para.forEach((n) => {
-    if (n.isText) s += n.text
-    else if (n.type.name === 'leanLink') s += n.attrs.alias || n.attrs.label || n.attrs.target
-  })
-  return s
-}
-
-/** すべての文（ID・表示用の本文・形式化されているか） */
-export function allSentences(editor: Editor): { id: string; label: string; formal: boolean }[] {
-  const out: { id: string; label: string; formal: boolean }[] = []
-  editor.state.doc.descendants((n) => {
-    if (n.type.name === 'listItem' && n.attrs.id) out.push({ id: n.attrs.id, label: itemLabel(n), formal: !!n.attrs.formal?.trim() })
+/** 表示の順のすべての出現（項目の位置つき） */
+function rows(doc: PMNode): { pos: number; node: PMNode }[] {
+  const out: { pos: number; node: PMNode }[] = []
+  doc.descendants((n, pos) => {
+    if (n.type.name === 'listItem') out.push({ pos, node: n })
     return true
   })
   return out
 }
 
-/**
- * 文書が変わるたびに：
- * - ID のない文、ID が重複した文（Enter で分けた後ろ側）に新しい ID を振る
- * - リンクの表示（リンク先の本文）を最新にする
- */
-function idsAndLabels() {
-  return new Plugin({
-    key: new PluginKey('idsAndLabels'),
-    appendTransaction(trs, _old, state) {
-      if (!trs.some((t) => t.docChanged)) return null
-      const tr = state.tr
-      let changed = false
-      const seen = new Set<string>()
-      state.doc.descendants((node, pos) => {
-        if (node.type.name !== 'listItem') return true
-        const id = node.attrs.id as string | null
-        if (!id || seen.has(id)) {
-          const fresh = newId()
-          seen.add(fresh)
-          tr.setNodeMarkup(pos, undefined, { ...node.attrs, id: fresh, claimed: false, froms: [], supports: false, exemplifies: false, formal: null, proofs: {} })
-          changed = true
-        } else seen.add(id)
-        return true
-      })
-      const labels = new Map<string, string>()
-      tr.doc.descendants((n) => {
-        if (n.type.name === 'listItem' && n.attrs.id) labels.set(n.attrs.id, itemLabel(n))
-        return true
-      })
-      tr.doc.descendants((n, pos) => {
-        if (n.type.name === 'leanLink') {
-          const l = labels.get(n.attrs.target)
-          if (l !== undefined && l !== n.attrs.label) {
-            tr.setNodeMarkup(pos, undefined, { ...n.attrs, label: l })
-            changed = true
-          }
-        }
-        return true
-      })
-      return changed ? tr : null
-    },
+/** 段落の本文（リンクは `[[ID|表示名]]`） */
+export function paragraphText(p: PMNode | null | undefined): string {
+  if (!p) return ''
+  const pieces: Piece[] = []
+  p.forEach((c) => {
+    if (c.isText) pieces.push({ kind: 'str', text: c.text ?? '' })
+    else if (c.type.name === 'leanLink') pieces.push({ kind: 'link', target: c.attrs.target, alias: c.attrs.alias ?? null })
+    else if (c.type.name === 'hardBreak') pieces.push({ kind: 'str', text: ' ' })
   })
+  return piecesToText(pieces)
 }
+
+/** リンクの表示（リンク先の本文。リンクは1段だけ展開する） */
+export function labelOf(o: Outline, id: string): string | undefined {
+  const t = get(o, id)?.text
+  return t === undefined ? undefined : parsePieces(t).map((p) => (p.kind === 'str' ? p.text : p.alias ?? '…')).join('')
+}
+
+function inlineFromText(o: Outline, text: string): JSONContent[] {
+  return parsePieces(text).map((p) =>
+    p.kind === 'str'
+      ? { type: 'text', text: p.text }
+      : { type: 'leanLink', attrs: { target: p.target, alias: p.alias, label: labelOf(o, p.target) ?? '' } },
+  )
+}
+
+function occToJSON(o: Outline, occ: Occ): JSONContent {
+  const s = get(o, occ.id)!
+  return {
+    type: 'listItem',
+    attrs: {
+      key: occ.key,
+      id: occ.id,
+      parent: occ.parent,
+      rel: occ.rel.kind,
+      group: occ.rel.kind === 'premise' ? occ.rel.group : null,
+      gstart: !!occ.gstart,
+      gend: !!occ.gend,
+      gkey: occ.gkey ?? null,
+      collapsed: occ.hasChildren && !occ.expanded,
+      claimed: s.claimed,
+      formal: !!s.formal?.trim(),
+    },
+    content: [
+      { type: 'paragraph', content: s.text ? inlineFromText(o, s.text) : [] },
+      ...(occ.children.length ? [{ type: 'bulletList', content: occ.children.map((c) => occToJSON(o, c)) }] : []),
+    ],
+  }
+}
+
+/** 今のカーソルの場所（描き直した後に戻すため） */
+export function hintHere(editor: Editor): Hint | undefined {
+  const c = currentOcc(editor)
+  return c ? { key: c.key, id: c.id, parent: c.parent, offset: c.offset } : undefined
+}
+
+/** モデルから描き直し、カーソルを hint の場所に置く */
+export function render(editor: Editor, hint?: Hint) {
+  const o = store.outline
+  const h = hint ?? hintHere(editor)
+  const roots = store.layout.roots
+  const content: JSONContent = {
+    type: 'doc',
+    content: [
+      {
+        type: 'bulletList',
+        content: roots.length
+          ? roots.map((r) => occToJSON(o, r))
+          : [{ type: 'listItem', attrs: { key: '', id: null }, content: [{ type: 'paragraph' }] }],
+      },
+    ],
+  }
+  store.rendering = true
+  try {
+    editor.commands.setContent(content, { emitUpdate: false })
+    if (h) {
+      const all = rows(editor.state.doc)
+      const hit =
+        all.find((r) => h.key && r.node.attrs.key === h.key) ??
+        all.find((r) => r.node.attrs.id === h.id && h.parent !== undefined && r.node.attrs.parent === h.parent) ??
+        all.find((r) => r.node.attrs.id === h.id)
+      if (hit) {
+        const para = hit.node.firstChild!
+        const off = h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size)
+        const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, hit.pos + 2 + off))
+        editor.view.dispatch(tr.setMeta('leanings', true).scrollIntoView())
+      }
+    }
+  } finally {
+    store.rendering = false
+  }
+}
+
+/**
+ * エディタで打った本文をモデルへ写す。同じ文の他の出現と、その文へのリンクの表示も合わせる。
+ * 日本語の変換中は他の出現を書き換えない（変換が終わった後の入力で合わせる）
+ */
+export function pullTexts(editor: Editor) {
+  if (store.rendering) return
+  const changed = new Map<string, string>()
+  const here = currentOcc(editor)
+  // カーソルのある出現を優先する（同じ文のほかの出現は古いままのことがある）
+  const all = rows(editor.state.doc).sort((a, b) => (a.node.attrs.key === here?.key ? -1 : b.node.attrs.key === here?.key ? 1 : 0))
+  for (const r of all) {
+    const id = r.node.attrs.id as string | null
+    if (!id || changed.has(id)) continue
+    const t = paragraphText(r.node.firstChild)
+    const s = get(store.outline, id)
+    if (s && s.text !== t) changed.set(id, t)
+  }
+  if (changed.size) {
+    let o = store.outline
+    for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
+    store.commit(o, { typing: true })
+  }
+  if (!editor.view.composing) syncOccurrences(editor)
+}
+
+/** 同じ文の出現どうしと、リンクの表示を、モデルに合わせる */
+function syncOccurrences(editor: Editor) {
+  const o = store.outline
+  const tr = editor.state.tr
+  const here = currentOcc(editor)?.key
+  for (const r of rows(editor.state.doc)) {
+    const id = r.node.attrs.id as string | null
+    if (!id || r.node.attrs.key === here) continue
+    const s = get(o, id)
+    const para = r.node.firstChild!
+    if (s && paragraphText(para) !== s.text) {
+      const from = tr.mapping.map(r.pos + 2)
+      const to = tr.mapping.map(r.pos + 2 + para.content.size)
+      const nodes = inlineFromText(o, s.text).map((j) => editor.schema.nodeFromJSON(j))
+      tr.replaceWith(from, to, nodes)
+    }
+  }
+  tr.doc.descendants((n, pos) => {
+    if (n.type.name === 'leanLink') {
+      const l = labelOf(o, n.attrs.target)
+      if (l !== undefined && l !== n.attrs.label) tr.setNodeMarkup(pos, undefined, { ...n.attrs, label: l })
+    }
+    return true
+  })
+  if (tr.docChanged) editor.view.dispatch(tr.setMeta('leanings', true))
+}
+
+// ---- 構造の操作 ----
+
+/** 文書に文がなければ、最初の文を作る */
+function ensureFirst(editor: Editor): boolean {
+  if (store.outline.sentences.length) return false
+  const s = emptySentence(newId(), paragraphText(editor.state.doc.firstChild?.firstChild?.firstChild))
+  store.commit(addSentence(store.outline, s), { hint: { id: s.id, end: true } })
+  return true
+}
+
+/** 子を展開している出現の、最初の子の項目 */
+function firstChildRow(node: PMNode): PMNode | null {
+  let first: PMNode | null = null
+  node.forEach((n) => {
+    if (!first && n.type.name === 'bulletList') first = n.firstChild
+  })
+  return first
+}
+
+/** 表示の上で1つ前・後の項目 */
+function neighbor(editor: Editor, c: Current, dir: -1 | 1): PMNode | null {
+  const all = rows(editor.state.doc)
+  const i = all.findIndex((r) => r.pos === c.pos)
+  return all[i + dir]?.node ?? null
+}
+
+function enter(editor: Editor): boolean {
+  if (!editor.state.selection.empty) return true
+  pullTexts(editor)
+  if (ensureFirst(editor)) return true
+  const c = currentOcc(editor)
+  if (!c) return false
+  const para = c.node.firstChild!
+  let o = store.outline
+  const s = emptySentence(newId())
+  if (c.offset === 0 && para.content.size > 0) {
+    // 先頭で Enter：前に空の文を足す
+    o = addSentence(o, s, c.id, true)
+    o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: false })
+    store.commit(o, { hint: { key: c.key, id: c.id, offset: 0 } })
+    return true
+  }
+  const before = paragraphText(para.cut(0, c.offset))
+  s.text = paragraphText(para.cut(c.offset))
+  o = update(o, c.id, (x) => void (x.text = before))
+  o = addSentence(o, s, c.id)
+  const first = !c.node.attrs.collapsed ? firstChildRow(c.node) : null
+  if (first) {
+    // 子を展開している文：最初の子として（最初の子と同じ関係で）
+    o = addRel(o, c.id, relOf(first.attrs), s.id, { id: first.attrs.id, after: false })
+    store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
+  } else {
+    o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: true })
+    store.commit(o, { hint: { id: s.id, parent: c.parent, offset: 0 } })
+  }
+  return true
+}
+
+function backspace(editor: Editor): boolean {
+  const sel = editor.state.selection
+  const c = currentOcc(editor)
+  if (!c) return false
+  if (!sel.empty) return !sel.$from.sameParent(sel.$to) // 項目をまたぐ選択は消さない
+  if (c.offset > 0) return false
+  pullTexts(editor)
+  const s = get(store.outline, c.id)
+  if (!s) return true
+  const prev = neighbor(editor, c, -1)
+  const next = neighbor(editor, c, 1)
+  const occs = store.layout.occurrences.get(c.id)?.length ?? 0
+  let o = removeRel(store.outline, c.parent, c.rel, c.id)
+  const leaf = !s.froms.length && !s.items.length
+  if (s.text === '') {
+    if (!prev && !next) return true // 最後の1文は残す
+    // 空の文：この出現（関係）を消す。どこからも参照されず子もなければ、文ごと消す
+    if (leaf && !isReferenced(o, c.id) && occs <= 1) o = deleteSentence(o, c.id)
+    else if (c.rel.kind === 'root') return true
+    const to = prev ?? next!
+    store.commit(o, { hint: { key: to.attrs.key, id: to.attrs.id, end: !!prev } })
+    return true
+  }
+  // 本文のある文の先頭：前の行の文へつなげる（この文がほかに使われていないときだけ）
+  if (!prev || !leaf || isReferenced(o, c.id) || occs > 1) return true
+  const pid = prev.attrs.id as string
+  const pt = get(o, pid)?.text ?? ''
+  o = update(o, pid, (x) => void (x.text = pt + s.text))
+  o = deleteSentence(o, c.id)
+  store.commit(o, { hint: { key: prev.attrs.key, id: pid, offset: prev.firstChild!.content.size } })
+  return true
+}
+
+function indent(editor: Editor): boolean {
+  pullTexts(editor)
+  const c = currentOcc(editor)
+  if (!c || c.index === 0) return true
+  const $p = editor.state.doc.resolve(c.pos)
+  const prev = $p.parent.child(c.index - 1)
+  let o = removeRel(store.outline, c.parent, c.rel, c.id)
+  o = addRel(o, prev.attrs.id, { kind: '•' }, c.id)
+  store.commit(o, { hint: { id: c.id, parent: prev.attrs.id, offset: c.offset } })
+  return true
+}
+
+function outdent(editor: Editor): boolean {
+  pullTexts(editor)
+  const c = currentOcc(editor)
+  if (!c || !c.parent) return true
+  const $p = editor.state.doc.resolve(c.pos)
+  const parentRow = $p.node($p.depth - 1) // 親の項目
+  const grand = (parentRow.attrs.parent as string | null) ?? null
+  let o = removeRel(store.outline, c.parent, c.rel, c.id)
+  if (grand) o = addRel(o, grand, { kind: '•' }, c.id, { id: parentRow.attrs.id, after: true })
+  else o = moveAfter(o, c.id, parentRow.attrs.id)
+  store.commit(o, { hint: { id: c.id, parent: grand, offset: c.offset } })
+  return true
+}
+
+/** 文の本文をクリップボードへ（WKWebView でも動くよう execCommand を使う） */
+function copyText(editor: Editor, text: string) {
+  const ta = document.createElement('textarea')
+  ta.value = text
+  ta.style.position = 'fixed'
+  ta.style.opacity = '0'
+  document.body.appendChild(ta)
+  ta.select()
+  try {
+    document.execCommand('copy')
+  } finally {
+    ta.remove()
+    editor.view.focus()
+  }
+}
+
+/** ⌘X（移す）・⌘C（参照を足す）：何も選んでいないとき、カーソルのある文を覚える */
+function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
+  if (!editor.state.selection.empty) return false
+  pullTexts(editor)
+  const c = currentOcc(editor)
+  if (!c || !c.id) return false
+  const text = get(store.outline, c.id)?.text ?? ''
+  const at = editor.state.selection.from
+  copyText(editor, text)
+  editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)).setMeta('leanings', true))
+  store.setClip({ id: c.id, mode, from: { parent: c.parent, rel: c.rel }, text })
+  return true
+}
+
+/** 覚えた文を、カーソルのある文の次（空の文ならその場所）に、同じ関係で置く */
+function pasteClip(editor: Editor): boolean {
+  const cl = store.clip
+  pullTexts(editor)
+  const c = currentOcc(editor)
+  if (!cl || !c || cl.id === c.id) return true
+  let o = store.outline
+  if (!get(o, cl.id)) return true
+  if (cl.mode === 'move') o = removeRel(o, cl.from.parent, cl.from.rel, cl.id)
+  const s = get(o, c.id)!
+  const replace =
+    s.text === '' && !s.froms.length && !s.items.length && (store.layout.occurrences.get(c.id)?.length ?? 0) <= 1
+  o = addRel(o, c.parent, c.rel, cl.id, { id: c.id, after: true })
+  if (!c.parent) o = moveAfter(o, cl.id, c.id)
+  if (replace) o = deleteSentence(removeRel(o, c.parent, c.rel, c.id), c.id)
+  if (cl.mode === 'move') store.setClip(null)
+  store.commit(o, { hint: { id: cl.id, parent: c.parent, end: true } })
+  return true
+}
+
+export const SentenceKeys = Extension.create({
+  name: 'sentenceKeys',
+  priority: 1000, // ListKeymap・ListItem より先に
+  addKeyboardShortcuts() {
+    const ed = () => this.editor
+    return {
+      Enter: () => enter(ed()),
+      Backspace: () => backspace(ed()),
+      // 項目をまたいでつなげない
+      Delete: () => {
+        const sel = ed().state.selection
+        if (!sel.empty) return !sel.$from.sameParent(sel.$to)
+        const c = currentOcc(ed())
+        return !!c && c.offset === c.node.firstChild!.content.size
+      },
+      Tab: () => indent(ed()),
+      'Shift-Tab': () => outdent(ed()),
+      'Mod-x': () => clip(ed(), 'move'),
+      'Mod-c': () => clip(ed(), 'ref'),
+      // ⌘Enter で「主張」を切り替える
+      'Mod-Enter': () => {
+        pullTexts(ed())
+        const c = currentOcc(ed())
+        if (!c) return false
+        store.commit(update(store.outline, c.id, (s) => void (s.claimed = !s.claimed)), { hint: hintHere(ed()) })
+        return true
+      },
+      'Mod-z': () => {
+        pullTexts(ed())
+        store.undo(hintHere(ed()))
+        return true
+      },
+      'Shift-Mod-z': () => {
+        store.redo(hintHere(ed()))
+        return true
+      },
+      'Mod-y': () => {
+        store.redo(hintHere(ed()))
+        return true
+      },
+    }
+  },
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    const keysOf = (doc: PMNode) => rows(doc).map((r) => r.node.attrs.key).join('\n')
+    return [
+      new Plugin({
+        key: new PluginKey('sentenceGuard'),
+        // 描き直し以外で、項目の並び（構造）を変える変更は受け付けない
+        filterTransaction: (tr) => {
+          if (!tr.docChanged || store.rendering || tr.getMeta('leanings')) return true
+          return keysOf(tr.before) === keysOf(tr.doc)
+        },
+        props: {
+          handlePaste: (view, event) => {
+            const text = event.clipboardData?.getData('text/plain') ?? ''
+            if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)
+            if (text.includes('\n')) {
+              view.dispatch(view.state.tr.insertText(text.replace(/\s*\n\s*/g, ' ')))
+              return true
+            }
+            return false
+          },
+          handleDrop: () => true,
+        },
+      }),
+    ]
+  },
+})
+
+// ---- Lean の結果の表示 ----
 
 /** Lean の結果（エラー）を文に重ねて表示する */
 export const statusKey = new PluginKey<Record<string, string>>('status')
@@ -390,68 +552,28 @@ export const Status = Extension.create({
   },
 })
 
-/**
- * 文の左の記号で、親や兄弟との関係を示す（矢印の代わり）。
- * - ∵：親の前提（親の ⇐ にこの文がある）。前提の組（ADR 0009）は括弧でくくり、組の最初の文にだけ ∵ を出す
- * - ∴：子以外の文から導かれる（親からの当てはめ、前に置いた前提などから）
- * - +：親を裏付ける（帰納・類推。導かない）
- * - ∋：親の例示（子は親（概念）を満たす。ADR 0008）
- * - 記号なし：その他（補足・説明など）
- * 前提は文の ⇐（属性 froms）と、Lean に直接書いた定理（proof の矢印）から取る。
- */
-/** Lean の結果：直接書いた定理の矢印（proof）と、証明済みの前提の組（`<ID>|<proofKey>`） */
-export type RelationsState = { proofs: ArrowJson[]; done: string[] }
-export const relationsKey = new PluginKey<RelationsState>('relations')
+/** 証明済みの前提の組（`<結論>|<proofKey>`）。括弧を緑にする（ADR 0011） */
+export const provedKey = new PluginKey<string[]>('proved')
 
-export const Relations = Extension.create({
-  name: 'relations',
+export const Proved = Extension.create({
+  name: 'proved',
   addProseMirrorPlugins() {
     return [
-      new Plugin<RelationsState>({
-        key: relationsKey,
+      new Plugin<string[]>({
+        key: provedKey,
         state: {
-          init: () => ({ proofs: [], done: [] }),
-          apply: (tr, v) => tr.getMeta(relationsKey) ?? v,
+          init: () => [],
+          apply: (tr, v) => tr.getMeta(provedKey) ?? v,
         },
         props: {
           decorations(state) {
-            const { proofs, done } = relationsKey.getState(state) ?? { proofs: [], done: [] }
-            const doneSet = new Set(done)
-            const follows = (n: PMNode) => new Set<string>(((n.attrs.froms ?? []) as Groups).flat())
-            const proved = (n: PMNode) => new Set(proofs.filter((a) => a.dst === n.attrs.id).map((a) => a.src))
+            const done = new Set(provedKey.getState(state) ?? [])
             const decos: Decoration[] = []
-            const walk = (list: PMNode, listPos: number, parent: PMNode | null) => {
-              const groups: Groups = parent?.attrs.froms ?? []
-              const gs: number[] = []
-              list.forEach((c) => void gs.push(groupOf(groups, c.attrs.id)))
-              list.forEach((item, offset, index) => {
-                const pos = listPos + 1 + offset
-                const id = item.attrs.id
-                const children = new Set<string>()
-                item.forEach((c) => {
-                  if (c.type.name === 'bulletList') c.forEach((g) => void children.add(g.attrs.id))
-                })
-                let cls: string | null = null
-                const g = gs[index]
-                if (parent && g >= 0) {
-                  cls = 'rel-because'
-                  if (gs[index - 1] !== g) cls += ' g-start'
-                  if (gs[index + 1] !== g) cls += ' g-end'
-                  if (doneSet.has(`${parent.attrs.id}|${proofKey(groups[g])}`)) cls += ' via-proof'
-                }
-                else if (parent && proved(parent).has(id)) cls = 'rel-because via-proof g-start g-end'
-                else if (parent && item.attrs.supports) cls = 'rel-supports'
-                else if (parent && item.attrs.exemplifies) cls = 'rel-example'
-                else if ([...follows(item)].some((f) => !children.has(f))) cls = 'rel-therefore'
-                else if ([...proved(item)].some((f) => !children.has(f))) cls = 'rel-therefore via-proof'
-                if (cls) decos.push(Decoration.node(pos, pos + item.nodeSize, { class: cls }))
-                item.forEach((c, off) => {
-                  if (c.type.name === 'bulletList') walk(c, pos + 1 + off, item)
-                })
-              })
-            }
-            const top = state.doc.firstChild
-            if (top) walk(top, 0, null)
+            state.doc.descendants((n, pos) => {
+              if (n.type.name === 'listItem' && n.attrs.gkey && done.has(n.attrs.gkey))
+                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'proved' }))
+              return true
+            })
             return DecorationSet.create(state.doc, decos)
           },
         },
@@ -460,145 +582,11 @@ export const Relations = Extension.create({
   },
 })
 
-/**
- * 子を並べ直す：前提（組の順。同じ組は続けて）→ 裏付け → その他（当てはめ・例示などは元の順のまま）。
- * 親を支える子（∵ +）が先、親から出る子（∴ ∋）が後になる。カーソルは同じ文の同じ位置に保つ
- */
-export function arrangeChildren(tr: Transaction, parentPos: number): void {
-  const parent = tr.doc.nodeAt(parentPos)
-  if (!parent) return
-  let listPos = -1
-  parent.forEach((c, off) => {
-    if (c.type.name === 'bulletList') listPos = parentPos + 1 + off
-  })
-  if (listPos < 0) return
-  const list = tr.doc.nodeAt(listPos)!
-  const groups: Groups = parent.attrs.froms ?? []
-  const key = (c: PMNode) => {
-    const g = groupOf(groups, c.attrs.id)
-    return g >= 0 ? g : c.attrs.supports ? groups.length : groups.length + 1
-  }
-  const kids: PMNode[] = []
-  list.forEach((c) => void kids.push(c))
-  const sorted = kids.map((c, i) => ({ c, i })).sort((a, b) => key(a.c) - key(b.c) || a.i - b.i).map((x) => x.c)
-  if (sorted.every((c, i) => c === kids[i])) return
-  // カーソルのある子と、その中での位置を覚えておく
-  const head = tr.selection.head
-  let keep: { id: string; off: number } | null = null
-  list.forEach((c, off) => {
-    const start = listPos + 1 + off
-    if (start < head && head < start + c.nodeSize) keep = { id: c.attrs.id, off: head - start }
-  })
-  tr.replaceWith(listPos + 1, listPos + list.nodeSize - 1, sorted)
-  if (keep) {
-    const { id, off } = keep as { id: string; off: number }
-    let at = listPos + 1
-    for (const c of sorted) {
-      if (c.attrs.id === id) break
-      at += c.nodeSize
-    }
-    tr.setSelection(TextSelection.near(tr.doc.resolve(at + off)))
-  }
-}
-
-/**
- * 前提を足したら、その文（と子孫）を結論の子へ移し、子を並べ直す（arrangeChildren）。
- * 前の親への裏付け・例示の印は外す。結論の祖先は動かさない。動かしたら true
- */
-export function movePremiseUnder(editor: Editor, conclusionPos: number, premiseId: string): boolean {
-  const { state } = editor
-  const conclusion = state.doc.nodeAt(conclusionPos)
-  if (!conclusion) return false
-  let premPos = -1
-  state.doc.descendants((n, pos) => {
-    if (premPos < 0 && n.type.name === 'listItem' && n.attrs.id === premiseId) premPos = pos
-    return premPos < 0
-  })
-  if (premPos < 0) return false
-  const found = state.doc.nodeAt(premPos)!
-  if (premPos <= conclusionPos && conclusionPos < premPos + found.nodeSize) return false // 祖先
-  const prem = found.type.create({ ...found.attrs, supports: false, exemplifies: false }, found.content, found.marks)
-  const tr = state.tr
-  const $p = state.doc.resolve(premPos)
-  if ($p.depth >= 2 && $p.before($p.depth - 1) === conclusionPos) {
-    tr.setNodeMarkup(premPos, undefined, prem.attrs) // すでに子：動かさず、印だけ外す
-  } else {
-    // 消す範囲（兄弟がいなければ入れ子の箇条書きごと）
-    const list = $p.parent
-    const [from, to] =
-      list.childCount === 1 && $p.depth > 1 ? [$p.before($p.depth), $p.after($p.depth)] : [premPos, premPos + found.nodeSize]
-    let sub = -1
-    conclusion.forEach((c, off) => {
-      if (c.type.name === 'bulletList') sub = conclusionPos + 1 + off
-    })
-    if (sub >= 0) tr.insert(sub + state.doc.nodeAt(sub)!.nodeSize - 1, prem)
-    else tr.insert(conclusionPos + conclusion.nodeSize - 1, state.schema.nodes.bulletList.create(null, prem))
-    tr.delete(tr.mapping.map(from), tr.mapping.map(to))
-  }
-  arrangeChildren(tr, tr.mapping.map(conclusionPos))
-  editor.view.dispatch(tr)
-  return true
-}
-
-/** 親との関係（ADR 0006）。当てはめは子の ⇐ に親があること */
-export type ParentRelation = 'premise' | 'applies' | 'supports' | 'example' | 'none'
-
-export const parentRelationLabels: Record<ParentRelation, string> = {
-  premise: '∵ 前提（親を導く）',
-  applies: '∴ 当てはめ・帰結（親から導かれる）',
-  supports: '+ 裏付け（親を支えるが導かない）',
-  example: '∋ 例示（子は親（概念）の一例）',
-  none: 'その他（補足・説明など）',
-}
-
-/** 文の親と、親との関係。根の文なら null */
-export function parentRelation(doc: PMNode, pos: number): { pos: number; id: string; kind: ParentRelation } | null {
-  const $p = doc.resolve(pos)
-  if ($p.depth < 2) return null
-  const parentPos = $p.before($p.depth - 1)
-  const parent = doc.nodeAt(parentPos)!
-  const item = doc.nodeAt(pos)!
-  const pid: string = parent.attrs.id
-  const kind: ParentRelation = groupOf(parent.attrs.froms ?? [], item.attrs.id) >= 0
-    ? 'premise'
-    : groupOf(item.attrs.froms ?? [], pid) >= 0
-      ? 'applies'
-      : item.attrs.supports
-        ? 'supports'
-        : item.attrs.exemplifies
-          ? 'example'
-          : 'none'
-  return { pos: parentPos, id: pid, kind }
-}
-
-/**
- * 親との関係を変える。他の種類の印（親の ⇐・子の ⇐ 親・裏付け・例示）は外し、子を並べ直す。
- * 前提にするときは親の最後の組に足す。当てはめは子の ⇐ に親だけの組を足す
- */
-export function setParentRelation(editor: Editor, pos: number, kind: ParentRelation): void {
-  const doc = editor.state.doc
-  const rel = parentRelation(doc, pos)
-  const item = doc.nodeAt(pos)
-  if (!rel || !item) return
-  const parent = doc.nodeAt(rel.pos)!
-  const id: string = item.attrs.id
-  const pFroms = groupsRemove(parent.attrs.froms ?? [], id)
-  const iFroms = groupsRemove(item.attrs.froms ?? [], rel.id)
-  const tr = editor.state.tr
-  tr.setNodeMarkup(rel.pos, undefined, { ...parent.attrs, froms: kind === 'premise' ? groupsAdd(pFroms, id) : pFroms })
-  tr.setNodeMarkup(pos, undefined, {
-    ...item.attrs,
-    froms: kind === 'applies' ? [...iFroms, [rel.id]] : iFroms,
-    supports: kind === 'supports',
-    exemplifies: kind === 'example',
-  })
-  arrangeChildren(tr, rel.pos)
-  editor.view.dispatch(tr)
-}
+// ---- `[[` で文の候補 ----
 
 type SuggestItem = { id?: string; label: string; create?: string }
 
-/** `[[` で文の候補を出す。候補になければ、その語句だけの文（スタブ）を作ってリンクする */
+/** `[[` で文の候補を出す。候補になければ、その語句だけの文（根）を作ってリンクする */
 export const LinkSuggest = Extension.create({
   name: 'linkSuggest',
   addProseMirrorPlugins() {
@@ -612,29 +600,21 @@ export const LinkSuggest = Extension.create({
         startOfLine: false,
         items: ({ query }) => {
           const q = query.toLowerCase()
-          const here = currentItem(editor)?.node.attrs.id
-          const found: SuggestItem[] = allSentences(editor)
-            .filter((s) => s.id !== here && s.label.toLowerCase().includes(q))
+          const here = currentOcc(editor)?.id
+          const found: SuggestItem[] = store.outline.sentences
+            .filter((s) => s.id !== here && (labelOf(store.outline, s.id) ?? '').toLowerCase().includes(q))
             .slice(0, 8)
+            .map((s) => ({ id: s.id, label: labelOf(store.outline, s.id) ?? '' }))
           if (query.trim()) found.push({ label: `新しい文：${query.trim()}`, create: query.trim() })
           return found
         },
         command: ({ editor, range, props }) => {
-          let target = props.id
-          let label = props.label
-          if (props.create) {
-            target = newId()
-            label = props.create
-          }
+          const target = props.create ? newId() : props.id
+          const label = props.create ?? props.label
           editor.chain().focus().deleteRange(range).insertContent({ type: 'leanLink', attrs: { target, label } }).run()
-          if (props.create) {
-            const list = editor.state.doc.firstChild!
-            editor.commands.insertContentAt(list.nodeSize - 1, {
-              type: 'listItem',
-              attrs: { id: target },
-              content: [{ type: 'paragraph', content: [{ type: 'text', text: props.create }] }],
-            })
-          }
+          pullTexts(editor)
+          if (props.create && target)
+            store.commit(addSentence(store.outline, emptySentence(target, props.create)), { hint: hintHere(editor) })
         },
         render: () => {
           let el: HTMLDivElement | null = null
@@ -698,91 +678,3 @@ export const LinkSuggest = Extension.create({
     ]
   },
 })
-
-// ---- 文書（Outline）とエディタの内容の相互変換 ----
-
-function inlineFromText(text: string, labelOf: (id: string) => string | undefined): JSONContent[] {
-  return parsePieces(text).map((p) =>
-    p.kind === 'str'
-      ? { type: 'text', text: p.text }
-      : { type: 'leanLink', attrs: { target: p.target, alias: p.alias, label: labelOf(p.target) ?? '' } },
-  )
-}
-
-export function editorContentFromOutline(o: Outline): JSONContent {
-  const texts = new Map<string, string>()
-  const collect = (s: Sentence) => {
-    texts.set(s.id, s.text)
-    s.children.forEach(collect)
-  }
-  o.roots.forEach(collect)
-  // ラベルはリンクを1段だけ展開した本文（循環しないように）
-  const labelOf = (id: string) => {
-    const t = texts.get(id)
-    return t === undefined ? undefined : parsePieces(t).map((p) => (p.kind === 'str' ? p.text : p.alias ?? '…')).join('')
-  }
-  const item = (s: Sentence): JSONContent => ({
-    type: 'listItem',
-    attrs: {
-      id: s.id,
-      claimed: s.claimed,
-      froms: s.froms,
-      supports: s.supports,
-      exemplifies: s.exemplifies,
-      formal: s.formal,
-      proofs: s.proofs,
-    },
-    content: [
-      { type: 'paragraph', content: s.text ? inlineFromText(s.text, labelOf) : [] },
-      ...(s.children.length ? [{ type: 'bulletList', content: s.children.map(item) }] : []),
-    ],
-  })
-  const roots = o.roots.length ? o.roots : [{ id: newId(), text: '', claimed: false, froms: [], supports: false, exemplifies: false, formal: null, proofs: {}, children: [] }]
-  return { type: 'doc', content: [{ type: 'bulletList', content: roots.map(item) }] }
-}
-
-function textOfParagraph(p: JSONContent | undefined): string {
-  const pieces: Piece[] = (p?.content ?? []).flatMap((c): Piece[] => {
-    if (c.type === 'text') return [{ kind: 'str', text: c.text ?? '' }]
-    if (c.type === 'leanLink') return [{ kind: 'link', target: c.attrs?.target, alias: c.attrs?.alias ?? null }]
-    if (c.type === 'hardBreak') return [{ kind: 'str', text: ' ' }]
-    return []
-  })
-  return piecesToText(pieces)
-}
-
-export function outlineFromEditor(json: JSONContent, base: Outline): Outline {
-  const item = (li: JSONContent): Sentence => {
-    const paras = (li.content ?? []).filter((c) => c.type === 'paragraph')
-    const lists = (li.content ?? []).filter((c) => c.type === 'bulletList')
-    return {
-      id: li.attrs?.id,
-      text: paras.map(textOfParagraph).join(' '),
-      claimed: !!li.attrs?.claimed,
-      froms: li.attrs?.froms ?? [],
-      supports: !!li.attrs?.supports,
-      exemplifies: !!li.attrs?.exemplifies,
-      formal: li.attrs?.formal?.trim() ? li.attrs.formal : null,
-      proofs: li.attrs?.proofs ?? {},
-      children: lists.flatMap((l) => (l.content ?? []).map(item)),
-    }
-  }
-  const list = json.content?.[0]
-  const roots = (list?.content ?? []).filter((li) => li.attrs?.id).map(item)
-  // 消した文を前提から外す（エディタの属性には残すので、元に戻せば復活する）
-  const ids = new Set<string>()
-  const collect = (s: Sentence): void => {
-    ids.add(s.id)
-    s.children.forEach(collect)
-  }
-  roots.forEach(collect)
-  // 根の文には裏付け・例示の相手（親）がない
-  const prune = (s: Sentence, root: boolean): Sentence => ({
-    ...s,
-    froms: s.froms.map((g) => g.filter((f) => ids.has(f))).filter((g) => g.length),
-    supports: s.supports && !root,
-    exemplifies: s.exemplifies && !root,
-    children: s.children.map((c) => prune(c, false)),
-  })
-  return { header: base.header, rawAfter: base.rawAfter, roots: roots.map((r) => prune(r, true)) }
-}

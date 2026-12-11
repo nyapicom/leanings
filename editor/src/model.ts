@@ -1,15 +1,23 @@
-// 文書のモデルと、正本（Lean ファイル）との相互変換（ADR 0005）。
+// 文書のモデルと、正本（Lean ファイル）との相互変換（ADR 0005・0010）。
 // Lean の構文は解析しない。読み込みは Lean の RPC（Leanings.getDoc）の結果から組み立てる。
+// 文は単体で存在し、関係（前提の組・∋・+・•）はすべて親の側に持つ。配置は layout.ts が関係から作る。
+
+/** 前提以外の子の種類：∋ 例示、+ 裏付け、• その他 */
+export type ItemKind = '∋' | '+' | '•'
+export const itemKinds: ItemKind[] = ['∋', '+', '•']
+
+export interface Item {
+  kind: ItemKind
+  id: string
+}
 
 /** Lean の RPC が返す文 */
 export interface SentenceJson {
   id: string
-  parent: string | null
   text: string
   claimed: boolean
   froms: string[][]
-  supports: boolean
-  exemplifies: boolean
+  items: { kind: string; id: string }[]
   formal: string | null
   proofs: { premises: string[]; text: string; done: boolean }[]
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
@@ -38,32 +46,33 @@ export interface DocJson {
   extra: ExtraJson[]
 }
 
-/** エディタが持つ文 */
+/** 文 */
 export interface Sentence {
   id: string
   text: string // `[[ID]]`・`[[ID|表示名]]` を含む本文
   claimed: boolean
   /** 前提の組（ADR 0009）。組ごとに「組の前提がすべて成り立てばこの文」 */
   froms: Groups
-  /** 親を裏付ける（`+`。ADR 0006） */
-  supports: boolean
-  /** 親の例示（`∋`。ADR 0007） */
-  exemplifies: boolean
+  /** 前提以外の子（ADR 0010）。書いた順 */
+  items: Item[]
   /** 形式化の Lean の項（ADR 0011）。未形式化なら null */
   formal: string | null
   /** 前提の組の証明。キーは組の前提の ID を空白でつないだもの（proofKey） */
   proofs: Record<string, string>
-  children: Sentence[]
 }
 
 /**
- * 文書全体。文以外の Lean のコード（import やユーザーが書いた定義）は、
- * 直前の文の ID に結びつけてそのまま残す。
+ * 文書全体。文はファイルの順（根の並びに使う）。文以外の Lean のコード（import や
+ * ユーザーが書いた定義）は、直前の文の ID に結びつけてそのまま残す。
  */
 export interface Outline {
   header: string
-  roots: Sentence[]
+  sentences: Sentence[]
   rawAfter: Record<string, string>
+}
+
+export function emptySentence(id: string, text = ''): Sentence {
+  return { id, text, claimed: false, froms: [], items: [], formal: null, proofs: {} }
 }
 
 /** 前提の組の並び（ADR 0009） */
@@ -126,7 +135,6 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
     ...doc.sentences.map((s) => ({ id: s.id, sentence: true, range: s.range })),
     ...(doc.extra ?? []).map((e) => ({ id: e.id, sentence: false, range: e.range })),
   ].sort((a, b) => at(a.range.start) - at(b.range.start))
-  const sorted = cmds.filter((c) => c.sentence).map((c) => doc.sentences.find((s) => s.id === c.id)!)
   let header = cmds.length ? source.slice(0, at(cmds[0].range.start)) : source
   const rawAfter: Record<string, string> = {}
   let last: string | null = null
@@ -138,41 +146,34 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
     if (last) rawAfter[last] = rawAfter[last] ? rawAfter[last] + '\n\n' + raw : raw
     else header = header.trimEnd() + '\n\n' + raw + '\n'
   })
-  const byId = new Map<string, Sentence>()
-  for (const s of sorted)
-    byId.set(s.id, {
-      id: s.id,
-      text: s.text,
-      claimed: s.claimed,
-      froms: s.froms,
-      supports: s.supports,
-      exemplifies: s.exemplifies,
-      formal: s.formal == null ? null : dedent(s.formal),
-      proofs: Object.fromEntries((s.proofs ?? []).map((p) => [proofKey(p.premises), dedent(p.text)])),
-      children: [],
-    })
-  const roots: Sentence[] = []
-  for (const s of sorted) {
-    const node = byId.get(s.id)!
-    const parent = s.parent ? byId.get(s.parent) : undefined
-    if (parent) parent.children.push(node)
-    else roots.push(node)
-  }
-  return { header, roots, rawAfter }
+  const sentences = cmds
+    .filter((c) => c.sentence)
+    .map((c) => doc.sentences.find((s) => s.id === c.id)!)
+    .map(
+      (s): Sentence => ({
+        id: s.id,
+        text: s.text,
+        claimed: s.claimed,
+        froms: s.froms,
+        items: (s.items ?? [])
+          .filter((i) => (itemKinds as string[]).includes(i.kind))
+          .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
+        formal: s.formal == null ? null : dedent(s.formal),
+        proofs: Object.fromEntries((s.proofs ?? []).map((p) => [proofKey(p.premises), dedent(p.text)])),
+      }),
+    )
+  return { header, sentences, rawAfter }
 }
 
 export function leanString(s: string): string {
   return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"'
 }
 
-export function sentenceCommand(s: Sentence, parent: string | null): string {
-  let line = `sentence ${s.id}`
-  if (parent) line += ` in ${parent}`
-  line += ` ${leanString(s.text)}`
-  if (s.supports && parent) line += ' +'
-  else if (s.exemplifies && parent) line += ' ∋'
+export function sentenceCommand(s: Sentence): string {
+  let line = `sentence ${s.id} ${leanString(s.text)}`
   if (s.claimed) line += ' ⊢'
   for (const g of s.froms) if (g.length) line += ' ⇐ ' + g.join(' ')
+  for (const i of s.items) line += ` ${i.kind} ${i.id}`
   return line
 }
 
@@ -182,26 +183,18 @@ export function outlineToLean(o: Outline): string {
   const header = o.header.trim() || 'import Leanings'
   out.push(header, '')
   // 形式化は文より前に（文の定数になる）。証明は文より後に（前提と結論の定数が要る）
-  const all: Sentence[] = []
-  const flat = (s: Sentence) => {
-    all.push(s)
-    s.children.forEach(flat)
-  }
-  o.roots.forEach(flat)
-  const formals = all.filter((s) => s.formal?.trim()).map((s) => `sentence ${s.id} ≝ ${indent(s.formal!.trim())}`)
+  const formals = o.sentences.filter((s) => s.formal?.trim()).map((s) => `sentence ${s.id} ≝ ${indent(s.formal!.trim())}`)
   if (formals.length) out.push(...formals, '')
   const used = new Set<string>()
-  const walk = (s: Sentence, parent: string | null) => {
+  for (const s of o.sentences) {
     used.add(s.id)
-    out.push(sentenceCommand(s, parent))
+    out.push(sentenceCommand(s))
     const raw = o.rawAfter[s.id]
     if (raw) out.push('', raw, '')
-    for (const c of s.children) walk(c, s.id)
   }
-  for (const r of o.roots) walk(r, null)
   // 文が消えても、その後ろにあった Lean のコードは残す
   for (const [id, raw] of Object.entries(o.rawAfter)) if (!used.has(id)) out.push('', raw, '')
-  const proofs = all.flatMap((s) =>
+  const proofs = o.sentences.flatMap((s) =>
     s.froms
       .filter((g) => s.proofs[proofKey(g)]?.trim())
       .map((g) => `sentence ${s.id} ⇐ ${g.join(' ')} := ${indent(s.proofs[proofKey(g)].trim())}`),
