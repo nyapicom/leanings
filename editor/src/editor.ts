@@ -2,9 +2,9 @@
 // 文書は1つの箇条書き。箇条書きの項目が文で、入れ子が文の親子（ノートという単位はない）。
 import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
 import { newId, parsePieces, piecesToText, type ArrowJson, type Outline, type Piece, type Sentence } from './model'
 
@@ -133,6 +133,91 @@ export const SentenceEnter = Extension.create({
         return true
       },
     }
+  },
+})
+
+/**
+ * 文ごとのカット・コピー・ペースト（Obsidian の ⌘X に当たる）。
+ * - 何も選んでいないときの ⌘X / ⌘C は、カーソルのある文を子ごと切り取る・写す
+ *   （子は親との関係（前提・裏付けなど）を持つので、行だけ動かすと関係が崩れる）
+ * - 文ごとの内容を ⌘V すると、カーソルのある文が空ならそこに、そうでなければ次（弟）に入れる
+ * - 文書にまだある ID（コピーしたもの）には新しい ID を振り、貼った中の前提も付け替える。
+ *   切り取った文は ID・関係を保つ（移動になる）
+ */
+export const SentenceClipboard = Extension.create({
+  name: 'sentenceClipboard',
+  priority: 1000,
+  addKeyboardShortcuts() {
+    const whole = (cmd: 'cut' | 'copy') => () => {
+      const { state, view } = this.editor
+      if (!state.selection.empty) return false
+      const item = currentItem(this.editor)
+      if (!item) return false
+      const before = state.selection
+      view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, item.pos)))
+      const ok = document.execCommand(cmd) // ProseMirror の cut / copy の処理が今の選択を使う
+      if (cmd === 'copy' || !ok) view.dispatch(view.state.tr.setSelection(before.map(view.state.doc, view.state.tr.mapping)))
+      return true
+    }
+    return { 'Mod-x': whole('cut'), 'Mod-c': whole('copy') }
+  },
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    return [
+      new Plugin({
+        key: new PluginKey('sentenceClipboard'),
+        props: {
+          handlePaste(view, _event, slice) {
+            if (!view.state.selection.empty || slice.openStart !== 0 || slice.openEnd !== 0) return false
+            const items: PMNode[] = []
+            let whole = slice.content.childCount > 0
+            slice.content.forEach((n) => {
+              if (n.type.name === 'listItem') items.push(n)
+              else if (n.type.name === 'bulletList') n.forEach((c) => void items.push(c))
+              else whole = false
+            })
+            if (!whole) return false
+            const cur = currentItem(editor)
+            if (!cur) return false
+            const replace = cur.node.childCount === 1 && cur.node.firstChild!.content.size === 0
+            // 文書にある ID（貼る先の空の文を除く）
+            const used = new Set<string>()
+            view.state.doc.descendants((n, pos) => {
+              if (n.type.name === 'listItem' && !(replace && pos === cur.pos)) used.add(n.attrs.id)
+              return true
+            })
+            const rename = new Map<string, string>()
+            const collect = (n: PMNode) => {
+              if (n.type.name === 'listItem' && (!n.attrs.id || used.has(n.attrs.id))) rename.set(n.attrs.id, newId())
+              n.forEach(collect)
+            }
+            items.forEach(collect)
+            const rebuild = (n: PMNode): PMNode => {
+              if (n.isText || n.isLeaf) return n
+              const kids: PMNode[] = []
+              n.forEach((c) => void kids.push(rebuild(c)))
+              const attrs =
+                n.type.name === 'listItem'
+                  ? {
+                      ...n.attrs,
+                      id: rename.get(n.attrs.id) ?? n.attrs.id,
+                      froms: (n.attrs.froms ?? []).map((f: string) => rename.get(f) ?? f),
+                    }
+                  : n.attrs
+              return n.type.create(attrs, Fragment.from(kids), n.marks)
+            }
+            const nodes = items.map(rebuild)
+            const at = replace ? cur.pos : cur.pos + cur.node.nodeSize
+            const tr = view.state.tr
+            if (replace) tr.replaceWith(cur.pos, cur.pos + cur.node.nodeSize, nodes)
+            else tr.insert(at, nodes)
+            tr.setSelection(TextSelection.create(tr.doc, at + 2 + nodes[0].firstChild!.content.size))
+            view.dispatch(tr.scrollIntoView())
+            return true
+          },
+        },
+      }),
+    ]
   },
 })
 

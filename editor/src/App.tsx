@@ -8,6 +8,7 @@ import {
   Doc,
   EmptySentenceBackspace,
   SentenceEnter,
+  SentenceClipboard,
   LeanLink,
   LinkSuggest,
   SentenceItem,
@@ -62,6 +63,7 @@ export default function App() {
       Relations,
       EmptySentenceBackspace,
       SentenceEnter,
+      SentenceClipboard,
     ],
     content: { type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }] },
     onUpdate: () => {
