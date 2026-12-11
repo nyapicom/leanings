@@ -1,0 +1,83 @@
+import Lean
+import Leanings.Basic
+
+/-!
+# 1文 = 1コマンド（ADR 0005）
+
+```
+sentence s_7f3a9c "最大の欲求：世界の全貌を認識したい"
+sentence s_1b2c3d in s_7f3a9c "食器は[[s_aa11bb|耐久財]]" ⊢ ⇐ s_x s_y
+```
+
+- `sentence <ID>` で文を1つ宣言する。ID はエディタが自動採番する。
+- `in <ID>` は親の文。なければ根（ノートの題に当たる）。
+- 本文は文字列。`[[ID]]`・`[[ID|表示名]]` がリンク。
+- `⊢` は筆者がこの文を主張していること。
+- `⇐ A B …` は「A かつ B … ならばこの文」を筆者が引き受けていること（Lean の `→`）。
+  前提の文は後ろに書かれていてもよい（結論を先に書くため）。前提の存在確認は RPC で行う。
+
+英単語のキーワード（`claimed` など）にすると、この構文を import した文書でその単語を
+名前に使えなくなるので、既存のキーワード `in` と記号だけを使う。
+
+各文は同名の定数 `<ID> : Prop`（未形式化の文 `Stmt`）になる。ユーザーが書いた Lean の定理から
+この定数を使えば、その定理も矢印になる。
+-/
+
+namespace Leanings
+open Lean Elab Command
+
+/-- 1文の記録。位置は UTF-8 のバイト位置 -/
+structure SentenceEntry where
+  id       : Name
+  parent   : Option Name
+  text     : String
+  claimed  : Bool
+  froms    : Array Name
+  startPos : Nat
+  stopPos  : Nat
+  deriving Inhabited, Repr
+
+/-- 現在のファイルの文の記録（import した文書の文は持たない） -/
+initialize sentenceExt : SimplePersistentEnvExtension SentenceEntry (Array SentenceEntry) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := Array.push
+    addImportedFn := fun _ => #[]
+  }
+
+/-- 本文の文字列から `[[ID]]`・`[[ID|表示名]]` を取り出して `Text` にする -/
+def parseText (s : String) : Text :=
+  match s.splitOn "[[" with
+  | [] => []
+  | first :: rest =>
+    let head : Text := if first.isEmpty then [] else [.str first]
+    head ++ rest.flatMap fun part =>
+      match part.splitOn "]]" with
+      | inner :: after =>
+        let after := "]]".intercalate after
+        let link : Inline := match inner.splitOn "|" with
+          | [t] => .link t.toName
+          | t :: a => .link t.toName (alias := some ("|".intercalate a))
+          | [] => .str ""
+        let tail : Text := if after.isEmpty then [] else [.str after]
+        link :: tail
+      | [] => []
+
+syntax (name := sentenceCmd)
+  "sentence " ident (" in " ident)? str (" ⊢")? (" ⇐" (ppSpace ident)+)? : command
+
+@[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
+  let id := stx[1]
+  -- 省略可能な並び（`(" in " ident)?`）は、あれば2要素・なければ0要素の node になる
+  let parent := if stx[2].getNumArgs == 2 then some stx[2][1].getId else none
+  let some text := stx[3].isStrLit? | throwErrorAt stx[3] "本文は文字列で書く"
+  let isClaimed := stx[4].getOptional?.isSome
+  let froms := if stx[5].getNumArgs == 2 then stx[5][1].getArgs.map (·.getId) else #[]
+  let idStx : Ident := ⟨id⟩
+  let textStx : StrLit := ⟨stx[3]⟩
+  elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  modifyEnv fun env => sentenceExt.addEntry env {
+    id := id.getId, parent, text, claimed := isClaimed, froms
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
+end Leanings

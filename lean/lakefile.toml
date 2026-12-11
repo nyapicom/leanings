@@ -1,0 +1,10 @@
+name = "leanings"
+defaultTargets = ["Leanings"]
+
+[[lean_lib]]
+name = "Leanings"
+
+# 文書（エディタが読み書きする Lean ファイル）
+[[lean_lib]]
+name = "Docs"
+globs = ["Docs.+"]
