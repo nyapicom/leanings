@@ -37,10 +37,16 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li > p { margin: 2px 0; }
 .editor li::marker { color: var(--muted); }
 .editor li[data-claimed="true"] > p { font-weight: 600; }
-.editor li[data-claimed="true"]::marker { content: "⊢ "; color: var(--follows); }
-.editor li.rel-because::marker { content: "∵ "; color: var(--follows); }
-.editor li.rel-therefore::marker { content: "∴ "; color: var(--follows); }
-.editor li.via-proof::marker { color: var(--proof); }
+/* 関係の記号。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
+.editor li { position: relative; }
+.editor li[data-claimed="true"], .editor li.rel-because, .editor li.rel-therefore { list-style: none; }
+.editor li[data-claimed="true"]::before, .editor li.rel-because::before, .editor li.rel-therefore::before {
+  position: absolute; left: -18px; top: 2px; width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
+}
+.editor li[data-claimed="true"]::before { content: "⊢"; }
+.editor li.rel-because::before { content: "∵"; }
+.editor li.rel-therefore::before { content: "∴"; }
+.editor li.via-proof::before { color: var(--proof); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
 .lean-link::before { content: "[["; opacity: .4; }
