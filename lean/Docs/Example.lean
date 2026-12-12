@@ -17,7 +17,6 @@ sentence s_dg0001 "耐久財"
 /-- Lean を直接書く例：文の定数を使った定理も矢印になる -/
 theorem keep_of (h : s_law001 → s_dish01 → s_root01) (a : s_law001) (b : s_dish01) : s_root01 := h a b
 
-sentence s_9c2b68 "子要素"
 sentence s_dd60fb "1"
 sentence s_7c7021 "2"
 sentence s_eb3bfd "3"
