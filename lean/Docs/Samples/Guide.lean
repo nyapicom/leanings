@@ -1,0 +1,99 @@
+import Leanings
+
+sentence s_ug0411 ≝ ∀ a b : Nat, 2 ∣ a → 2 ∣ b → 2 ∣ a + b
+sentence s_ug0412 ≝ ∀ a : Nat, 2 ∣ a → ∃ k, a = 2 * k
+sentence s_ug0413 ≝ ∀ k l : Nat, 2 * k + 2 * l = 2 * (k + l)
+sentence s_ug0414 ≝ (2 : Nat) ∣ 2 + 4
+sentence s_ug0421 ≝ ∀ a b : Nat, a % 2 = 1 → b % 2 = 1 → 2 ∣ a + b
+sentence s_ug0422 ≝ ∀ a : Nat, a % 2 = 1 → ∃ k, a = 2 * k + 1
+
+sentence s_ug0000 "Leanings の使い方" • s_ug0100 • s_ug0200 • s_ug0300 • s_ug0400 • s_ug0500 • s_ug0600
+sentence s_ug0100 "Leanings とは" • s_ug0110 • s_ug0120 • s_ug0130
+sentence s_ug0110 "自然言語と形式言語（Lean）を、文ごとに好きな程度で混ぜて書ける" ⊢ ⇐ s_ug0111 s_ug0112
+sentence s_ug0111 "大半の文は自然言語のままでよい"
+sentence s_ug0112 "誤読されたら困る箇所や、厳密に論証したい箇所だけを形式化できる"
+sentence s_ug0120 "ノートという単位はなく、文と文の関係だけがある" • s_ug0121
+sentence s_ug0121 "題も、子を持つ1つの文にすぎない。この文書の見出しもすべてそう"
+sentence s_ug0130 "正本は Lean ファイル。1つの文が1つのコマンドになる" • s_ug0131
+sentence s_ug0131 "右の欄の「Lean のソース」で、正本の中身を見られる"
+
+sentence s_ug0200 "文と関係" • s_ug0201 • s_ug0210 • s_ug0220 • s_ug0230 • s_ug0240 • s_ug0250 • s_ug0260 • s_ug0270
+sentence s_ug0201 "1行が1つの文。関係は親の側に書き、行の左の記号が親との関係を表す。配置（どの文が誰の子か）は関係から自動で決まる"
+sentence s_ug0210 "∵ 前提：子から親が導かれる。括弧でくくった組は「かつ」、組が2つ以上あれば「または」" • s_ug0211 • s_ug0215
+sentence s_ug0211 "例：地面が濡れている" ⇐ s_ug0212 ⇐ s_ug0213
+sentence s_ug0212 "雨が降った" • s_ug0214
+sentence s_ug0213 "散水車が通った"
+sentence s_ug0214 "この文は下の例にも出てくる。2回目以降の出現では子を展開せず、行末の ⋯（⌘↓）でその場で開き、▴（⌘↑）で畳む"
+sentence s_ug0215 "例：道が混んでいる" ⇐ s_ug0212 s_ug0216
+sentence s_ug0216 "朝の通勤時間帯だ"
+sentence s_ug0220 "+ 裏付け：子が親をもっともらしくするが、導きはしない（帰納）" • s_ug0221
+sentence s_ug0221 "例：朝はいつも道が混む" + s_ug0222 + s_ug0223
+sentence s_ug0222 "月曜の朝は混んでいた"
+sentence s_ug0223 "火曜の朝も混んでいた"
+sentence s_ug0230 "∋ 例示：子が親（概念）を満たす" • s_ug0231
+sentence s_ug0231 "耐久財" ∋ s_ug0232 ∋ s_ug0233
+sentence s_ug0232 "茶碗"
+sentence s_ug0233 "自転車"
+sentence s_ug0240 "記号のない子（点）は「その他」。見出しの下の項目や補足に使う。この文書の見出しの下はほとんどこれ"
+sentence s_ug0250 "⊢ 主張：書き手が引き受ける文。⌘Enter か、右の欄の「主張する」で切り替える" ⊢
+sentence s_ug0260 "リンク：本文で「[」を2つ続けて打つと文の候補が出て、選ぶとリンクになる。候補にない語句は「新しい文」でその語句だけの文を作る" • s_ug0261
+sentence s_ug0261 "例：[[s_ug0232]]は[[s_ug0231]]の一つ"
+sentence s_ug0270 "同じ文を何か所に置いてもよい。写しは作らないので、どこで直しても全部の出現に反映する。右の欄の「この文が出てくる場所」から各出現へ飛べる"
+
+sentence s_ug0300 "書く・動かす" • s_ug0310 • s_ug0320 • s_ug0330 • s_ug0340 • s_ug0350 • s_ug0360 • s_ug0370 • s_ug0380
+sentence s_ug0310 "Enter で、同じ関係の次の文を作る。子を展開している文の末尾なら、最初の子を作る"
+sentence s_ug0320 "Tab（⌘]）で前の文の子にし、Shift+Tab（⌘[）で親から外す"
+sentence s_ug0330 "関係を変えるには、右の欄の「親との関係」で前提・裏付け・例示・その他を選ぶ。前提は「前提を追加…」「別の組で前提を追加…」でも足せる"
+sentence s_ug0340 "⌥↑・⌥↓ で、行を子孫ごと同じ親の兄弟と入れ替える。前提は組の中だけで動く"
+sentence s_ug0350 "⌘X で文を切り取り、⌘V でカーソルのある文の次に、同じ関係で置く（文を移す）"
+sentence s_ug0360 "⌘C は同じ文への参照を作る。⌘V で置くと、同じ文がもう1か所に出る"
+sentence s_ug0370 "空の文で Backspace を押すと、その出現を消す。どこからも使われていなければ文ごと消える"
+sentence s_ug0380 "行をまたいで選ぶと、選んだ行の一番上のものそれぞれに、1行と同じ操作（Backspace・Delete・⌘X/⌘C/⌘V・Tab・Shift+Tab）を当てはめる。⌘Z・⇧⌘Z で取り消し・やり直し"
+
+sentence s_ug0400 "形式化と証明" • s_ug0401 • s_ug0410 • s_ug0420 • s_ug0430 • s_ug0440
+sentence s_ug0401 "右の欄の「形式化」に Lean の命題を書くと、その文が形式化される。形式化した文の本文の前に ✓ が付く。形式化していない文は自然言語のまま"
+sentence s_ug0410 "形式化した文には右の欄で証明を書ける。証明の中では、文書の文を仮定 h_<ID>（または ‹ID›）として使え、実際に使った文が前提の組として下に出る" • s_ug0411
+sentence s_ug0411 "偶数どうしの和は偶数" ⊢ ∋ s_ug0414
+sentence s_ug0412 "偶数は 2k と書ける"
+sentence s_ug0413 "2k + 2l = 2(k + l)"
+sentence s_ug0414 "2 + 4 は偶数（形式化しただけで証明していないので ✓ は灰色）"
+sentence s_ug0420 "✓ の色：灰色は形式化だけ。証明済みの組の前提をたどってすべて証明済みなら「確立」で緑。前提に確立していない文があると、組の括弧が点線（条件付き）になる" • s_ug0421
+sentence s_ug0421 "奇数どうしの和は偶数（下の前提が未証明なので条件付き）" ⊢
+sentence s_ug0422 "奇数は 2k + 1 と書ける（わざと証明していない）"
+sentence s_ug0430 "確立した文は、主張していなくても ⊢ と太字で定理として描く。緑の ⊢ は確立した文、緑でない ⊢ は書き手が引き受けた主張"
+sentence s_ug0440 "形式化が本文の意味と合っているか（誤訳）は、AI のコマンド「誤訳を直す」で確かめられる"
+
+sentence s_ug0500 "AI のコマンド" • s_ug0510 • s_ug0520 • s_ug0530 • s_ug0540 • s_ug0550
+sentence s_ug0510 "⌘⇧P（F1）のコマンドパレットから、手元の AI の CLI（Claude Code・Codex・Gemini、または自分で足したコマンド）に頼む"
+sentence s_ug0520 "対象は、文書全体・カーソルの文・カーソルの文とその下（配置の木の子孫）から選ぶ"
+sentence s_ug0530 "組み込みのコマンド" • s_ug0531 • s_ug0532 • s_ug0533 • s_ug0534 • s_ug0535 • s_ug0536
+sentence s_ug0531 "形式化して証明する"
+sentence s_ug0532 "誤訳を直す"
+sentence s_ug0533 "Lean のエラーを直す"
+sentence s_ug0534 "論証を点検する（書き換えず、報告だけ出す）"
+sentence s_ug0535 "行の中身を埋める（たたき台）：空・書きかけの文に、位置に合う本文を書く"
+sentence s_ug0536 "子孫を作る（たたき台）：子の文を足す"
+sentence s_ug0540 "書き換え案はエディタが Lean で確かめ（通らなければ AI に2回までやり直させ）、差分で見せる。↑↓・Space で選び、⌘Enter で入れる"
+sentence s_ug0550 "ワークスペースの .leanings/commands/ に .md を置くと、自分のコマンドを足せる。使う AI と優先順位は設定（⌘,）の AI の節で決める"
+
+sentence s_ug0600 "そのほかの機能" • s_ug0610 • s_ug0620 • s_ug0630 • s_ug0640 • s_ug0650
+sentence s_ug0610 "⌘F で文書の中を探す。文ごとに1回、最初の出現で止まる。Enter・⌘G で次、⇧ を足すと前、Esc で閉じる"
+sentence s_ug0620 "⌘P で文書を開く。ワークスペースはフォルダで、その中の import Leanings を含む .lean ファイルが文書として一覧に出る"
+sentence s_ug0630 "入力が止まって 0.4 秒たつと、Lean ファイルを書き換えて Lean に確かめさせる。右上に確かめ終わるまでの時間が出る"
+sentence s_ug0640 "右の欄の「問題」に、Lean のエラーと配置の警告（関係の循環、論理的におかしい ∋・+）が出る"
+sentence s_ug0650 "設定（⌘,）はキーボードだけで操作できる。↑↓ で節、Tab で中へ"
+
+sentence s_ug0411 := by
+  intro a b ha hb
+  obtain ⟨k, hk⟩ := h_s_ug0412 a ha
+  obtain ⟨l, hl⟩ := h_s_ug0412 b hb
+  exact ⟨k + l, by rw [hk, hl, h_s_ug0413]⟩
+sentence s_ug0412 := fun _ ⟨k, hk⟩ => ⟨k, hk⟩
+sentence s_ug0413 := by
+  intro k l
+  omega
+sentence s_ug0421 := by
+  intro a b ha hb
+  obtain ⟨k, hk⟩ := h_s_ug0422 a ha
+  obtain ⟨l, hl⟩ := h_s_ug0422 b hb
+  exact ⟨k + l + 1, by omega⟩
