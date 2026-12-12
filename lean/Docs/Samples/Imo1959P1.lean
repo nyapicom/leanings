@@ -1,6 +1,9 @@
 import Leanings
 
 sentence s_imo0100 ≝ ∀ n : Nat, Nat.gcd (21 * n + 4) (14 * n + 3) = 1
+sentence s_imo0110 ≝ (21 * (1 : Nat) + 4 = 25) ∧
+  (14 * (1 : Nat) + 3 = 17) ∧
+  Nat.gcd 25 17 = 1
 sentence s_imo0200 ≝ ∀ n : Nat, Nat.gcd (21 * n + 4) (14 * n + 3) ∣ 3 * (14 * n + 3) ∧ Nat.gcd (21 * n + 4) (14 * n + 3) ∣ 2 * (21 * n + 4)
 sentence s_imo0210 ≝ ∀ a b : Nat, Nat.gcd a b ∣ a ∧ Nat.gcd a b ∣ b
 sentence s_imo0220 ≝ ∀ d a k : Nat, d ∣ a → d ∣ k * a

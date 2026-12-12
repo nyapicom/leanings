@@ -13,7 +13,7 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result, type EditRow, type ResultState } from './Result.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
-import { applyEdits, buildPrompt, commandKeys, parseCommand, parseEdits, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
 import { displayText } from './model.ts'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
@@ -276,6 +276,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [editor])
 
+  // Esc を画面の中で使い切る。止めないと、macOS の全画面表示で Esc がウィンドウに届き、全画面が解除される
+  // （欄を閉じた Esc でも）。ほかの処理が済んだ後（泡立ちの最後）に止める。変換中の Esc は IME に任せる
+  useEffect(() => {
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) e.preventDefault()
+    }
+    window.addEventListener('keydown', onEsc)
+    return () => window.removeEventListener('keydown', onEsc)
+  }, [])
+
   /** ワークスペース（文書を探すフォルダ）と、その中の文書 */
   const [workspace, setWorkspace] = useState('')
   const [docs, setDocs] = useState<string[]>([])
@@ -509,14 +519,16 @@ export default function App() {
     }
   }, [])
   useEffect(() => void loadCommands(workspace), [workspace, loadCommands])
-  const aiCommands = [...builtinCommands, ...wsCommands]
+  const aiCommands = mergeCommands(builtinCommands, wsCommands)
 
-  const newCommand = async () => {
+  /** ワークスペースにコマンドのファイルを作り（あれば作らない）、既定のアプリで開く */
+  const writeCommand = async (name: string, text: string) => {
     if (!workspace) return setStatus('ワークスペースを開いていない')
     try {
-      const p: string = await invoke('create_command', { dir: workspace, name: 'new-command', text: commandTemplate })
+      const p: string = await invoke('create_command', { dir: workspace, name, text })
       await loadCommands(workspace)
-      setStatus(`コマンドの雛形：${p}（好きなエディタで書き、名前を変えてよい）`)
+      await invoke('open_path', { path: p })
+      setStatus(`コマンド：${p}（書き換えたら、設定の「読み直す」かパレットを開き直す）`)
     } catch (e) {
       setStatus(`エラー：${String(e)}`)
     }
@@ -557,13 +569,15 @@ export default function App() {
     const edits = parseEdits(text)
     const row = (e: Edit): EditRow => {
       const s = o.sentences.find((x) => x.id === e.id)
+      const problem = editProblem(o, e)
       return {
-        id: e.id,
-        text: s ? displayText(s.text, (t) => label(t)) : '',
-        old: s?.formal?.trim() || null,
-        formal: e.formal,
-        status: s ? 'checking' : 'unknown',
-        errors: '',
+        key: editKey(e),
+        edit: e,
+        label: editLabel(e),
+        text: s ? displayText(s.text, (t) => label(t)) : e.id,
+        old: currentOf(o, e),
+        status: problem ? 'unknown' : 'checking',
+        errors: problem ?? '',
         accept: false,
       }
     }
@@ -572,7 +586,7 @@ export default function App() {
     if (!rows.length) return
     // 案をすべて入れたものと、入れる前のものを Lean で確かめ、案で新しく出たエラーだけを見る
     try {
-      const known = edits.filter((e) => o.sentences.some((s) => s.id === e.id))
+      const known = edits.filter((e) => !editProblem(o, e))
       const after = outlineToLean(applyEdits(o, known))
       const [base, cand] = await Promise.all([
         invoke<{ line: number; severity: string; message: string }[]>('lean_check', { path: p, text: source }),
@@ -582,9 +596,11 @@ export default function App() {
       const candKeys = commandKeys(after)
       const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${baseKeys[m.line]}\u0000${m.message}`))
       const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${candKeys[m.line]}\u0000${m.message}`))
-      const errsOf = (id: string) =>
-        fresh.filter((m) => candKeys[m.line] === `formal:${id}` || candKeys[m.line] === `sentence:${id}`).map((m) => m.message)
-      const mine = new Set(known.flatMap((e) => [`formal:${e.id}`, `sentence:${e.id}`]))
+      const errsOf = (e: Edit) => {
+        const ks = editLineKeys(e)
+        return fresh.filter((m) => ks.includes(candKeys[m.line])).map((m) => m.message)
+      }
+      const mine = new Set(known.flatMap(editLineKeys))
       const broken = fresh
         .filter((m) => !mine.has(candKeys[m.line]))
         .map((m) => {
@@ -599,7 +615,7 @@ export default function App() {
               broken,
               edits: r.edits!.map((e) => {
                 if (e.status === 'unknown') return e
-                const errs = errsOf(e.id)
+                const errs = errsOf(e.edit)
                 return { ...e, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
               }),
             }
@@ -617,7 +633,7 @@ export default function App() {
   /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
   const applyChosen = () => {
     if (!report?.edits || !editor) return
-    const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => ({ id: e.id, formal: e.formal }))
+    const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
     if (!chosen.length) return
     store.commit(applyEdits(store.outline, chosen), { hint: hintHere(editor) })
     setReport({ ...report, applied: true })
@@ -787,7 +803,9 @@ export default function App() {
           commands={{
             commands: aiCommands,
             workspace,
-            onNew: () => void newCommand(),
+            onNew: () => void writeCommand('new-command', commandTemplate),
+            onCustomize: (c) => void writeCommand(c.name, c.source),
+            onOpen: (c) => void invoke('open_path', { path: c.id }).catch((e) => setStatus(`エラー：${String(e)}`)),
             onReload: () => void loadCommands(workspace),
           }}
         />

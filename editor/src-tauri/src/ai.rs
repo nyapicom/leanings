@@ -329,6 +329,16 @@ pub fn create_command(dir: String, name: String, text: String) -> Result<String,
     Ok(p.to_string_lossy().into_owned())
 }
 
+/// ファイルを既定のアプリで開く（macOS の open）
+#[tauri::command]
+pub fn open_path(path: String) -> Result<(), String> {
+    Command::new("open")
+        .arg(&path)
+        .status()
+        .map_err(|e| e.to_string())
+        .and_then(|s| if s.success() { Ok(()) } else { Err(format!("開けない：{path}")) })
+}
+
 #[cfg(test)]
 mod check_tests {
     use super::*;

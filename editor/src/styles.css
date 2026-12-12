@@ -187,3 +187,7 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .edit-errors, .edit-broken pre { color: var(--error); }
 .edit-broken { font-size: 12px; }
 .error-text { color: var(--error); }
+.edit-kind { flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
+.command-row { flex-direction: column; align-items: stretch; cursor: pointer; }
+.command-head { display: flex; gap: 8px; align-items: center; }
+.command-source { margin: 6px 0 0; padding: 8px; background: var(--panel); border-radius: 4px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; cursor: text; user-select: text; max-height: 40vh; overflow: auto; }

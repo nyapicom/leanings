@@ -1,12 +1,16 @@
 // AI のコマンドの結果（ADR 0026）。報告と、書き換え案（Lean で確かめた結果つき）を出し、選んだ案を入れる
 import { useEffect, useRef } from 'react'
+import type { Edit } from './commands.ts'
 
 export interface EditRow {
-  id: string
+  key: string
+  edit: Edit
+  /** 形式化・証明・組の証明 */
+  label: string
   /** 文の本文（表示用） */
   text: string
+  /** 今の形式化・証明 */
   old: string | null
-  formal: string
   status: 'checking' | 'ok' | 'error' | 'unknown'
   errors: string
   accept: boolean
@@ -74,11 +78,11 @@ export function Result(props: {
                   ? '入れた（⌘Z で戻せる）'
                   : checking
                     ? 'Lean で確かめている…'
-                    : '書き換え案（Lean で確かめた）。↑↓ で選び、Space で入れる・入れないを切り替える'}
+                    : '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える'}
               </div>
               {r.edits!.map((e, i) => (
                 <div
-                  key={e.id}
+                  key={e.key}
                   ref={(el) => void (rows.current[i] = el)}
                   tabIndex={0}
                   className={`edit-row ${e.status}`}
@@ -94,13 +98,14 @@ export function Result(props: {
                 >
                   <div className="edit-head">
                     <input type="checkbox" tabIndex={-1} checked={e.accept} disabled={r.applied} onChange={() => toggle(i)} />
-                    <span className="edit-text">{e.text || e.id}</span>
+                    <span className="edit-kind">{e.label}</span>
+                    <span className="edit-text">{e.text}</span>
                     <span className="edit-status">
-                      {e.status === 'checking' ? '確かめ中…' : e.status === 'ok' ? 'Lean で通る' : e.status === 'error' ? 'Lean のエラー' : '文書にない文'}
+                      {e.status === 'checking' ? '確かめ中…' : e.status === 'ok' ? 'Lean で通る' : e.status === 'error' ? 'Lean のエラー' : '入れられない'}
                     </span>
                   </div>
-                  <pre className="edit-old">{e.old ?? '（未形式化）'}</pre>
-                  <pre className="edit-new">{e.formal}</pre>
+                  <pre className="edit-old">{e.old ?? (e.edit.kind === 'formal' ? '（未形式化）' : '（証明なし）')}</pre>
+                  <pre className="edit-new">{e.edit.text}</pre>
                   {e.errors && <pre className="edit-errors">{e.errors}</pre>}
                 </div>
               ))}

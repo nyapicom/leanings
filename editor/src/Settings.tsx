@@ -220,11 +220,18 @@ export interface CommandsSectionProps {
   commands: AiCommand[]
   workspace: string
   onNew: () => void
+  /** 組み込みのコマンドをワークスペースに写す（同じ名前なので、写したものが組み込みに代わる） */
+  onCustomize: (c: AiCommand) => void
+  /** ワークスペースのコマンドのファイルを既定のアプリで開く */
+  onOpen: (c: AiCommand) => void
   onReload: () => void
 }
 
 function CommandsSection(props: CommandsSectionProps) {
   const dir = props.workspace ? `${props.workspace}/.leanings/commands/` : '（ワークスペースを開いていない）'
+  /** 中身を開いているコマンド */
+  const [open, setOpen] = useState<string | null>(null)
+  const rows = useRef<(HTMLDivElement | null)[]>([])
   return (
     <div className="ai-body">
       <div className="settings-head">
@@ -235,22 +242,66 @@ function CommandsSection(props: CommandsSectionProps) {
       </div>
       <div className="muted">
         パレット（⌘⇧P）から呼べる。組み込みのものと、ワークスペースの <code>{dir}</code> に置いた .md ファイル。ファイルの頭の{' '}
-        <code>---</code> の間に title・output（report か edits）・targets を書き、残りに AI への手順を書く。
+        <code>---</code> の間に title・output（report か edits）・targets を書き、残りに AI への手順を書く。組み込みのものを写して書き換えると、写したものが組み込みに代わる。行を選んで
+        Enter で中身を見る。
       </div>
-      {props.commands.map((c) => (
-        <div key={c.id} className="ai-row command-row">
-          <span className="ai-name">{c.title}</span>
-          <span className="ai-detail">
-            {c.error ? (
-              <span className="error-text">{c.error}</span>
+      {props.commands.map((c, i) => (
+        <div
+          key={c.id}
+          ref={(el) => void (rows.current[i] = el)}
+          tabIndex={0}
+          className="ai-row command-row"
+          onClick={() => setOpen(open === c.id ? null : c.id)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setOpen(open === c.id ? null : c.id)
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              rows.current[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+            }
+          }}
+        >
+          <div className="command-head">
+            <span className="ai-name">{open === c.id ? '▾' : '▸'} {c.title}</span>
+            <span className="ai-detail">
+              {c.error ? (
+                <span className="error-text">{c.error}</span>
+              ) : (
+                <>
+                  {c.output === 'edits' ? '書き換え案' : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
+                  {'　'}
+                  {c.builtin ? '組み込み' : c.id}
+                </>
+              )}
+            </span>
+            {c.builtin ? (
+              <button
+                className="link"
+                disabled={!props.workspace}
+                title="ワークスペースに写して書き換える"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  props.onCustomize(c)
+                }}
+              >
+                写して書き換える
+              </button>
             ) : (
-              <>
-                {c.output === 'edits' ? '書き換え案' : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
-                {'　'}
-                {c.builtin ? '組み込み' : c.id}
-              </>
+              <button
+                className="link"
+                title="既定のアプリで開く"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  props.onOpen(c)
+                }}
+              >
+                開く
+              </button>
             )}
-          </span>
+          </div>
+          {open === c.id && <pre className="command-source">{c.source}</pre>}
         </div>
       ))}
       <div className="settings-actions">
