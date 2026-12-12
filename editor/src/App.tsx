@@ -8,6 +8,7 @@ import { establishedOf, outlineFromLean, outlineToLean, proofKey, sameGroup, typ
 import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
+import { Palette, type Command } from './Palette.tsx'
 import {
   Doc,
   LeanLink,
@@ -80,6 +81,10 @@ export default function App() {
   const [diags, setDiags] = useState<Diagnostic[]>([])
   const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
+  /** コマンドパレット（ADR 0022） */
+  const [palette, setPalette] = useState<'commands' | 'docs' | null>(null)
+  /** 誤訳の確認の結果（null は閉じている） */
+  const [report, setReport] = useState<{ title: string; text: string; busy: boolean } | null>(null)
   /** 形式化（`formal:<ID>`）と証明（`proof:<ID>|<proofKey>`）のエラー */
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const lastDoc = useRef<DocJson | null>(null)
@@ -182,6 +187,24 @@ export default function App() {
       if (lastDoc.current) applyDoc(lastDoc.current, d)
     }
   }, [applyDoc])
+
+  // ⌘⇧P・F1 でコマンド、⌘P で文書を開く（ADR 0022）。エディタより先に受ける
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      let m: 'commands' | 'docs' | null = null
+      if ((mod && e.shiftKey && e.key.toLowerCase() === 'p') || e.key === 'F1') m = 'commands'
+      else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') m = 'docs'
+      else if (e.key === 'Escape') setReport((r) => (r && !r.busy ? null : r))
+      if (!m) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (editor) pullTexts(editor)
+      setPalette(m)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [editor])
 
   /** ワークスペース（文書を探すフォルダ）と、その中の文書 */
   const [workspace, setWorkspace] = useState('')
@@ -361,11 +384,85 @@ export default function App() {
     return { err: extraErrors[`prove:${id}`], done: !!p?.done, premises: p?.premises ?? [] }
   }
 
+  /** 誤訳を確かめる（ADR 0017）：Claude Code（`claude -p`）に /check-formal と同じ手順で確かめさせる */
+  const checkFormal = async () => {
+    const p = path.current
+    if (!p) return
+    clearTimeout(timer.current)
+    await sync() // 書きかけを正本に書いてから
+    const title = `誤訳の確認：${baseName(p)}`
+    setReport({ title, text: 'Claude Code が確かめている…（1〜数分かかる）', busy: true })
+    try {
+      const text: string = await invoke('check_formal', { path: p })
+      setReport((r) => r && { title, text, busy: false })
+    } catch (e) {
+      setReport((r) => r && { title, text: `エラー：${String(e)}`, busy: false })
+    }
+  }
+
+  const commands: Command[] = [
+    { id: 'docs.open', title: '文書を開く…', keys: '⌘P', run: () => setPalette('docs') },
+    { id: 'docs.new', title: '新しい文書…', run: () => void newDoc() },
+    { id: 'workspace.open', title: 'ワークスペース（フォルダ）を開く…', run: () => void chooseWorkspace() },
+    { id: 'docs.refresh', title: '文書の一覧を読み直す', run: () => workspace && void refreshDocs(workspace) },
+    {
+      id: 'lean.reload',
+      title: 'Lean で確かめ直す（文書を読み直す）',
+      disabled: path.current ? undefined : '文書を開いていない',
+      run: () => void openDoc(path.current),
+    },
+    {
+      id: 'formal.check',
+      title: '誤訳を確かめる（AI）',
+      disabled: path.current ? undefined : '文書を開いていない',
+      run: () => void checkFormal(),
+    },
+    {
+      id: 'sentence.claim',
+      title: sel?.claimed ? '主張をやめる' : '主張する',
+      keys: '⌘Enter',
+      disabled: sel ? undefined : '文にカーソルがない',
+      run: () => {
+        change((s) => void (s.claimed = !s.claimed))
+        backToEditor()
+      },
+    },
+    { id: 'view.lean', title: showLean ? 'Lean のソースを隠す' : 'Lean のソースを見る', run: () => setShowLean((s) => !s) },
+  ]
+  const docItems = docs.map((d) => {
+    const rel = d.startsWith(workspace + '/') ? d.slice(workspace.length + 1) : d
+    return { key: d, title: baseName(d), detail: rel === baseName(d) ? undefined : rel, run: () => void openDoc(d) }
+  })
+
   const relValue = cur?.rel.kind === 'root' ? null : cur?.rel.kind
   const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
 
   return (
     <div className="app">
+      {palette && (
+        <Palette
+          mode={palette}
+          commands={commands}
+          docs={docItems}
+          onClose={() => {
+            setPalette(null)
+            backToEditor()
+          }}
+        />
+      )}
+      {report && (
+        <div className="report-backdrop" onMouseDown={() => !report.busy && setReport(null)}>
+          <div className="report" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="report-head">
+              <strong>{report.title}</strong>
+              <button className="link" onClick={() => setReport(null)}>
+                閉じる（Esc）
+              </button>
+            </div>
+            <pre>{report.text}</pre>
+          </div>
+        </div>
+      )}
       <header>
         <strong>Leanings</strong>
         <button className="ws" onClick={chooseWorkspace} title={workspace}>

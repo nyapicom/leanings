@@ -126,3 +126,19 @@ pre.lean { font-size: 11px; white-space: pre-wrap; background: var(--bg); border
 .suggest-item.create { color: var(--muted); }
 header .ws { font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: inherit; cursor: pointer; }
 header .docs { font: inherit; font-size: 12px; max-width: 320px; }
+/* コマンドパレット（ADR 0022） */
+.palette-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 72px; background: rgba(0, 0, 0, 0.12); }
+.palette { width: min(600px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); overflow: hidden; }
+.palette input { width: 100%; border: none; border-bottom: 1px solid var(--line); background: transparent; color: var(--fg); font: inherit; padding: 10px 14px; outline: none; }
+.palette-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+.palette-item { display: flex; gap: 10px; align-items: baseline; padding: 5px 14px; cursor: pointer; font-size: 14px; }
+.palette-item.selected { background: var(--selected); }
+.palette-item.disabled { opacity: 0.5; cursor: default; }
+.palette-title { flex: none; }
+.palette-detail { flex: 1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-item kbd { margin-left: auto; color: var(--muted); font: 12px -apple-system, sans-serif; }
+/* AI の結果（誤訳の確認） */
+.report-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: center; background: rgba(0, 0, 0, 0.12); }
+.report { width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); }
+.report-head { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.report pre { margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; }

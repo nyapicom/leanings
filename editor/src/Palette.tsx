@@ -1,0 +1,99 @@
+// コマンドパレット（ADR 0022）。⌘⇧P（と F1）でコマンド、⌘P で文書を開く。
+// ⌘P の欄で先頭に `>` を打つとコマンドに切り替わる（VS Code・Sublime Text・Zed と同じ）。
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { fuzzyScore } from './fuzzy.ts'
+
+export interface Command {
+  id: string
+  title: string
+  /** 表示するショートカット */
+  keys?: string
+  /** 今は使えない理由（あれば選べない） */
+  disabled?: string
+  run: () => void
+}
+
+export interface PaletteItem {
+  key: string
+  title: string
+  detail?: string
+  keys?: string
+  disabled?: string
+  run: () => void
+}
+
+export function Palette(props: {
+  /** 'commands'：コマンド、'docs'：文書 */
+  mode: 'commands' | 'docs'
+  commands: Command[]
+  docs: PaletteItem[]
+  onClose: () => void
+}) {
+  const [query, setQuery] = useState(props.mode === 'commands' ? '>' : '')
+  const [index, setIndex] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+
+  useEffect(() => input.current?.focus(), [])
+
+  const isCmd = query.startsWith('>')
+  const items = useMemo(() => {
+    const q = isCmd ? query.slice(1).trim() : query.trim()
+    const src: PaletteItem[] = isCmd ? props.commands.map((c) => ({ key: c.id, ...c })) : props.docs
+    return src
+      .map((it) => ({ it, s: fuzzyScore(q, it.title + (it.detail ? ' ' + it.detail : '')) }))
+      .filter((x) => x.s !== null)
+      .sort((a, b) => a.s! - b.s!)
+      .map((x) => x.it)
+  }, [query, isCmd, props.commands, props.docs])
+
+  useEffect(() => setIndex(0), [query])
+  useEffect(() => {
+    list.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+  }, [index])
+
+  const pick = (it: PaletteItem | undefined) => {
+    if (!it || it.disabled) return
+    props.onClose()
+    it.run()
+  }
+
+  return (
+    <div className="palette-backdrop" onMouseDown={props.onClose}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          ref={input}
+          value={query}
+          placeholder={isCmd ? 'コマンドを探す' : '文書を探す（> を打つとコマンド）'}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'ArrowDown') setIndex((i) => Math.min(i + 1, items.length - 1))
+            else if (e.key === 'ArrowUp') setIndex((i) => Math.max(i - 1, 0))
+            else if (e.key === 'Enter') pick(items[index])
+            else if (e.key === 'Escape') props.onClose()
+            else return
+            e.preventDefault()
+          }}
+        />
+        <div className="palette-list" ref={list}>
+          {items.length === 0 && <div className="palette-item muted">{isCmd ? '合うコマンドがない' : '合う文書がない'}</div>}
+          {items.map((it, i) => (
+            <div
+              key={it.key}
+              className={`palette-item${i === index ? ' selected' : ''}${it.disabled ? ' disabled' : ''}`}
+              title={it.disabled}
+              onMouseMove={() => setIndex(i)}
+              onClick={() => pick(it)}
+            >
+              <span className="palette-title">{it.title}</span>
+              {it.detail && <span className="palette-detail">{it.detail}</span>}
+              {it.disabled && <span className="palette-detail">{it.disabled}</span>}
+              {it.keys && <kbd>{it.keys}</kbd>}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

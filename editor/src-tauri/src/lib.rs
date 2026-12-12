@@ -175,12 +175,55 @@ fn lsp_send(state: State<AppState>, message: String) -> Result<(), String> {
     stdin.flush().map_err(|e| e.to_string())
 }
 
+/// 誤訳の確認の手順（ADR 0017）。スキル `/check-formal` と同じものを Claude Code に渡す
+const CHECK_FORMAL: &str = include_str!("../../../.claude/skills/check-formal/SKILL.md");
+
+/// `claude`（Claude Code）の実行ファイル。GUI から起動すると PATH が短いので、よくある場所を先に見る
+fn claude_path() -> PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    for p in [format!("{home}/.local/bin/claude"), format!("{home}/.claude/local/claude"), "/opt/homebrew/bin/claude".into(), "/usr/local/bin/claude".into()] {
+        if Path::new(&p).exists() {
+            return PathBuf::from(p);
+        }
+    }
+    PathBuf::from("claude")
+}
+
+/// 文書の形式化の誤訳を Claude Code に確かめさせ、報告（Markdown）を返す（ADR 0017・0022）。
+/// ファイルは書き換えさせない（読む道具と `lake env lean` だけを許す）
+#[tauri::command]
+async fn check_formal(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = Path::new(&path);
+        let cwd = lake_root(file).or_else(|| file.parent().map(Path::to_path_buf)).ok_or("文書のフォルダが分からない")?;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let path_env = format!("{home}/.elan/bin:{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default());
+        let prompt = format!(
+            "次の手順で、Leanings の文書 {path} の形式化の誤訳を確かめて、報告だけを返して。ファイルは書き換えない。\n\n{CHECK_FORMAL}"
+        );
+        let out = Command::new(claude_path())
+            .current_dir(&cwd)
+            .env("PATH", path_env)
+            .args(["-p", &prompt, "--output-format", "text", "--allowedTools", "Read,Grep,Glob,Bash(lake env lean:*)"])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("claude を起動できない：{e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(format!("claude が失敗した：{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)))
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![default_doc_path, doc_root, list_docs, create_doc, read_file, write_file, lsp_start, lsp_send])
+        .invoke_handler(tauri::generate_handler![default_doc_path, doc_root, list_docs, create_doc, read_file, write_file, lsp_start, lsp_send, check_formal])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
