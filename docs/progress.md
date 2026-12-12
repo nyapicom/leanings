@@ -11,9 +11,8 @@
 - ✓（形式化済み）・薄い ○（未形式化）を本文の前の決まった幅の欄に出す。
 - 上はヘッドレス Chrome とテストで確かめた（配置、本文の同時更新、Enter・Tab・Shift+Tab・Backspace・⌘X/⌘C/⌘V・⌘Z、書き出した正本が Lean で通る）。アプリ（WKWebView）では未確認。日本語の変換中の同時更新も未確認。
 - 開発時は `window.editor`・`window.store` で触れる。ヘッドレス Chrome（CDP）で `npx vite --port 1421 --bypass-lock` を開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。
-- mac の音声入力のため `editor/src-tauri/Info.plist` に CFBundleIdentifier を入れた（`tauri dev` の実行ファイルに埋め込まれる）。音声入力は始まるようになったが、始まらないこともある（WebKit の既知の不具合 277236：空の欄では始まらないことがある、が候補。未調査）。
+- mac の音声入力：.app に入っていない実行ファイルだと、始まらなかったり数秒固まったりする（Safari と `tauri build` の .app では問題なし）。`tauri dev` は `src-tauri/dev-runner.sh`（build.runner）で `target/debug/Leanings-dev.app` に包んで起動するようにした。アプリでの再確認はまだ。
 - 日本語の二重入力：WKWebView は文節に分けて変換した後の確定（deleteCompositionText → insertFromComposition）で、変換中の範囲を最初の文節だけと取り違え、残りを二重に入れる（記録で確かめた）。変換の始めの場所と compositionend の data から、入るはずの文字と比べて直す（`fixComposed`）。アプリで直ったことをユーザーが確かめた（入力の記録は外した。要るときは bc81f5f の `src/imelog.ts`）。
-- 音声入力が始まらないとき数秒固まる。固まっている間にアプリの main スレッドを `sample` で取ると、ほぼ待機（98%以上がイベント待ち）で、fn 2回は TSM まで届いていた。止まっているのはアプリの外（音声入力の側か WebContent のプロセス）らしい。ほかのアプリ（Obsidian、Claude）では起きず、このアプリだけ。
 - ⌘X はその場で文を外す（親がなくなれば ⌘V まで隠す。`layout(o, hidden)`）。切り取り中の文は取り消しの履歴にも入る。
 - Leanings を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
 

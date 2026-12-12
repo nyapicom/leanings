@@ -5,6 +5,7 @@
   "identifier": "dev.leanings.editor",
   "build": {
     "beforeDevCommand": "npm run dev",
+    "runner": "./dev-runner.sh",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
