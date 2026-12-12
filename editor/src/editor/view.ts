@@ -3,7 +3,7 @@
 import type { Editor, JSONContent } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { parsePieces, piecesToText, type Outline, type Piece } from '../model.ts'
+import { parsePieces, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
 import type { Occ, Rel } from '../layout.ts'
 import { get, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
@@ -82,6 +82,11 @@ export function inlineFromText(o: Outline, text: string): JSONContent[] {
   )
 }
 
+/** 支え（前提・裏付け・証明が使った前提）を持つか（ADR 0036） */
+function hasSupport(s: Sentence): boolean {
+  return s.froms.some((g) => g.length > 0) || s.items.some((it) => it.kind === '+') || !!store.derived.get(s.id)?.length
+}
+
 /** 畳んだ支えの印（`∵2 +1`） */
 export function foldedLabel(f: { premise: number; plus: number }): string {
   return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : ''].filter(Boolean).join(' ')
@@ -105,6 +110,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       folded: occ.folded ? foldedLabel(occ.folded) : null,
       supportsShown: !!occ.supportsShown,
       claimed: s.claimed,
+      unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
     },
     content: [

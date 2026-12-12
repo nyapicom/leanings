@@ -9,6 +9,7 @@
   --proof: #16a34a;
   --error: #dc2626;
   --link: #7c3aed;
+  --unsupported: #ea580c;
   --selected: rgba(37, 99, 235, 0.08);
   color-scheme: light dark;
 }
@@ -24,6 +25,7 @@
     --proof: #4ade80;
     --error: #f87171;
     --link: #c4b5fd;
+    --unsupported: #fb923c;
     --selected: rgba(96, 165, 250, 0.12);
   }
 }
@@ -63,6 +65,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
 .editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
+/* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
+.editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
+.editor li[data-unsupported]:not(.established)[data-rel="•"]::before { color: var(--unsupported); }
 /* 前提の組：組の最初の文にだけ ∵ を出し、組を括弧でくくる */
 .editor li[data-rel="premise"]:not([data-gstart])::before { content: ""; }
 .editor li[data-rel="premise"]::before { left: -24px; }
@@ -85,8 +90,10 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 行末の ⋯（押すとその場で開く）・開いた出現の ▴（押すと畳む）は editor/decorations.ts の FoldMarks が出す */
 .fold-mark { color: var(--muted); cursor: pointer; user-select: none; }
 .fold-mark:hover { color: var(--link); }
-/* 畳んだ支え（∵・+）の数（ADR 0035）。支えを畳む ▴ は行に重ねたときだけ */
-.fold-mark.supports { font-size: 0.8em; color: var(--follows); opacity: 0.75; }
+/* 畳んだ支え（∵・+）の数（ADR 0035）。⋯ と同じ大きさ・太さ。∵ は字が小さく下に見えるので大きくして上げる。支えを畳む ▴ は行に重ねたときだけ */
+.fold-mark { font-weight: normal; }
+.fold-mark.supports { color: var(--follows); }
+.fold-mark.supports .sym.premise { font-size: 1.2em; position: relative; top: -0.08em; line-height: 0; }
 .fold-mark.supports-shown { visibility: hidden; }
 .editor li > p:hover .fold-mark.supports-shown { visibility: visible; }
 /* その場で開いた出現の子：写しであることが分かるよう、薄く地を敷く */

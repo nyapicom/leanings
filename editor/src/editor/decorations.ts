@@ -22,6 +22,18 @@ function mark(editor: Editor, cls: string, text: string, title: string, onPress:
   return b
 }
 
+/** 支えの数の印（`∵2 +1`）。∵ は小さく下に見えるので、記号だけ span にして CSS で整える */
+function supportsMark(b: HTMLElement, label: string): HTMLElement {
+  for (const part of label.split(' ')) {
+    if (b.childNodes.length > 1) b.append(' ')
+    const sym = document.createElement('span')
+    sym.className = part[0] === '∵' ? 'sym premise' : 'sym'
+    sym.textContent = part[0]
+    b.append(sym, part.slice(1))
+  }
+  return b
+}
+
 /**
  * 行末の印：2回目以降の出現の開く ⋯・畳む ▴（ADR 0016）と、畳んだ支えの数 `∵2 +1`・支えを畳む ▴（ADR 0035）。
  * 支えを畳む ▴ は行に重ねたときだけ見せる
@@ -53,7 +65,10 @@ export const FoldMarks = Extension.create({
                 )
               if (a.folded)
                 add(`folded:${a.folded}`, () =>
-                  mark(editor, 'supports', ` ${a.folded}`, '前提・裏付けを出す（⌘↓）', () => store.toggleSupports(key, true, here)),
+                  supportsMark(
+                    mark(editor, 'supports', ' ', '前提・裏付けを出す（⌘↓）', () => store.toggleSupports(key, true, here)),
+                    a.folded,
+                  ),
                 )
               if (a.supportsShown)
                 add('shown', () =>

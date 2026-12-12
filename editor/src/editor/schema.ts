@@ -41,6 +41,8 @@ export const SentenceItem = ListItem.extend({
       /** 支えを畳めるのに、出している（ADR 0035） */
       supportsShown: dataAttr('supports-shown', false),
       claimed: dataAttr('claimed', false),
+      /** 主張しているのに支え（∵・+）がない（ADR 0036） */
+      unsupported: dataAttr('unsupported', false),
       formal: dataAttr('formal', false),
     }
   },
