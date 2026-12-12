@@ -1,21 +1,66 @@
 // 文ごとの切り取り・写し・貼り付け（⌘X・⌘C・⌘V）。
 import type { Editor } from '@tiptap/core'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { deleteSentence, addRel, get, moveAfter, removeRel } from '../ops.ts'
 import { store, type Clip, type Hint } from '../store.ts'
 import { currentOcc, idOf, pullTexts } from './view.ts'
 import { crossing, dropUnshown, landing, removeRows, selHint, targets } from './selection.ts'
 
-/** 文の本文をクリップボードへ（WKWebView でも動くよう execCommand を使う） */
-function copyText(editor: Editor, text: string) {
+/** 行の見えている本文（リンクは表示名） */
+function rowLabel(row: PMNode): string {
+  let t = ''
+  row.firstChild?.forEach((c) => {
+    if (c.isText) t += c.text ?? ''
+    else if (c.type.name === 'leanLink') t += c.attrs.alias || c.attrs.label || c.attrs.target
+    else if (c.type.name === 'hardBreak') t += ' '
+  })
+  return t
+}
+
+/** 行の中の子の行（見えているもの。開いた2回目以降の出現の中身も） */
+function childRows(row: PMNode): PMNode[] {
+  const out: PMNode[] = []
+  row.forEach((c) => c.type.name === 'bulletList' && c.forEach((li) => out.push(li)))
+  return out
+}
+
+const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
+
+/**
+ * 外のアプリへ渡す形（ADR 0033）：行と、その下の見えている行を字下げした箇条書き。
+ * テキストは Markdown の箇条書き（タブで字下げ）、HTML は入れ子の ul
+ */
+export function rowsForExport(roots: PMNode[]): { text: string; html: string } {
+  const lines: string[] = []
+  const walk = (r: PMNode, depth: number) => {
+    lines.push('\t'.repeat(depth) + '- ' + rowLabel(r))
+    childRows(r).forEach((c) => walk(c, depth + 1))
+  }
+  roots.forEach((r) => walk(r, 0))
+  const ul = (rs: PMNode[]): string =>
+    rs.length ? '<ul>' + rs.map((r) => `<li>${escapeHtml(rowLabel(r))}${ul(childRows(r))}</li>`).join('') + '</ul>' : ''
+  return { text: lines.join('\n'), html: ul(roots) }
+}
+
+/** クリップボードへ（WKWebView でも動くよう execCommand を使う）。html があれば一緒に入れる */
+function copyText(editor: Editor, text: string, html?: string) {
   const ta = document.createElement('textarea')
   ta.value = text
   ta.style.position = 'fixed'
   ta.style.opacity = '0'
   document.body.appendChild(ta)
   ta.select()
+  const onCopy = (e: ClipboardEvent) => {
+    if (!html || !e.clipboardData) return
+    e.clipboardData.setData('text/plain', text)
+    e.clipboardData.setData('text/html', html)
+    e.preventDefault()
+  }
+  document.addEventListener('copy', onCopy, true)
   try {
     document.execCommand('copy')
   } finally {
+    document.removeEventListener('copy', onCopy, true)
     ta.remove()
     editor.view.focus()
   }
@@ -33,9 +78,11 @@ export function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   const ts = targets(editor)
   if (!ts.length) return multi
   const ids = [...new Set(ts.map(idOf))]
-  const text = ids.map((id) => get(store.outline, id)?.text ?? '').join('\n')
   const hint = selHint(editor)
-  copyText(editor, text)
+  // 複数行は、外のアプリへ子孫ごと箇条書きで渡す（1行だけならその本文だけ）
+  const exp = multi ? rowsForExport(ts.map((r) => r.node)) : null
+  const text = exp ? exp.text : ids.map((id) => get(store.outline, id)?.text ?? '').join('\n')
+  copyText(editor, text, exp?.html)
   const cl: Clip = { ids, mode, text }
   if (mode === 'ref') {
     // 切り取ったまま置いていない文は、写しに替えても戻さずに消す（VS Code・Obsidian と同じ）。⌘Z で戻る
