@@ -242,7 +242,7 @@ function CommandsSection(props: CommandsSectionProps) {
       </div>
       <div className="muted">
         パレット（⌘⇧P）から呼べる。組み込みのものと、ワークスペースの <code>{dir}</code> に置いた .md ファイル。ファイルの頭の{' '}
-        <code>---</code> の間に title・output（report か edits）・targets を書き、残りに AI への手順を書く。組み込みのものを写して書き換えると、写したものが組み込みに代わる。行を選んで
+        <code>---</code> の間に title・output（report か edits）・targets（edits なら書き換えてよいもの edits も）を書き、残りに AI への手順を書く。組み込みのものを写して書き換えると、写したものが組み込みに代わる。行を選んで
         Enter で中身を見る。
       </div>
       {props.commands.map((c, i) => (
@@ -270,7 +270,7 @@ function CommandsSection(props: CommandsSectionProps) {
                 <span className="error-text">{c.error}</span>
               ) : (
                 <>
-                  {c.output === 'edits' ? '書き換え案' : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
+                  {c.output === 'edits' ? `書き換え案（${c.edits.map((x) => ({ text: '本文', formal: '形式化', proof: '証明' })[x]).join('・')}）` : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
                   {'　'}
                   {c.builtin ? '組み込み' : c.id}
                 </>

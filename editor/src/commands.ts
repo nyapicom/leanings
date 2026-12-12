@@ -5,6 +5,7 @@
 //   title: 誤訳を直す
 //   output: edits                 # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめる）
 //   targets: document, sentence   # 何について頼むか（パレットに対象ごとに出る）
+//   edits: formal, proof          # edits のとき、何を書き換えてよいか（text：本文・formal：形式化・proof：証明）
 //   ---
 //   手順…
 import { dedent, displayText, proofKey, sameGroup, type Outline, type Sentence } from './model.ts'
@@ -18,6 +19,9 @@ export type CommandOutput = 'report' | 'edits'
  */
 export type CommandTarget = 'document' | 'sentence' | 'subtree'
 const allTargets: CommandTarget[] = ['document', 'sentence', 'subtree']
+/** 書き換えてよいもの（ADR 0030）：text 本文・formal 形式化・proof 証明（組の証明も） */
+export type EditScope = 'text' | 'formal' | 'proof'
+const allScopes: EditScope[] = ['text', 'formal', 'proof']
 
 export const targetLabels: Record<CommandTarget, string> = {
   document: '文書全体',
@@ -33,6 +37,8 @@ export interface AiCommand {
   title: string
   output: CommandOutput
   targets: CommandTarget[]
+  /** output が edits のとき、書き換えてよいもの（既定は形式化と証明） */
+  edits: EditScope[]
   /** AI への手順（設定の後ろの本文） */
   body: string
   /** ファイルの中身全体 */
@@ -59,6 +65,9 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
     .filter(Boolean) as CommandTarget[]
   const bad = targets.filter((t) => !allTargets.includes(t))
   if (bad.length) errs.push(`知らない targets：${bad.join(', ')}（${allTargets.join('・')}）`)
+  const scopes = (meta.edits || 'formal, proof').split(/[,\s]+/).filter(Boolean) as EditScope[]
+  const badScopes = scopes.filter((t) => !allScopes.includes(t))
+  if (badScopes.length) errs.push(`知らない edits：${badScopes.join(', ')}（${allScopes.join('・')}）`)
   if (!body) errs.push('手順（本文）が空')
   return {
     id,
@@ -66,6 +75,7 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
     title: meta.title || name,
     output,
     targets: targets.filter((t) => allTargets.includes(t)),
+    edits: scopes.filter((t) => allScopes.includes(t)),
     body,
     source: text,
     builtin,
@@ -116,19 +126,56 @@ const leaningsSpec = `## Leanings の形式化と証明
 - Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。\`sorry\`・\`axiom\` は使わない。
 - 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`
 
-/** 書き換え案の返し方（edits のコマンドに、エディタが足す） */
-const editsSpec = `## 返し方
+/** 本文の書き方（本文を書き換えてよいコマンドに、エディタが足す。ADR 0030） */
+const textSpec = `## Leanings の文の本文
 
-書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。形は上の3つ（\`≝\`・\`:=\`・\`⇐ … :=\`）のどれか。
+- 文書は文の木。1つの文（行）は \`sentence <ID> "<本文>" …\` の1行で、後ろに関係が並ぶ：\`⊢\`（書き手が主張している）、\`⇐ <前提の ID …>\`（前提の組。組どうしは「または」）、\`∋ <ID>\`（例。子は親の概念を満たす）、\`+ <ID>\`（裏付け。帰納で導かない）、\`• <ID>\`（その他の子）。関係は親の側に書く。
+- 本文は自然言語の1文（短い段落でもよい）。\`[[<ID>]]\` でほかの文を指せる（文書にある ID だけ）。
+- 本文の書き換えでは、関係・形式化・証明は変わらない（変えられない）。`
+
+/** 書き換え案の返し方（edits のコマンドに、エディタが足す） */
+function editsSpec(scopes: EditScope[]): string {
+  const forms: string[] = []
+  const example: string[] = []
+  if (scopes.includes('text')) {
+    forms.push('`sentence <ID> "<新しい本文>"`（本文。Lean の文字列で、`"` と `\\` は `\\` で逃がす。関係は書かない）')
+    example.push('sentence s_abc "自然数に 0 を足しても変わらない"')
+  }
+  if (scopes.includes('formal')) {
+    forms.push('`sentence <ID> ≝ <項>`（形式化）')
+    example.push('sentence s_abc ≝ ∀ n : Nat, n + 0 = n')
+  }
+  if (scopes.includes('proof')) {
+    forms.push('`sentence <ID> := <証明>`（証明）', '`sentence <ID> ⇐ <前提の ID …> := <証明>`（組の証明）')
+    example.push('sentence s_abc := by\n  intro n\n  exact h_s_def n')
+  }
+  const fixed = [
+    !scopes.includes('text') && '文の本文',
+    '前提の組（`⇐` の並び）・文の関係',
+    !scopes.includes('formal') && '形式化',
+    !scopes.includes('proof') && '証明',
+  ].filter(Boolean)
+  const checked = scopes.some((x) => x !== 'text')
+  return `## 返し方
+
+書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。形は次のどれか：${forms.join('・')}。
 
 \`\`\`leanings-edits
-sentence s_abc ≝ ∀ n : Nat, n + 0 = n
-sentence s_abc := by
-  intro n
-  exact h_s_def n
+${example.join('\n')}
 \`\`\`
 
-変えない形式化・証明は書かない。文の本文・前提の組（\`⇐\` の並び）・文の関係は変えられない。ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ、通らなければエラーを渡してもう一度頼むことがある。最後にユーザーが差分を見て選ぶ。`
+変えないものは書かない。${fixed.join('・')}は変えられない。新しい文は足せない。ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ${checked ? '、通らなければエラーを渡してもう一度頼むことがある' : ''}。最後にユーザーが差分を見て選ぶ。`
+}
+
+/** 文の親（関係を持っている文）と、どの関係の子か */
+export function parentsOf(o: Outline, id: string): string[] {
+  const out: string[] = []
+  for (const p of o.sentences) {
+    if (p.froms.some((g) => g.includes(id))) out.push(`${p.id} の前提`)
+    for (const i of p.items) if (i.id === id) out.push(`${p.id} の${i.kind === '∋' ? '例（∋）' : i.kind === '+' ? '裏付け（+）' : '子（•）'}`)
+  }
+  return out
+}
 
 /** AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき） */
 export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[], errors: string[] = []): string {
@@ -137,12 +184,17 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     `次の手順に従って、Leanings の文書 ${path} について答えて。ファイルは書き換えない。文書の中身は下に全部入れてある（ファイルを読まなくてよい）。`,
     `<手順>\n${cmd.body}\n</手順>`,
   ]
-  if (cmd.output === 'edits') parts.push(leaningsSpec, editsSpec)
+  if (cmd.output === 'edits') {
+    if (cmd.edits.includes('text')) parts.push(textSpec)
+    if (cmd.edits.some((x) => x !== 'text')) parts.push(leaningsSpec)
+    parts.push(editsSpec(cmd.edits))
+  }
   if (ids.length) {
     const lines = ids.map((id) => {
       const s = o.sentences.find((x) => x.id === id)
       const text = s ? displayText(s.text, (t) => label(t)) : ''
-      return `- ${id}：${text}${s?.formal ? `（形式化：${s.formal.trim()}）` : '（未形式化）'}${s && hasProof(s) ? '（証明あり）' : ''}`
+      const parents = s ? parentsOf(o, id) : []
+      return `- ${id}：${text || '（空）'}${parents.length ? `（${parents.join('・')}）` : ''}${s?.formal ? `（形式化：${s.formal.trim()}）` : '（未形式化）'}${s && hasProof(s) ? '（証明あり）' : ''}`
     })
     parts.push(`<対象の文>\nこの文だけを扱う（ほかの文は読むだけ。ただし対象の文の形式化・証明に要るなら、ほかの文を形式化してもよい）。\n${lines.join('\n')}\n</対象の文>`)
   }
@@ -163,6 +215,7 @@ export function retryPrompt(first: string, answer: string, errors: string[]): st
 
 /** 書き換え案：形式化（≝）・証明（:=）・組の証明（⇐ … :=） */
 export type Edit =
+  | { kind: 'text'; id: string; text: string }
   | { kind: 'formal'; id: string; text: string }
   | { kind: 'proof'; id: string; text: string }
   | { kind: 'groupProof'; id: string; group: string[]; text: string }
@@ -173,11 +226,24 @@ export function editKey(e: Edit): string {
 
 /** 案の見出し */
 export function editLabel(e: Edit): string {
-  return e.kind === 'formal' ? '形式化' : e.kind === 'proof' ? '証明' : `組の証明 ⇐ ${e.group.join(' ')}`
+  return e.kind === 'text' ? '本文' : e.kind === 'formal' ? '形式化' : e.kind === 'proof' ? '証明' : `組の証明 ⇐ ${e.group.join(' ')}`
 }
 
-/** AI の答えから書き換え案を取り出す（```leanings-edits、なければ ```lean のブロック）。同じものは後の案 */
-export function parseEdits(answer: string): Edit[] {
+/** Lean の文字列リテラルの中身を戻す */
+function unescapeLean(s: string): string {
+  return s.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+}
+
+/** 案の種類が、書き換えてよいもののうちか */
+function inScope(e: Edit, scopes: EditScope[]): boolean {
+  return scopes.includes(e.kind === 'text' ? 'text' : e.kind === 'formal' ? 'formal' : 'proof')
+}
+
+/**
+ * AI の答えから書き換え案を取り出す（```leanings-edits、なければ ```lean のブロック）。同じものは後の案。
+ * scopes の外の案は捨てる
+ */
+export function parseEdits(answer: string, scopes: EditScope[] = allScopes): Edit[] {
   const blocks = (tag: string) => [...answer.matchAll(new RegExp('```' + tag + '[ \\t]*\\r?\\n([\\s\\S]*?)```', 'g'))].map((m) => m[1])
   let bs = blocks('leanings-edits')
   if (!bs.length) bs = blocks('lean')
@@ -188,13 +254,15 @@ export function parseEdits(answer: string): Edit[] {
       const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/)
       const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
       const p = c.match(/^\s*sentence\s+(\S+)\s*:=\s*([\s\S]*)$/)
+      const t = c.match(/^\s*sentence\s+(\S+)\s*"((?:[^"\\]|\\.)*)"\s*$/)
       // 文書は2行目からの字下げを外して持つ（model.ts の dedent）。案もそろえる
       const body = (t: string) => dedent(t.trim()).replace(/[ \t]+$/gm, '')
       let e: Edit | null = null
-      if (f && f[2].trim()) e = { kind: 'formal', id: f[1], text: body(f[2]) }
+      if (t) e = { kind: 'text', id: t[1], text: unescapeLean(t[2]).trim() }
+      else if (f && f[2].trim()) e = { kind: 'formal', id: f[1], text: body(f[2]) }
       else if (g && g[3].trim()) e = { kind: 'groupProof', id: g[1], group: g[2].split(/\s+/).filter(Boolean), text: body(g[3]) }
       else if (p && p[2].trim()) e = { kind: 'proof', id: p[1], text: body(p[2]) }
-      if (e) out.set(editKey(e), e)
+      if (e && inScope(e, scopes)) out.set(editKey(e), e)
     }
   }
   return [...out.values()]
@@ -212,6 +280,7 @@ export function editProblem(o: Outline, e: Edit): string | undefined {
 export function currentOf(o: Outline, e: Edit): string | null {
   const s = o.sentences.find((x) => x.id === e.id)
   if (!s) return null
+  if (e.kind === 'text') return s.text || null
   if (e.kind === 'formal') return s.formal?.trim() || null
   if (e.kind === 'proof') return s.proof?.trim() || null
   const g = s.froms.find((x) => sameGroup(x, e.group))
@@ -230,7 +299,8 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
   return edits.reduce((acc, e) => {
     if (editProblem(acc, e)) return acc
     return update(acc, e.id, (s) => {
-      if (e.kind === 'formal') s.formal = e.text
+      if (e.kind === 'text') s.text = e.text
+      else if (e.kind === 'formal') s.formal = e.text
       else if (e.kind === 'proof') s.proof = e.text
       else {
         const g = s.froms.find((x) => sameGroup(x, e.group))!
@@ -242,7 +312,7 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
 
 /** 案が Lean のエラーを受け持つ行の鍵（commandKeys の鍵） */
 export function editLineKeys(e: Edit): string[] {
-  return e.kind === 'formal' ? [`formal:${e.id}`, `sentence:${e.id}`] : [`proof:${e.id}`]
+  return e.kind === 'text' ? [`sentence:${e.id}`] : e.kind === 'formal' ? [`formal:${e.id}`, `sentence:${e.id}`] : [`proof:${e.id}`]
 }
 
 /**

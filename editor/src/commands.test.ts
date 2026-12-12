@@ -111,3 +111,28 @@ test('descendants・subtree：子孫を文書の順で。循環しても止ま�
   // 証明が使った前提（表示の層）も子
   assert.deepEqual(descendants(o, ['s_q'], new Map([['s_q', ['s_x']]])), ['s_q', 's_x'])
 })
+
+test('本文の書き換え案（ADR 0030）：取り出し・書き換えてよいもの・入れる・プロンプト', () => {
+  const a = '```leanings-edits\nsentence s_b "引用 \\"x\\" と [[s_a]]"\nsentence s_c ≝ True\n```'
+  assert.deepEqual(parseEdits(a), [
+    { kind: 'text', id: 's_b', text: '引用 "x" と [[s_a]]' },
+    { kind: 'formal', id: 's_c', text: 'True' },
+  ])
+  assert.deepEqual(parseEdits(a, ['text']), [{ kind: 'text', id: 's_b', text: '引用 "x" と [[s_a]]' }])
+  assert.deepEqual(parseEdits(a, ['formal', 'proof']), [{ kind: 'formal', id: 's_c', text: 'True' }])
+  const o = outline()
+  const o2 = applyEdits(o, [{ kind: 'text', id: 's_b', text: '新しい' }])
+  assert.equal(o2.sentences[1].text, '新しい')
+  assert.equal(o2.sentences[1].formal, 'True')
+  assert.ok(unchanged(o, { kind: 'text', id: 's_b', text: '補足' }))
+  const fill = parseCommand('f', 'fill', '---\noutput: edits\nedits: text\ntargets: sentence\n---\n埋める')
+  assert.deepEqual(fill.edits, ['text'])
+  assert.deepEqual(parseCommand('g', 'g', '---\noutput: edits\n---\nx').edits, ['formal', 'proof'])
+  assert.ok(parseCommand('h', 'h', '---\nedits: all\n---\nx').error)
+  const withParent = { ...o, sentences: o.sentences.map((s) => (s.id === 's_a' ? { ...s, items: [{ kind: '∋' as const, id: 's_c' }] } : s)) }
+  const prompt = buildPrompt(fill, withParent, 'D.lean', 'src', ['s_c'])
+  assert.ok(prompt.includes('sentence <ID> "<新しい本文>"'))
+  assert.ok(prompt.includes('s_a の例（∋）'))
+  assert.ok(!prompt.includes('Leanings の形式化と証明'))
+  assert.ok(!prompt.includes('sentence <ID> ≝'))
+})

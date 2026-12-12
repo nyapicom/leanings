@@ -588,7 +588,7 @@ export default function App() {
     }
     /** 今と同じ案は出さない */
     const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e))
-    let edits = changed(parseEdits(text))
+    let edits = changed(parseEdits(text, cmd.edits))
     let answers = text
     setReport({ title, text: answers, busy: false, edits: edits.map(rowOf) })
     if (!edits.length) return
@@ -631,7 +631,7 @@ export default function App() {
         // 通らなかった案を、エラーを添えてやり直させる。返ってきた案で置き換える
         const again = await ask(retryPrompt(firstPrompt, answers, fresh.map((m) => describeError(keys, m))))
         answers += `\n\n---\n（Lean のエラーを渡した ${round + 1} 回目の答え）\n\n${again}`
-        const next = changed(parseEdits(again))
+        const next = changed(parseEdits(again, cmd.edits))
         const byKey = new Map(edits.map((e) => [editKey(e), e]))
         for (const e of next) byKey.set(editKey(e), e)
         // 取り下げた案（エラーが出たのに直されなかったもの）は残す（エラーのまま示す）

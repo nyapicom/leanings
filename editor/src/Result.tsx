@@ -108,7 +108,7 @@ export function Result(props: {
                       {e.status === 'checking' ? '確かめ中…' : e.status === 'ok' ? 'Lean で通る' : e.status === 'error' ? 'Lean のエラー' : '入れられない'}
                     </span>
                   </div>
-                  <pre className="edit-old">{e.old ?? (e.edit.kind === 'formal' ? '（未形式化）' : '（証明なし）')}</pre>
+                  <pre className="edit-old">{e.old ?? (e.edit.kind === 'text' ? '（空）' : e.edit.kind === 'formal' ? '（未形式化）' : '（証明なし）')}</pre>
                   <pre className="edit-new">{e.edit.text}</pre>
                   {e.errors && <pre className="edit-errors">{e.errors}</pre>}
                 </div>
