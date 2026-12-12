@@ -93,6 +93,7 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 畳んだ支え（∵・+）の数（ADR 0035）。⋯ と同じ大きさ・太さ。∵ は字が小さく下に見えるので大きくして上げる。支えを畳む ▴ は行に重ねたときだけ */
 .fold-mark { font-weight: normal; }
 .fold-mark.supports { color: var(--follows); }
+.fold-mark.supports .sym { margin-right: 0.12em; }
 .fold-mark.supports .sym.premise { font-size: 1.2em; position: relative; top: -0.08em; line-height: 0; margin-right: 0.1em; }
 .fold-mark.supports-shown { visibility: hidden; }
 .editor li > p:hover .fold-mark.supports-shown { visibility: visible; }
