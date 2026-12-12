@@ -171,3 +171,19 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .ws-path { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
 .ai-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
 .settings-backdrop { background: rgba(0, 0, 0, 0.6); }
+.result-body { overflow: auto; }
+.result-body > pre { margin: 0; padding: 12px 14px; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; }
+.edits { padding: 12px 14px 0; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.edit-row { border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+.edit-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
+.edit-head { display: flex; gap: 8px; align-items: baseline; }
+.edit-text { flex: 1; }
+.edit-status { color: var(--muted); font-size: 12px; }
+.edit-row.ok .edit-status { color: var(--proof); }
+.edit-row.error .edit-status { color: var(--error); }
+.edit-row pre { margin: 4px 0 0; padding: 2px 6px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; border-radius: 3px; }
+.edit-old { background: rgba(220, 38, 38, 0.1); text-decoration: line-through; color: var(--muted); }
+.edit-new { background: rgba(22, 163, 74, 0.12); }
+.edit-errors, .edit-broken pre { color: var(--error); }
+.edit-broken { font-size: 12px; }
+.error-text { color: var(--error); }

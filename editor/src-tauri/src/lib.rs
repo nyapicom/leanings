@@ -218,7 +218,10 @@ pub fn run() {
             lsp_start,
             lsp_send,
             ai::ai_detect,
-            ai::ai_run
+            ai::ai_run,
+            ai::lean_check,
+            ai::list_commands,
+            ai::create_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

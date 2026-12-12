@@ -496,6 +496,11 @@ function targets(editor: Editor): Row[] {
   return c?.id ? [{ pos: c.pos, node: c.node }] : []
 }
 
+/** 操作の対象の文の ID（AI のコマンドの対象。ADR 0026） */
+export function targetSentenceIds(editor: Editor): string[] {
+  return [...new Set(targets(editor).map(idOf))]
+}
+
 /** 位置 pos のある行 */
 function rowAt(doc: PMNode, pos: number): Row | null {
   const $p = doc.resolve(pos)

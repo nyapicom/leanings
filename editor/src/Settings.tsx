@@ -2,11 +2,13 @@
 // ⌘, で開く。パレットの「AI の設定…」は AI の節を開く。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
+import { targetLabels, type AiCommand } from './commands.ts'
 
-export type SettingsSection = 'ai' | 'workspace'
+export type SettingsSection = 'ai' | 'commands' | 'workspace'
 
 const sections: { id: SettingsSection; title: string }[] = [
   { id: 'ai', title: 'AI' },
+  { id: 'commands', title: 'AI のコマンド' },
   { id: 'workspace', title: 'ワークスペース' },
 ]
 
@@ -16,6 +18,7 @@ export function Settings(props: {
   onClose: () => void
   ai: AiSectionProps
   workspace: WorkspaceSectionProps
+  commands: CommandsSectionProps
 }) {
   const nav = useRef<HTMLDivElement>(null)
   // 開いたら左の節に置く（↑↓ で節を選び、Tab で中へ）
@@ -30,6 +33,7 @@ export function Settings(props: {
   }
   let body: ReactNode
   if (props.section === 'ai') body = <AiSection {...props.ai} />
+  else if (props.section === 'commands') body = <CommandsSection {...props.commands} />
   else body = <WorkspaceSection {...props.workspace} />
 
   return (
@@ -204,6 +208,54 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
         <button onClick={props.onOpen}>フォルダを開く…</button>
         <button onClick={props.onRefresh} disabled={!props.path}>
           文書の一覧を読み直す
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// ---- AI のコマンド（ADR 0026） ----
+
+export interface CommandsSectionProps {
+  commands: AiCommand[]
+  workspace: string
+  onNew: () => void
+  onReload: () => void
+}
+
+function CommandsSection(props: CommandsSectionProps) {
+  const dir = props.workspace ? `${props.workspace}/.leanings/commands/` : '（ワークスペースを開いていない）'
+  return (
+    <div className="ai-body">
+      <div className="settings-head">
+        <h3>AI のコマンド</h3>
+        <button className="link" onClick={props.onReload}>
+          読み直す
+        </button>
+      </div>
+      <div className="muted">
+        パレット（⌘⇧P）から呼べる。組み込みのものと、ワークスペースの <code>{dir}</code> に置いた .md ファイル。ファイルの頭の{' '}
+        <code>---</code> の間に title・output（report か edits）・targets を書き、残りに AI への手順を書く。
+      </div>
+      {props.commands.map((c) => (
+        <div key={c.id} className="ai-row command-row">
+          <span className="ai-name">{c.title}</span>
+          <span className="ai-detail">
+            {c.error ? (
+              <span className="error-text">{c.error}</span>
+            ) : (
+              <>
+                {c.output === 'edits' ? '書き換え案' : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
+                {'　'}
+                {c.builtin ? '組み込み' : c.id}
+              </>
+            )}
+          </span>
+        </div>
+      ))}
+      <div className="settings-actions">
+        <button onClick={props.onNew} disabled={!props.workspace}>
+          新しいコマンドの雛形を作る
         </button>
       </div>
     </div>

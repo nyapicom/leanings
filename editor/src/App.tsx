@@ -11,6 +11,10 @@ import type { Rel } from './layout.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
+import { Result, type EditRow, type ResultState } from './Result.tsx'
+import { builtinCommands, commandTemplate } from './builtins.ts'
+import { applyEdits, buildPrompt, commandKeys, parseCommand, parseEdits, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
+import { displayText } from './model.ts'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
@@ -24,6 +28,7 @@ import {
   SentenceKeys,
   Status,
   currentOcc,
+  targetSentenceIds,
   hintHere,
   labelOf,
   provedKey,
@@ -105,7 +110,11 @@ export default function App() {
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   /** 誤訳の確認の結果（null は閉じている） */
-  const [report, setReport] = useState<{ title: string; text: string; busy: boolean } | null>(null)
+  const [report, setReport] = useState<ResultState | null>(null)
+  const reportRef = useRef(report)
+  reportRef.current = report
+  /** ワークスペースのコマンド（ADR 0026） */
+  const [wsCommands, setWsCommands] = useState<AiCommand[]>([])
   /** 形式化（`formal:<ID>`）と証明（`proof:<ID>|<proofKey>`）のエラー */
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const lastDoc = useRef<DocJson | null>(null)
@@ -244,6 +253,7 @@ export default function App() {
         return
       }
       else if (e.key === 'Escape') {
+        if (reportRef.current && !reportRef.current.busy) editor?.commands.focus()
         setReport((r) => (r && !r.busy ? null : r))
         // 設定の欄はここで閉じると中のキーの処理まで届かないので、ここでエディタに戻す
         if (settingsRef.current) editor?.commands.focus()
@@ -482,30 +492,152 @@ export default function App() {
     if (editor) pullTexts(editor)
     setSettings((x) => x ?? section)
     void detectAi()
+    void loadCommands(workspace)
   }
   const openSettingsRef = useRef(openSettings)
   openSettingsRef.current = openSettings
   const ais = aiEntries(aiFound, aiSettings)
 
-  /** 誤訳を確かめる（ADR 0017・0023）：AI に /check-formal と同じ手順で確かめさせる。ai を省くと優先順位の最初 */
-  const checkFormal = async (ai?: AiEntry) => {
+  /** ワークスペースのコマンドを読み直す（ADR 0026） */
+  const loadCommands = useCallback(async (dir: string) => {
+    if (!dir) return setWsCommands([])
+    try {
+      const files: [string, string][] = await invoke('list_commands', { dir })
+      setWsCommands(files.map(([p, text]) => parseCommand(p, baseName(p).replace(/\.md$/, ''), text)))
+    } catch {
+      setWsCommands([])
+    }
+  }, [])
+  useEffect(() => void loadCommands(workspace), [workspace, loadCommands])
+  const aiCommands = [...builtinCommands, ...wsCommands]
+
+  const newCommand = async () => {
+    if (!workspace) return setStatus('ワークスペースを開いていない')
+    try {
+      const p: string = await invoke('create_command', { dir: workspace, name: 'new-command', text: commandTemplate })
+      await loadCommands(workspace)
+      setStatus(`コマンドの雛形：${p}（好きなエディタで書き、名前を変えてよい）`)
+    } catch (e) {
+      setStatus(`エラー：${String(e)}`)
+    }
+  }
+
+  /**
+   * AI のコマンドを動かす（ADR 0026）。output が edits なら、書き換え案を Lean で確かめて差分を出す。
+   * ai を省くと優先順位の最初
+   */
+  const runCommand = async (cmd: AiCommand, target: CommandTarget, ai?: AiEntry) => {
     const p = path.current
-    if (!p) return
+    if (!p || !editor) return
     const use = ai ?? firstAi(ais)
     if (!use) {
       setSettings('ai')
       return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
     }
+    const ids = targetIds(store.outline, target, targetSentenceIds(editor))
+    if (target !== 'document' && !ids.length)
+      return setStatus(target === 'sentence' ? '文にカーソルがない' : '未形式化の主張はない')
     clearTimeout(timer.current)
     await sync() // 書きかけを正本に書いてから
-    const title = `誤訳の確認：${baseName(p)}（${use.name}）`
-    setReport({ title, text: `${use.name} が確かめている…（1〜数分かかる）`, busy: true })
+    const o = store.outline
+    const source = outlineToLean(o)
+    const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
+    setReport({ title, text: `${use.name} が考えている…（1〜数分かかる）`, busy: true })
+    let text: string
     try {
-      const text: string = await invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, task: 'check_formal', path: p })
-      setReport((r) => r && { title, text, busy: false })
+      text = await invoke('ai_run', {
+        provider: { id: use.id, command: use.command ?? null },
+        prompt: buildPrompt(cmd, o, p, source, ids),
+        path: p,
+      })
     } catch (e) {
-      setReport((r) => r && { title, text: `エラー：${String(e)}`, busy: false })
+      return setReport({ title, text: `エラー：${String(e)}`, busy: false })
     }
+    if (cmd.output !== 'edits') return setReport({ title, text, busy: false })
+    const edits = parseEdits(text)
+    const row = (e: Edit): EditRow => {
+      const s = o.sentences.find((x) => x.id === e.id)
+      return {
+        id: e.id,
+        text: s ? displayText(s.text, (t) => label(t)) : '',
+        old: s?.formal?.trim() || null,
+        formal: e.formal,
+        status: s ? 'checking' : 'unknown',
+        errors: '',
+        accept: false,
+      }
+    }
+    const rows = edits.map(row)
+    setReport({ title, text, busy: false, edits: rows })
+    if (!rows.length) return
+    // 案をすべて入れたものと、入れる前のものを Lean で確かめ、案で新しく出たエラーだけを見る
+    try {
+      const known = edits.filter((e) => o.sentences.some((s) => s.id === e.id))
+      const after = outlineToLean(applyEdits(o, known))
+      const [base, cand] = await Promise.all([
+        invoke<{ line: number; severity: string; message: string }[]>('lean_check', { path: p, text: source }),
+        invoke<{ line: number; severity: string; message: string }[]>('lean_check', { path: p, text: after }),
+      ])
+      const baseKeys = commandKeys(source)
+      const candKeys = commandKeys(after)
+      const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${baseKeys[m.line]}\u0000${m.message}`))
+      const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${candKeys[m.line]}\u0000${m.message}`))
+      const errsOf = (id: string) =>
+        fresh.filter((m) => candKeys[m.line] === `formal:${id}` || candKeys[m.line] === `sentence:${id}`).map((m) => m.message)
+      const mine = new Set(known.flatMap((e) => [`formal:${e.id}`, `sentence:${e.id}`]))
+      const broken = fresh
+        .filter((m) => !mine.has(candKeys[m.line]))
+        .map((m) => {
+          const k = candKeys[m.line] ?? 'other'
+          const where = k.startsWith('proof:') ? `${label(k.slice(6)) ?? k.slice(6)} の証明` : k === 'other' ? '文の外' : k
+          return `${where}：${m.message}`
+        })
+      setReport((r) =>
+        r && r.title === title
+          ? {
+              ...r,
+              broken,
+              edits: r.edits!.map((e) => {
+                if (e.status === 'unknown') return e
+                const errs = errsOf(e.id)
+                return { ...e, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
+              }),
+            }
+          : r,
+      )
+    } catch (e) {
+      setReport((r) =>
+        r && r.title === title
+          ? { ...r, edits: r.edits!.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: `確かめられない：${String(e)}` } : x)) }
+          : r,
+      )
+    }
+  }
+
+  /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
+  const applyChosen = () => {
+    if (!report?.edits || !editor) return
+    const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => ({ id: e.id, formal: e.formal }))
+    if (!chosen.length) return
+    store.commit(applyEdits(store.outline, chosen), { hint: hintHere(editor) })
+    setReport({ ...report, applied: true })
+  }
+
+  /** コマンドの題（対象が複数ならパレットに対象ごとに出す） */
+  const commandTitle = (c: AiCommand, t: CommandTarget) => (c.targets.length > 1 ? `${c.title}（${targetLabels[t]}）` : c.title)
+  const commandEntries = aiCommands.flatMap((c) => c.targets.map((t) => ({ c, t })))
+  const pickAi = (c: AiCommand, t: CommandTarget) => {
+    setPick({
+      placeholder: `どの AI で：${commandTitle(c, t)}`,
+      items: ais.map((a) => ({
+        key: a.id,
+        title: a.name,
+        detail: a.detail,
+        disabled: a.available ? undefined : '見つからない',
+        run: () => void runCommand(c, t, a),
+      })),
+    })
+    setPalette('pick')
   }
 
   const commands: Command[] = [
@@ -519,29 +651,36 @@ export default function App() {
       disabled: path.current ? undefined : '文書を開いていない',
       run: () => void openDoc(path.current),
     },
+    ...commandEntries.map(({ c, t }) => ({
+      id: `ai:${c.id}:${t}`,
+      title: `${commandTitle(c, t)}（AI）`,
+      detail: [firstAi(ais)?.name, c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
+      disabled: c.error ?? (path.current ? undefined : '文書を開いていない'),
+      run: () => void runCommand(c, t),
+    })),
     {
-      id: 'formal.check',
-      title: '誤訳を確かめる（AI）',
-      detail: firstAi(ais)?.name,
-      disabled: path.current ? undefined : '文書を開いていない',
-      run: () => void checkFormal(),
-    },
-    {
-      id: 'formal.checkWith',
-      title: '誤訳を確かめる（AI を選ぶ）…',
+      id: 'ai.runWith',
+      title: 'AI を選んでコマンドを実行…',
       disabled: path.current ? undefined : '文書を開いていない',
       run: () => {
         setPick({
-          placeholder: 'どの AI で確かめるか',
-          items: ais.map((a) => ({
-            key: a.id,
-            title: a.name,
-            detail: a.detail,
-            disabled: a.available ? undefined : '見つからない',
-            run: () => void checkFormal(a),
+          placeholder: 'どのコマンドを',
+          items: commandEntries.map(({ c, t }) => ({
+            key: `${c.id}:${t}`,
+            title: commandTitle(c, t),
+            disabled: c.error,
+            run: () => setTimeout(() => pickAi(c, t)),
           })),
         })
         setPalette('pick')
+      },
+    },
+    {
+      id: 'ai.commands',
+      title: 'AI のコマンドの設定…',
+      run: () => {
+        void loadCommands(workspace)
+        openSettings('commands')
       },
     },
     {
@@ -645,20 +784,24 @@ export default function App() {
             onOpen: () => void chooseWorkspace(),
             onRefresh: () => workspace && void refreshDocs(workspace),
           }}
+          commands={{
+            commands: aiCommands,
+            workspace,
+            onNew: () => void newCommand(),
+            onReload: () => void loadCommands(workspace),
+          }}
         />
       )}
       {report && (
-        <div className="report-backdrop" onMouseDown={() => !report.busy && setReport(null)}>
-          <div className="report" onMouseDown={(e) => e.stopPropagation()}>
-            <div className="report-head">
-              <strong>{report.title}</strong>
-              <button className="link" onClick={() => setReport(null)}>
-                閉じる（Esc）
-              </button>
-            </div>
-            <pre>{report.text}</pre>
-          </div>
-        </div>
+        <Result
+          result={report}
+          onChange={setReport}
+          onApply={applyChosen}
+          onClose={() => {
+            setReport(null)
+            backToEditor()
+          }}
+        />
       )}
       <header>
         <strong>Leanings</strong>
