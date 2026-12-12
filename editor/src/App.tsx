@@ -7,7 +7,6 @@ import { outlineFromLean, outlineToLean, proofKey, type DocJson, type ItemKind, 
 import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
-import { imeLog, installImeLog } from './imelog.ts'
 import {
   Doc,
   LeanLink,
@@ -93,10 +92,7 @@ export default function App() {
   })
 
   // 開発時はブラウザから操作して確かめられるように
-  if (import.meta.env.DEV && editor) {
-    Object.assign(window, { editor, store })
-    installImeLog(editor)
-  }
+  if (import.meta.env.DEV && editor) Object.assign(window, { editor, store })
 
   /** Lean の結果を画面に反映する */
   const applyDoc = useCallback(
@@ -123,7 +119,6 @@ export default function App() {
       }
       setExtraErrors(extraErrs)
       const done = doc.sentences.flatMap((s) => (s.proofs ?? []).filter((p) => p.done).map((p) => `${s.id}|${proofKey(p.premises)}`))
-      imeLog('applyDoc')
       whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done)))
     },
     [editor],
