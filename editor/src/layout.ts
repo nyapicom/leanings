@@ -3,6 +3,7 @@
 //   極大を根にする。ただし ∋・+・• でどこかの子になっている文は根にしない。
 // - ∋（集合 → 元）・+（一般法則 → 裏付け）・•（親 → 子）は親の下に描く。
 // - 同じ文が何度出てきても、展開するのは最初の1度だけ（深さ優先・根はファイルの順）。
+//   2回目以降の出現も、open に鍵があればその場で1段展開する（中の文はさらに開くまで畳む）。
 // - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
 // - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
 import { proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
@@ -15,8 +16,12 @@ export interface Occ {
   id: string
   parent: string | null
   rel: Rel
-  /** 子を展開しているか（最初の出現だけ） */
+  /** 子を展開しているか（最初の出現と、開いた2回目以降の出現） */
   expanded: boolean
+  /** 2回目以降の出現を開いている（open に鍵がある） */
+  opened?: boolean
+  /** 開いた出現の中の出現（最初の出現にある関係の写し） */
+  mirror?: boolean
   /** 子を持つか（展開していなくても） */
   hasChildren: boolean
   children: Occ[]
@@ -30,7 +35,7 @@ export interface Occ {
 export interface Layout {
   roots: Occ[]
   warnings: string[]
-  /** 文ごとの出現の鍵（表示の順） */
+  /** 文ごとの出現の鍵（表示の順。開いた出現の中の写しは数えない） */
   occurrences: Map<string, string[]>
 }
 
@@ -59,8 +64,9 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: 
 
 /**
  * hidden：切り取り中（⌘X）の文。親のなくなったものは根に出さず、その子孫も（ほかで出なければ）出さない
+ * open：その場で展開する2回目以降の出現の鍵
  */
-export function layout(o: Outline, hidden?: ReadonlySet<string>): Layout {
+export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: ReadonlySet<string>): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
   const exists = (id: string) => byId.has(id)
@@ -131,20 +137,24 @@ export function layout(o: Outline, hidden?: ReadonlySet<string>): Layout {
     rel: Rel,
     prefix: string,
     extra: { gstart?: boolean; gend?: boolean; gkey?: string } = {},
+    mirror = false,
   ): Occ => {
     const key = `${prefix}/${relKey(rel)}:${id}`
-    occurrences.set(id, [...(occurrences.get(id) ?? []), key])
+    if (!mirror) occurrences.set(id, [...(occurrences.get(id) ?? []), key])
     const kids = childrenOf(byId.get(id)!, exists)
     const first = !visited.has(id)
     visited.add(id)
+    const opened = !first && kids.length > 0 && !!open?.has(key)
     return {
       key,
       id,
       parent,
       rel,
-      expanded: first,
+      expanded: first || opened,
+      ...(opened ? { opened } : {}),
+      ...(mirror ? { mirror } : {}),
       hasChildren: kids.length > 0,
-      children: first ? kids.map((k) => build(k.id, id, k.rel, key, k)) : [],
+      children: first || opened ? kids.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
       ...extra,
     }
   }

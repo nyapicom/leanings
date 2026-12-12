@@ -17,6 +17,8 @@ class DocStore {
   outline: Outline = { header: 'import Leanings', sentences: [], rawAfter: {} }
   layout: Layout = layout(this.outline)
   clip: Clip | null = null
+  /** その場で開いた2回目以降の出現の鍵（表示だけの状態。取り消しの単位にしない） */
+  open = new Set<string>()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
@@ -34,7 +36,7 @@ class DocStore {
 
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
-    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined)
+    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined, this.open)
   }
 
   private notify() {
@@ -44,6 +46,7 @@ class DocStore {
   load(o: Outline) {
     this.outline = o
     this.clip = null
+    this.open = new Set()
     this.relayout()
     this.history = []
     this.future = []
@@ -82,6 +85,19 @@ class DocStore {
     this.history.push(this.snapshot())
     this.lastTyping = 0
     this.restore(next, true, hint)
+  }
+
+  /** 2回目以降の出現を開く・畳む（open を省けば切り替える）。文書は変えない */
+  toggleOpen(key: string, open?: boolean, hint?: Hint) {
+    const now = open ?? !this.open.has(key)
+    if (now === this.open.has(key)) return
+    const next = new Set(this.open)
+    if (now) next.add(key)
+    else for (const k of this.open) if (k === key || k.startsWith(key + '/')) next.delete(k) // 中で開いたものも畳む
+    this.open = next
+    this.relayout()
+    this.renderer?.(hint)
+    this.notify()
   }
 
   /** 写し（⌘C）を覚える。文書は変えないので取り消しの単位にしない */

@@ -12,6 +12,7 @@ import {
   LeanLink,
   LinkSuggest,
   Proved,
+  FoldMarks,
   SentenceItem,
   SentenceKeys,
   Status,
@@ -59,6 +60,7 @@ const extensions = [
   LinkSuggest,
   Status,
   Proved,
+  FoldMarks,
   SentenceKeys,
 ]
 const initialContent = {

@@ -96,3 +96,27 @@ test('切り取り中（hidden）で親のなくなった文は、子孫ごと�
     'A',
   ])
 })
+
+test('2回目以降の出現は、open に鍵があればその場で1段開く（中の写しは数えない）', () => {
+  const o = doc(s('X', { froms: [['P']] }), s('P', { froms: [['Q']] }), s('Q'), s('Y', { froms: [['P']] }))
+  const closed = layout(o)
+  assert.deepEqual(show(closed.roots), ['X', '  ∵P', '    ∵Q', 'Y', '  ∵P…'])
+  const key = flatten(closed.roots).find((x) => x.id === 'P' && !x.expanded)!.key
+  const l = layout(o, undefined, new Set([key]))
+  assert.deepEqual(show(l.roots), ['X', '  ∵P', '    ∵Q', 'Y', '  ∵P', '    ∵Q'])
+  const occs = flatten(l.roots)
+  assert.ok(occs.find((x) => x.key === key)!.opened)
+  assert.ok(occs.filter((x) => x.id === 'Q').at(-1)!.mirror)
+  // 写しは出現に数えない（文を消すかどうかの判断に使うため）
+  assert.equal(l.occurrences.get('Q')!.length, 1)
+  assert.equal(l.occurrences.get('P')!.length, 2)
+})
+
+test('開いた出現の中の2回目以降の出現は、さらに開くまで畳む（循環しても止まる）', () => {
+  const o = doc(s('A', { froms: [['B']] }), s('B', { froms: [['A']] }))
+  const k1 = '/root:A/∵0:B/∵0:A'
+  const l = layout(o, undefined, new Set([k1]))
+  assert.deepEqual(show(l.roots), ['A', '  ∵B', '    ∵A', '      ∵B…'])
+  const l2 = layout(o, undefined, new Set([k1, k1 + '/∵0:B']))
+  assert.deepEqual(show(l2.roots), ['A', '  ∵B', '    ∵A', '      ∵B', '        ∵A…'])
+})

@@ -44,6 +44,8 @@ export const SentenceItem = ListItem.extend({
       gkey: dataAttr('gkey'),
       /** 2回目以降の出現で、子を畳んでいる */
       collapsed: dataAttr('collapsed', false),
+      /** 2回目以降の出現を、その場で開いている */
+      opened: dataAttr('opened', false),
       claimed: dataAttr('claimed', false),
       formal: dataAttr('formal', false),
     }
@@ -177,6 +179,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       gend: !!occ.gend,
       gkey: occ.gkey ?? null,
       collapsed: occ.hasChildren && !occ.expanded,
+      opened: !!occ.opened,
       claimed: s.claimed,
       formal: !!s.formal?.trim(),
     },
@@ -761,6 +764,75 @@ function pasteClip(editor: Editor): boolean {
   return true
 }
 
+/**
+ * 2回目以降の出現を開く・畳む。畳むのは、カーソルのある行か、それを含む開いた出現（近いもの）。
+ * 当てはまらなければ何もしない（false を返し、いつものキーの動きに任せる）
+ */
+function fold(editor: Editor, open: boolean): boolean {
+  const c = currentOcc(editor)
+  if (!c) return false
+  pullTexts(editor)
+  if (open) {
+    if (!c.node.attrs.collapsed) return false
+    store.toggleOpen(c.key, true, hintHere(editor))
+    return true
+  }
+  const $from = editor.state.selection.$from
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d)
+    if (n.type.name !== 'listItem' || !n.attrs.opened) continue
+    const here = n.attrs.key === c.key
+    store.toggleOpen(n.attrs.key, false, here ? hintHere(editor) : { key: n.attrs.key, id: n.attrs.id, end: true })
+    return true
+  }
+  return false
+}
+
+/** 2回目以降の出現の行末に、開く ⋯・畳む ▴ の印を出す（押すと切り替える） */
+export const FoldMarks = Extension.create({
+  name: 'foldMarks',
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    return [
+      new Plugin({
+        key: new PluginKey('foldMarks'),
+        props: {
+          decorations(state) {
+            const decos: Decoration[] = []
+            state.doc.descendants((n, pos) => {
+              if (n.type.name !== 'listItem' || !(n.attrs.collapsed || n.attrs.opened)) return true
+              const key = n.attrs.key as string
+              const id = n.attrs.id as string
+              const end = pos + 2 + n.firstChild!.content.size
+              decos.push(
+                Decoration.widget(
+                  end,
+                  () => {
+                    const b = document.createElement('span')
+                    b.className = 'fold-mark' + (n.attrs.opened ? ' opened' : '')
+                    b.textContent = n.attrs.opened ? ' ▴' : ' ⋯'
+                    b.title = n.attrs.opened ? '畳む（⌘↑）' : 'ここで開く（⌘↓）'
+                    b.contentEditable = 'false'
+                    b.onmousedown = (e) => {
+                      e.preventDefault()
+                      pullTexts(editor)
+                      store.toggleOpen(key, undefined, { key, id, end: true })
+                    }
+                    return b
+                  },
+                  { side: 1, ignoreSelection: true, key: `${key}|${n.attrs.opened ? 1 : 0}` },
+                ),
+              )
+              return true
+            })
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})
+
 export const SentenceKeys = Extension.create({
   name: 'sentenceKeys',
   priority: 1000, // ListKeymap・ListItem より先に
@@ -784,6 +856,9 @@ export const SentenceKeys = Extension.create({
       // Obsidian・VS Code と同じく ⌘] で字下げ、⌘[ で字上げ
       'Mod-]': () => indent(ed()),
       'Mod-[': () => outdent(ed()),
+      // Workflowy・Logseq と同じく ⌘↓ で開き、⌘↑ で畳む（2回目以降の出現。ほかの行ではいつもの動き）
+      'Mod-ArrowDown': () => fold(ed(), true),
+      'Mod-ArrowUp': () => fold(ed(), false),
       'Mod-x': () => clip(ed(), 'move'),
       'Mod-c': () => clip(ed(), 'ref'),
       // ⌘Enter で「主張」を切り替える
