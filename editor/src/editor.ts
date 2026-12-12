@@ -12,6 +12,7 @@ import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Pie
 import type { Occ, Rel } from './layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
 import { store, type Clip, type Hint } from './store.ts'
+import { imeLog } from './imelog.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -209,6 +210,7 @@ export function render(editor: Editor, hint?: Hint) {
       },
     ],
   }
+  imeLog('render')
   store.rendering = true
   try {
     editor.commands.setContent(content, { emitUpdate: false })
@@ -250,6 +252,7 @@ export function pullTexts(editor: Editor) {
   if (changed.size) {
     let o = store.outline
     for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
+    imeLog(`pullTexts commit ${JSON.stringify([...changed.values()])}`)
     store.commit(o, { typing: true })
   }
   if (!editor.view.composing) syncOccurrences(editor)
@@ -288,7 +291,10 @@ function syncOccurrences(editor: Editor) {
     }
     return true
   })
-  if (tr.docChanged) editor.view.dispatch(tr.setMeta('leanings', true))
+  if (tr.docChanged) {
+    imeLog('syncOccurrences dispatch')
+    editor.view.dispatch(tr.setMeta('leanings', true))
+  }
 }
 
 // ---- 構造の操作 ----
@@ -542,6 +548,7 @@ export const SentenceKeys = Extension.create({
             // ProseMirror が変換の結果を読み終えてから、ほかの出現を合わせ、待たせていた処理を行う
             compositionend: () => {
               setTimeout(() => {
+                imeLog(`compositionend+50 composing=${editor.view.composing} waiting=${afterCompose.length}`)
                 if (editor.view.composing) return
                 pullTexts(editor)
                 afterCompose.splice(0).forEach((f) => f())
