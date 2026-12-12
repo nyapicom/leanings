@@ -725,7 +725,9 @@ function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   copyText(editor, text)
   const cl: Clip = { ids, mode, text }
   if (mode === 'ref') {
-    store.setClip(cl, hint)
+    // 切り取ったまま置いていない文は、写しに替えても戻さずに消す（VS Code・Obsidian と同じ）。⌘Z で戻る
+    if (store.clip?.mode === 'move') store.commit(dropUnshown(store.outline, new Set(store.clip.ids), ids), { clip: cl, hint })
+    else store.setClip(cl, hint)
     return true
   }
   // カーソルを移す先：切り取る行の子孫より後の行（同じ桁）。なければ前の行の末尾（ほかのエディタと同じ）
