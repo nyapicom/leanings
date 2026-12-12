@@ -12,6 +12,7 @@ import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Pie
 import type { Occ, Rel } from './layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
 import { store, type Clip, type Hint } from './store.ts'
+import { imeLog } from './imelog.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -209,6 +210,7 @@ export function render(editor: Editor, hint?: Hint) {
       },
     ],
   }
+  imeLog('render')
   store.rendering = true
   try {
     editor.commands.setContent(content, { emitUpdate: false })
@@ -250,6 +252,7 @@ export function pullTexts(editor: Editor) {
   if (changed.size) {
     let o = store.outline
     for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
+    imeLog(`pullTexts commit ${JSON.stringify([...changed.values()])}`)
     store.commit(o, { typing: true })
   }
   if (!editor.view.composing) syncOccurrences(editor)
@@ -281,6 +284,14 @@ function fixComposed(editor: Editor, start: ComposeStart, data: string) {
   if (to < from) return
   const actual = editor.state.doc.textBetween(from, to, '', '￼')
   if (actual === data || actual.includes('￼')) return
+  // 直すのは「確定した文字＋その後ろの部分の繰り返し」の形だけ。音声入力などでは compositionend の data が
+  // 空や途中のことがあり、それに合わせると入れた文字が消える
+  const tail = actual.slice(data.length)
+  if (!data || !actual.startsWith(data) || !tail || !data.endsWith(tail)) {
+    imeLog(`fixComposed skip ${JSON.stringify(actual)} vs ${JSON.stringify(data)}`)
+    return
+  }
+  imeLog(`fixComposed ${JSON.stringify(actual)} → ${JSON.stringify(data)}`)
   const tr = editor.state.tr.insertText(data, from, to)
   tr.setSelection(TextSelection.create(tr.doc, from + data.length))
   editor.view.dispatch(tr)
@@ -319,7 +330,10 @@ function syncOccurrences(editor: Editor) {
     }
     return true
   })
-  if (tr.docChanged) editor.view.dispatch(tr.setMeta('leanings', true))
+  if (tr.docChanged) {
+    imeLog('syncOccurrences dispatch')
+    editor.view.dispatch(tr.setMeta('leanings', true))
+  }
 }
 
 // ---- 構造の操作 ----
@@ -580,6 +594,7 @@ export const SentenceKeys = Extension.create({
               const data = (event as CompositionEvent).data ?? ''
               composeStart = null
               setTimeout(() => {
+                imeLog(`compositionend+50 composing=${editor.view.composing} waiting=${afterCompose.length}`)
                 if (editor.view.composing) return
                 if (start) fixComposed(editor, start, data)
                 pullTexts(editor)

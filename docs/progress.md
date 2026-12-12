@@ -13,7 +13,7 @@
 - 上はヘッドレス Chrome とテストで確かめた（配置、本文の同時更新、Enter・Tab・Shift+Tab・Backspace・⌘X/⌘C/⌘V・⌘Z、書き出した正本が Lean で通る）。アプリ（WKWebView）では未確認。日本語の変換中の同時更新も未確認。
 - 開発時は `window.editor`・`window.store` で触れる。ヘッドレス Chrome（CDP）で `npx vite --port 1421 --bypass-lock` を開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。
 - mac の音声入力：.app に入っていない実行ファイルだと、始まらなかったり数秒固まったりする（Safari と `tauri build` の .app では問題なし）。`tauri dev` は `src-tauri/dev-runner.sh`（build.runner）で `target/debug/Leanings-dev.app` に包んで起動するようにした。アプリでの再確認はまだ。
-- 日本語の二重入力：WKWebView は文節に分けて変換した後の確定（deleteCompositionText → insertFromComposition）で、変換中の範囲を最初の文節だけと取り違え、残りを二重に入れる（記録で確かめた）。変換の始めの場所と compositionend の data から、入るはずの文字と比べて直す（`fixComposed`）。アプリで直ったことをユーザーが確かめた（入力の記録は外した。要るときは bc81f5f の `src/imelog.ts`）。
+- 日本語の二重入力：WKWebView は文節に分けて変換した後の確定（deleteCompositionText → insertFromComposition）で、変換中の範囲を最初の文節だけと取り違え、残りを二重に入れる（記録で確かめた）。変換の始めの場所と compositionend の data から、入るはずの文字と比べて直す（`fixComposed`）。アプリで直ったことをユーザーが確かめた。ところが音声入力の確定で全部消えることがあった（data が空や途中だと、それに合わせて消していたらしい）。直すのは「確定した文字＋後ろの繰り返し」の形だけに絞った。入力の記録（`src/imelog.ts`、`/tmp/leanings-ime.log`）を一時的に戻した。音声入力で消えなくなったら外す。
 - ⌘X はその場で文を外す（親がなくなれば ⌘V まで隠す。`layout(o, hidden)`）。切り取り中の文は取り消しの履歴にも入る。
 - Leanings を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
 
