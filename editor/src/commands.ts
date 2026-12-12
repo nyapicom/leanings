@@ -11,18 +11,13 @@ import { displayText, proofKey, sameGroup, type Outline, type Sentence } from '.
 import { update } from './ops.ts'
 
 export type CommandOutput = 'report' | 'edits'
-/**
- * document：文書全体。sentence：カーソルの文（行を選んでいればその文たち）。
- * unformalized-claims：未形式化の主張すべて。unproved-claims：形式化したが証明のない主張すべて
- */
-export type CommandTarget = 'document' | 'sentence' | 'unformalized-claims' | 'unproved-claims'
-const allTargets: CommandTarget[] = ['document', 'sentence', 'unformalized-claims', 'unproved-claims']
+/** document：文書全体。sentence：カーソルの文（行をまたいで選んでいればその文たち） */
+export type CommandTarget = 'document' | 'sentence'
+const allTargets: CommandTarget[] = ['document', 'sentence']
 
 export const targetLabels: Record<CommandTarget, string> = {
   document: '文書全体',
   sentence: 'カーソルの文',
-  'unformalized-claims': '未形式化の主張すべて',
-  'unproved-claims': '証明のない主張すべて',
 }
 
 export interface AiCommand {
@@ -85,20 +80,27 @@ export function mergeCommands(builtin: AiCommand[], ws: AiCommand[]): AiCommand[
 }
 
 /** 対象の文の ID。document なら空 */
-export function targetIds(o: Outline, target: CommandTarget, cursor: string[]): string[] {
+export function targetIds(target: CommandTarget, cursor: string[]): string[] {
   if (target === 'sentence') return cursor
-  if (target === 'unformalized-claims') return o.sentences.filter((s) => s.claimed && !s.formal?.trim()).map((s) => s.id)
-  if (target === 'unproved-claims') return o.sentences.filter((s) => s.claimed && s.formal?.trim() && !hasProof(s)).map((s) => s.id)
   return []
 }
 
+/** Leanings の形式化と証明の書き方（edits のコマンドに、エディタが足す） */
+const leaningsSpec = `## Leanings の形式化と証明
+
+- 文 \`<ID>\` は同名の定数になる。未形式化の文は中身のない命題（\`Stmt "…"\`）。
+- \`sentence <ID> ≝ <項>\`：文の形式化。命題なら \`Prop\` の項、名詞・概念なら述語（例：\`fun n : Nat => …\`）でよい。項の中でほかの文の ID を定数として使える（名詞・概念の文を述語として形式化し、ほかの文から使うとよい）。
+- \`sentence <ID> := <証明>\`：文の証明（ADR 0019）。文書のほかの文をすべて仮定 \`h_<ID>\`（例：\`h_s_abc\`）に置いた文脈で、文の形式化を証明する。形式化した文の仮定は中身を開いてある。実際に使った仮定が前提の組になり、文書の矢印になる。目標も使う前提も形式化されていないと証明できない。
+- \`sentence <ID> ⇐ <前提の ID …> := <証明>\`：文書に書いてある前提の組の証明（\`<前提1> → … → <ID>\` の項）。文書にある組の証明を直すときだけ使う。新しく書くときは \`:=\` の形。
+- 本文の \`[[ID]]\` はリンク先の文を指す（意味はリンク先の本文で読む）。
+- 量化・範囲・条件・否定・主張の強さを本文どおりに写す。「典型的には」「ふつうは」は \`→\` にしない（形式化しないか、\`Typically\` を使う）。経験則・価値判断・曖昧な文は無理に形式化しない。
+- Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。\`sorry\`・\`axiom\` は使わない。
+- 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`
+
+/** 書き換え案の返し方（edits のコマンドに、エディタが足す） */
 const editsSpec = `## 返し方
 
-書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。案は次の3つの形のどれか：
-
-- \`sentence <ID> ≝ <項>\`：文の形式化
-- \`sentence <ID> := <証明>\`：文の証明（ADR 0019）。文書のほかの文は仮定 \`h_<ID>\`（例：\`h_s_abc\`）として使える。使った仮定が前提の組になる。新しく証明を書くときはこの形を使う
-- \`sentence <ID> ⇐ <前提の ID …> := <証明>\`：文書に書いてある前提の組の証明（\`<前提1> → <前提2> → … → <ID>\` の項）。文書にある組の証明を直すときだけ使う
+書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。形は上の3つ（\`≝\`・\`:=\`・\`⇐ … :=\`）のどれか。
 
 \`\`\`leanings-edits
 sentence s_abc ≝ ∀ n : Nat, n + 0 = n
@@ -107,26 +109,37 @@ sentence s_abc := by
   exact h_s_def n
 \`\`\`
 
-変えない形式化・証明は書かない。文の本文・前提の組（\`⇐\` の並び）は変えられない。Lean の標準ライブラリだけを使い（Mathlib はない）、\`sorry\`・\`axiom\` は使わない。ブロックの外に、案ごとの理由を短く書く。案がなければ、ブロックは出さずに理由だけ書く。エディタが案を Lean で確かめてから、ユーザーに差分を見せる。`
+変えない形式化・証明は書かない。文の本文・前提の組（\`⇐\` の並び）・文の関係は変えられない。ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ、通らなければエラーを渡してもう一度頼むことがある。最後にユーザーが差分を見て選ぶ。`
 
-/** AI に渡すプロンプト */
-export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[]): string {
+/** AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき） */
+export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[], errors: string[] = []): string {
   const label = (id: string) => o.sentences.find((s) => s.id === id)?.text
   const parts = [
     `次の手順に従って、Leanings の文書 ${path} について答えて。ファイルは書き換えない。文書の中身は下に全部入れてある（ファイルを読まなくてよい）。`,
     `<手順>\n${cmd.body}\n</手順>`,
   ]
-  if (cmd.output === 'edits') parts.push(editsSpec)
+  if (cmd.output === 'edits') parts.push(leaningsSpec, editsSpec)
   if (ids.length) {
     const lines = ids.map((id) => {
       const s = o.sentences.find((x) => x.id === id)
       const text = s ? displayText(s.text, (t) => label(t)) : ''
       return `- ${id}：${text}${s?.formal ? `（形式化：${s.formal.trim()}）` : '（未形式化）'}${s && hasProof(s) ? '（証明あり）' : ''}`
     })
-    parts.push(`<対象の文>\nこの文だけを扱う（ほかの文は読むだけ）。\n${lines.join('\n')}\n</対象の文>`)
+    parts.push(`<対象の文>\nこの文だけを扱う（ほかの文は読むだけ。ただし対象の文の形式化・証明に要るなら、ほかの文を形式化してもよい）。\n${lines.join('\n')}\n</対象の文>`)
   }
+  parts.push(`<Lean のエラー>\n${errors.length ? errors.join('\n') : '（なし）'}\n</Lean のエラー>`)
   parts.push(`<文書 path="${path}">\n${source}\n</文書>`)
   return parts.join('\n\n') + '\n'
+}
+
+/** Lean で通らなかった案を、エラーを添えてもう一度頼むプロンプト */
+export function retryPrompt(first: string, answer: string, errors: string[]): string {
+  return [
+    first,
+    `<前の答え>\n${answer}\n</前の答え>`,
+    `前の答えの案をすべて入れて Lean で確かめたら、次のエラーが出た（前からあったエラーは除いてある）。\n<新しいエラー>\n${errors.join('\n')}\n</新しいエラー>`,
+    'エラーの出た案を直した案（と、そのために要るほかの案）だけを、同じ形で返して。通った案は返さなくてよい（そのまま使う）。直せないものは、その案を取り下げる理由だけ書く。',
+  ].join('\n\n') + '\n'
 }
 
 /** 書き換え案：形式化（≝）・証明（:=）・組の証明（⇐ … :=） */
@@ -218,4 +231,13 @@ export function commandKeys(source: string): string[] {
     } else if (/^\S/.test(l) && !/^\s*$/.test(l)) cur = 'other'
     return cur
   })
+}
+
+/** Lean のメッセージを、どの文のどこかを添えた1行にする（AI に渡す・画面に出す） */
+export function describeError(keys: string[], m: { line: number; message: string }): string {
+  const k = keys[m.line] ?? 'other'
+  const [kind, id] = k.split(':')
+  const where =
+    kind === 'formal' ? `${id} の形式化` : kind === 'proof' ? `${id} の証明` : kind === 'sentence' ? `${id} の本文の行` : `文の外（${m.line + 1} 行目）`
+  return `- ${where}：${m.message.replace(/\n/g, '\n  ')}`
 }

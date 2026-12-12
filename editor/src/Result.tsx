@@ -25,6 +25,8 @@ export interface ResultState {
   /** 案を入れると通らなくなる証明・ほかのエラー */
   broken?: string[]
   applied?: boolean
+  /** 進み具合（やり直し中など） */
+  note?: string
 }
 
 export function Result(props: {
@@ -51,7 +53,7 @@ export function Result(props: {
         className="report"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosen.length && !checking && !r.applied) {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosen.length && !checking && !r.busy && !r.applied) {
             e.preventDefault()
             props.onApply()
           }
@@ -61,7 +63,7 @@ export function Result(props: {
           <strong>{r.title}</strong>
           <span style={{ display: 'flex', gap: 16 }}>
             {hasEdits && !r.applied && (
-              <button className="link" disabled={!chosen.length || checking} onClick={props.onApply}>
+              <button className="link" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
                 選んだ {chosen.length} 件を入れる（⌘Enter）
               </button>
             )}
@@ -76,7 +78,9 @@ export function Result(props: {
               <div className="muted">
                 {r.applied
                   ? '入れた（⌘Z で戻せる）'
-                  : checking
+                  : r.note
+                    ? r.note
+                    : checking
                     ? 'Lean で確かめている…'
                     : '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える'}
               </div>
@@ -111,7 +115,7 @@ export function Result(props: {
               ))}
               {!!r.broken?.length && (
                 <div className="edit-broken">
-                  <div>案をすべて入れると、ほかに次のエラーが出る：</div>
+                  <div>案をすべて入れると、ほかに次のエラーが出る（Lean で確かめた）：</div>
                   {r.broken.map((b, i) => (
                     <pre key={i}>{b}</pre>
                   ))}

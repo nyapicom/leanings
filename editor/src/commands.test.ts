@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEdits, buildPrompt, commandKeys, currentOf, editProblem, parseCommand, parseEdits, targetIds } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds } from './commands.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
@@ -44,9 +44,8 @@ const outline = (): Outline => ({
 
 test('targetIds・applyEdits・buildPrompt', () => {
   const o = outline()
-  assert.deepEqual(targetIds(o, 'unformalized-claims', []), ['s_a'])
-  assert.deepEqual(targetIds(o, 'sentence', ['s_c']), ['s_c'])
-  assert.deepEqual(targetIds(o, 'unproved-claims', []), ['s_c'])
+  assert.deepEqual(targetIds('document', ['s_c']), [])
+  assert.deepEqual(targetIds('sentence', ['s_c']), ['s_c'])
   const o2 = applyEdits(o, [
     { kind: 'formal', id: 's_a', text: '1 = 1' },
     { kind: 'formal', id: 's_zz', text: 'True' },
@@ -56,17 +55,28 @@ test('targetIds・applyEdits・buildPrompt', () => {
   assert.equal(o2.sentences[0].formal, '1 = 1')
   assert.equal(o2.sentences[2].proof, 'by simp')
   assert.equal(o.sentences[0].formal, null)
-  assert.deepEqual(targetIds(o2, 'unproved-claims', []), ['s_a'])
   assert.equal(editProblem(o, { kind: 'groupProof', id: 's_c', group: ['s_b'], text: 'id' }), 'その前提の組は文書にない')
   const o3 = { ...o, sentences: o.sentences.map((s) => (s.id === 's_c' ? { ...s, froms: [['s_b']], proofs: { s_b: 'old' } } : s)) }
   assert.equal(currentOf(o3, { kind: 'groupProof', id: 's_c', group: ['s_b'], text: 'id' }), 'old')
   assert.equal(applyEdits(o3, [{ kind: 'groupProof', id: 's_c', group: ['s_b'], text: 'id' }]).sentences[2].proofs.s_b, 'id')
   const cmd = parseCommand('b', 'f', '---\noutput: edits\n---\n手順X')
-  const p = buildPrompt(cmd, o, '/d.lean', 'SRC', ['s_a'])
+  const p = buildPrompt(cmd, o, '/d.lean', 'SRC', ['s_a'], ['- s_a の証明：だめ'])
   assert.match(p, /手順X/)
   assert.match(p, /leanings-edits/)
   assert.match(p, /- s_a：主張 補足（未形式化）/)
   assert.match(p, /SRC/)
+  assert.match(p, /h_<ID>/)
+  assert.match(p, /<Lean のエラー>\n- s_a の証明：だめ/)
+  const r = retryPrompt(p, '前の答え', ['- s_a の形式化：x'])
+  assert.match(r, /<前の答え>\n前の答え/)
+  assert.match(r, /- s_a の形式化：x/)
+})
+
+test('describeError：どの文のどこか', () => {
+  const keys = ['other', 'formal:s_a', 'proof:s_b']
+  assert.equal(describeError(keys, { line: 1, message: 'm\nn' }), '- s_a の形式化：m\n  n')
+  assert.equal(describeError(keys, { line: 2, message: 'm' }), '- s_b の証明：m')
+  assert.equal(describeError(keys, { line: 0, message: 'm' }), '- 文の外（1 行目）：m')
 })
 
 test('commandKeys：行ごとに属するコマンド', () => {

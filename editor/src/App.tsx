@@ -13,7 +13,7 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result, type EditRow, type ResultState } from './Result.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
-import { applyEdits, buildPrompt, commandKeys, currentOf, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
 import { displayText } from './model.ts'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
@@ -39,6 +39,8 @@ import {
 } from './editor.ts'
 
 const DEBOUNCE_MS = 400
+/** 書き換え案が Lean で通らないとき、エラーを渡して AI にやり直させる回数（ADR 0028） */
+const RETRIES = 2
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | ItemKind, string> = {
@@ -535,8 +537,8 @@ export default function App() {
   }
 
   /**
-   * AI のコマンドを動かす（ADR 0026）。output が edits なら、書き換え案を Lean で確かめて差分を出す。
-   * ai を省くと優先順位の最初
+   * AI のコマンドを動かす（ADR 0026・0028）。output が edits なら、書き換え案を Lean で確かめ、
+   * 通らない案はエラーを渡して AI にやり直させ（RETRIES 回まで）、差分を出す。ai を省くと優先順位の最初
    */
   const runCommand = async (cmd: AiCommand, target: CommandTarget, ai?: AiEntry) => {
     const p = path.current
@@ -546,28 +548,31 @@ export default function App() {
       setSettings('ai')
       return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
     }
-    const ids = targetIds(store.outline, target, targetSentenceIds(editor))
-    if (target !== 'document' && !ids.length)
-      return setStatus(target === 'sentence' ? '文にカーソルがない' : '未形式化の主張はない')
+    const ids = targetIds(target, targetSentenceIds(editor))
+    if (target === 'sentence' && !ids.length) return setStatus('文にカーソルがない')
     clearTimeout(timer.current)
     await sync() // 書きかけを正本に書いてから
     const o = store.outline
     const source = outlineToLean(o)
+    const srcKeys = commandKeys(source)
+    // 今の Lean のエラー（正本を書いた版の診断）
+    const nowErrors = source === lastText.current ? diagsRef.current.filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message })) : []
     const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
+    const same = (r: ResultState | null) => r?.title === title
+    const ask = (prompt: string): Promise<string> =>
+      invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p })
+    const firstPrompt = buildPrompt(cmd, o, p, source, ids, nowErrors)
     setReport({ title, text: `${use.name} が考えている…（1〜数分かかる）`, busy: true })
     let text: string
     try {
-      text = await invoke('ai_run', {
-        provider: { id: use.id, command: use.command ?? null },
-        prompt: buildPrompt(cmd, o, p, source, ids),
-        path: p,
-      })
+      text = await ask(firstPrompt)
     } catch (e) {
       return setReport({ title, text: `エラー：${String(e)}`, busy: false })
     }
     if (cmd.output !== 'edits') return setReport({ title, text, busy: false })
-    const edits = parseEdits(text)
-    const row = (e: Edit): EditRow => {
+
+    type LeanMsg = { line: number; severity: string; message: string }
+    const rowOf = (e: Edit): EditRow => {
       const s = o.sentences.find((x) => x.id === e.id)
       const problem = editProblem(o, e)
       return {
@@ -581,50 +586,61 @@ export default function App() {
         accept: false,
       }
     }
-    const rows = edits.map(row)
-    setReport({ title, text, busy: false, edits: rows })
-    if (!rows.length) return
-    // 案をすべて入れたものと、入れる前のものを Lean で確かめ、案で新しく出たエラーだけを見る
+    /** 今と同じ案は出さない */
+    const changed = (es: Edit[]) => es.filter((e) => currentOf(o, e) !== e.text.trim())
+    let edits = changed(parseEdits(text))
+    let answers = text
+    setReport({ title, text: answers, busy: false, edits: edits.map(rowOf) })
+    if (!edits.length) return
     try {
-      const known = edits.filter((e) => !editProblem(o, e))
-      const after = outlineToLean(applyEdits(o, known))
-      const [base, cand] = await Promise.all([
-        invoke<{ line: number; severity: string; message: string }[]>('lean_check', { path: p, text: source }),
-        invoke<{ line: number; severity: string; message: string }[]>('lean_check', { path: p, text: after }),
-      ])
-      const baseKeys = commandKeys(source)
-      const candKeys = commandKeys(after)
-      const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${baseKeys[m.line]}\u0000${m.message}`))
-      const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${candKeys[m.line]}\u0000${m.message}`))
-      const errsOf = (e: Edit) => {
-        const ks = editLineKeys(e)
-        return fresh.filter((m) => ks.includes(candKeys[m.line])).map((m) => m.message)
-      }
-      const mine = new Set(known.flatMap(editLineKeys))
-      const broken = fresh
-        .filter((m) => !mine.has(candKeys[m.line]))
-        .map((m) => {
-          const k = candKeys[m.line] ?? 'other'
-          const where = k.startsWith('proof:') ? `${label(k.slice(6)) ?? k.slice(6)} の証明` : k === 'other' ? '文の外' : k
-          return `${where}：${m.message}`
+      // 入れる前のエラー（案で新しく出たものだけを見るため）
+      const base: LeanMsg[] = await invoke('lean_check', { path: p, text: source })
+      const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
+      for (let round = 0; ; round++) {
+        const known = edits.filter((e) => !editProblem(o, e))
+        const after = outlineToLean(applyEdits(o, known))
+        const keys = commandKeys(after)
+        const cand: LeanMsg[] = await invoke('lean_check', { path: p, text: after })
+        const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${keys[m.line]}\u0000${m.message}`))
+        const errsOf = (e: Edit) => {
+          const ks = editLineKeys(e)
+          return fresh.filter((m) => ks.includes(keys[m.line])).map((m) => m.message)
+        }
+        const mine = new Set(known.flatMap(editLineKeys))
+        const broken = fresh.filter((m) => !mine.has(keys[m.line]))
+        const rows = edits.map((e) => {
+          const r = rowOf(e)
+          if (r.status === 'unknown') return r
+          const errs = errsOf(e)
+          return { ...r, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length } as EditRow
         })
-      setReport((r) =>
-        r && r.title === title
-          ? {
-              ...r,
-              broken,
-              edits: r.edits!.map((e) => {
-                if (e.status === 'unknown') return e
-                const errs = errsOf(e.edit)
-                return { ...e, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
-              }),
-            }
-          : r,
-      )
+        const done = !fresh.length || round >= RETRIES
+        setReport((r) =>
+          same(r)
+            ? {
+                ...r!,
+                text: answers,
+                edits: rows,
+                broken: broken.map((m) => describeError(keys, m).slice(2)),
+                busy: !done,
+                note: done ? undefined : `Lean のエラーを ${use.name} に渡して直させている（${round + 1} 回目）…`,
+              }
+            : r,
+        )
+        if (done) return
+        // 通らなかった案を、エラーを添えてやり直させる。返ってきた案で置き換える
+        const again = await ask(retryPrompt(firstPrompt, answers, fresh.map((m) => describeError(keys, m))))
+        answers += `\n\n---\n（Lean のエラーを渡した ${round + 1} 回目の答え）\n\n${again}`
+        const next = changed(parseEdits(again))
+        const byKey = new Map(edits.map((e) => [editKey(e), e]))
+        for (const e of next) byKey.set(editKey(e), e)
+        // 取り下げた案（エラーが出たのに直されなかったもの）は残す（エラーのまま示す）
+        edits = [...byKey.values()]
+      }
     } catch (e) {
       setReport((r) =>
-        r && r.title === title
-          ? { ...r, edits: r.edits!.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: `確かめられない：${String(e)}` } : x)) }
+        same(r)
+          ? { ...r!, busy: false, note: undefined, edits: r!.edits!.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: `確かめられない：${String(e)}` } : x)) }
           : r,
       )
     }

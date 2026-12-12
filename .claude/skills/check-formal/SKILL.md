@@ -7,4 +7,4 @@ description: Leanings の文書で、文の形式化（`sentence ID ≝ 項`）�
 
 引数があればそのファイル、なければ `lean/Docs/` の文書（今は `lean/Docs/Example.lean`）を読む。
 
-手順と報告の形は、エディタの組み込みのコマンドと同じものを使う：`editor/src/commands/check-formal.md` を読み、その本文（`---` の後）に従う。必要なら `cd lean && lake env lean <ファイル>` で Lean が通るかも確かめる。ファイルは書き換えない。
+確かめ方は、エディタの組み込みのコマンド「誤訳を直す」と同じ：`editor/src/commands/fix-formal.md` の本文（`---` の後）に従う。ただしファイルは書き換えず、直す案（`sentence <ID> ≝ <項>`）は報告に書く（直すかどうかはユーザーが決める）。必要なら `cd lean && lake env lean <ファイル>` で Lean が通るかも確かめる。
