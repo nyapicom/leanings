@@ -190,6 +190,24 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .setup(|app| {
+            // アプリのメニューに「設定…」（⌘,）を足す（ADR 0025）。押されたら画面に知らせる
+            let handle = app.handle();
+            let menu = tauri::menu::Menu::default(handle)?;
+            #[cfg(target_os = "macos")]
+            if let Some(tauri::menu::MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+                let settings = tauri::menu::MenuItem::with_id(handle, "settings", "設定…", true, Some("CmdOrCtrl+,"))?;
+                app_menu.insert(&settings, 2)?;
+                app_menu.insert(&tauri::menu::PredefinedMenuItem::separator(handle)?, 3)?;
+            }
+            app.set_menu(menu)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id() == "settings" {
+                let _ = app.emit("open-settings", ());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             default_doc_path,
             doc_root,

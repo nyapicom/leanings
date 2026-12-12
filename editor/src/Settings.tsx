@@ -33,7 +33,7 @@ export function Settings(props: {
   else body = <WorkspaceSection {...props.workspace} />
 
   return (
-    <div className="report-backdrop" onMouseDown={props.onClose}>
+    <div className="report-backdrop settings-backdrop" onMouseDown={props.onClose}>
       <div
         className="report settings"
         onMouseDown={(e) => e.stopPropagation()}

@@ -25,7 +25,7 @@
 - 確立した文は定理（ADR 0021）：主張していなくても ⊢・太字、⊢ を緑に。ヘッドレス Chrome で確かめた。
 - コマンドパレット（ADR 0022）と AI の選択（ADR 0023）：⌘⇧P・F1・⌘P。誤訳の確認はパレットから手元の AI（Claude Code・Codex・Gemini を自動で探す、ほかはコマンドで足す、優先順位はユーザーが決める。`src-tauri/src/ai.rs`・`src/ai.ts`・`src/Settings.tsx`）。AI の設定は localStorage。アプリで確かめた（ユーザー：かなり良い）。報告は Markdown のまま等幅で出している。実際に AI を呼ぶテストは `cargo test ai_run_real -- --ignored`。
 - 文書の中の検索（ADR 0024）：⌘F。文ごとに1回、最初の出現で止まる。アプリで確かめた。
-- 設定の画面（ADR 0025）：⌘,。AI・ワークスペースの節。キーボードだけで操作できる。ヘッドレス Chrome で確かめた。アプリでは未確認。
+- 設定の画面（ADR 0025）：⌘,・上の欄の「設定」ボタン・アプリのメニューの「設定…」。AI・ワークスペースの節。キーボードだけで操作できる。ヘッドレス Chrome で確かめた。アプリでは未確認。
 - サンプル（`lean/Docs/Samples/`）：`samples/` の3つのメモ、証明の例（`Proof.lean`）、IMO 1959 第1問（`Imo1959P1.lean`）、Erdős 問題 #242（`Erdos242.lean`。未解決。n≡1 (mod 4) の場合は未証明の前提）。
 - Lean の文書をヘッドレス Chrome で描くには、`Leanings.buildDoc` の JSON を `#eval` で出し、`outlineFromLean` → `store.load`。
 - Leanings を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。

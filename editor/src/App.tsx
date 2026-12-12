@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineFromLean, outlineToLean, proofKey, sameGroup, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
@@ -252,8 +253,7 @@ export default function App() {
         e.preventDefault()
         e.stopPropagation()
         if (editor) pullTexts(editor)
-        setSettings((x) => x ?? 'ai')
-        void detectAiRef.current()
+        openSettingsRef.current()
         return
       }
       if (!m) return
@@ -337,6 +337,20 @@ export default function App() {
     },
     [openDoc],
   )
+
+  // アプリのメニューの「設定…」（ADR 0025）
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let gone = false
+    listen('open-settings', () => openSettingsRef.current()).then(
+      (f) => (gone ? f() : (off = f)),
+      () => {}, // Tauri の外（ブラウザ）では何もしない
+    )
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
 
   // 起動時に使える AI を探しておく（ADR 0023）
   useEffect(() => {
@@ -463,8 +477,14 @@ export default function App() {
       setAiDetecting(false)
     }
   }
-  const detectAiRef = useRef(detectAi)
-  detectAiRef.current = detectAi
+  /** 設定を開く（⌘,・メニュー・上のボタン・パレット） */
+  const openSettings = (section: SettingsSection = 'ai') => {
+    if (editor) pullTexts(editor)
+    setSettings((x) => x ?? section)
+    void detectAi()
+  }
+  const openSettingsRef = useRef(openSettings)
+  openSettingsRef.current = openSettings
   const ais = aiEntries(aiFound, aiSettings)
 
   /** 誤訳を確かめる（ADR 0017・0023）：AI に /check-formal と同じ手順で確かめさせる。ai を省くと優先順位の最初 */
@@ -536,10 +556,7 @@ export default function App() {
       id: 'settings.open',
       title: '設定を開く…',
       keys: '⌘,',
-      run: () => {
-        setSettings('ai')
-        void detectAi()
-      },
+      run: () => openSettings(),
     },
     {
       id: 'sentence.claim',
@@ -671,6 +688,9 @@ export default function App() {
           </span>
         )}
         <span className="status">{status}</span>
+        <button className="ws" onClick={() => openSettings()} title="設定（⌘,）">
+          設定
+        </button>
       </header>
       <main>
         <div className="editor-col">
