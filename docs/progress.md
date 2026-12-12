@@ -16,7 +16,7 @@
 - 日本語の二重入力：WKWebView は文節に分けて変換した後の確定（deleteCompositionText → insertFromComposition）で、変換中の範囲を最初の文節だけと取り違え、残りを二重に入れる（記録で確かめた）。変換の始めの場所と compositionend の data から、入るはずの文字と比べて直す（`fixComposed`）。アプリで直ったことをユーザーが確かめた。ところが音声入力の確定で全部消えることがあった（data が空や途中だと、それに合わせて消していたらしい）。直すのは「確定した文字＋後ろの繰り返し」の形だけに絞った。音声入力でも同じ WebKit の取り違えで全文が二重になる（deleteCompositionText で何も消えず、compositionend の data は空、その後に全文が入る）。data が空なら最後の compositionupdate の data と比べ、50ms と 300ms の2回確かめる。アプリで日本語入力・音声入力とも直ったことをユーザーが確かめた。入力の記録は外した（要るときは e89af49 の `src/imelog.ts`）。
 - 音声入力の途中の return はキーとして届かず、WebKit が項目の中に2つ目の段落を足していた（行頭の点がなく ○ だけの行）。beforeinput の insertParagraph を止めて Enter にし、止められずに入った段落も文に分ける（`splitStray`）。アプリで直ったことをユーザーが確かめた。
 - ⌘X はその場で文を外す（親がなくなれば ⌘V まで隠す。`layout(o, hidden)`）。切り取り中の文は取り消しの履歴にも入る。置かずにもう一度 ⌘X すると、前の文は（画面に出ていない子孫ごと）消える。⌘X を続けて行の削除に使える。⌘X の後のカーソルは下の行の同じ桁（最後の行なら上の行の末尾。VS Code などと同じ）（アプリで ⌘X＋⌘V の移動・空の行の置き換えを確かめた）。
-- 複数行の選択（ADR 0013）：Backspace・Delete・⌘X/⌘C/⌘V・Tab・Shift+Tab を、選んだ行の一番上のもの（子孫ごと）に当てはめる。アプリで確かめた。⌘] / ⌘[ は Tab / Shift+Tab と同じ（Obsidian・VS Code に合わせた。WebKit で確かめた）。
+- 複数行の選択（ADR 0013）：Backspace・Delete・⌘X/⌘C/⌘V・Tab・Shift+Tab を、選んだ行の一番上のもの（子孫ごと）に当てはめる。アプリで確かめた。⌘] / ⌘[ は Tab / Shift+Tab と同じ（Obsidian・VS Code に合わせた。アプリで確かめた）。
 - Leanings を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
 
 ## 次にやること・未決
