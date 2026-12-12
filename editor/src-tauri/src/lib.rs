@@ -9,6 +9,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, State};
 
+mod ai;
+
 #[derive(Default)]
 struct Lsp {
     child: Option<Child>,
@@ -32,7 +34,7 @@ fn lake_path() -> PathBuf {
 }
 
 /// ファイルから上にたどって、Lake プロジェクトの根（lakefile.toml / lakefile.lean のある場所）を探す
-fn lake_root(file: &Path) -> Option<PathBuf> {
+pub(crate) fn lake_root(file: &Path) -> Option<PathBuf> {
     let mut dir = file.parent()?;
     loop {
         if dir.join("lakefile.toml").exists() || dir.join("lakefile.lean").exists() {
@@ -63,7 +65,9 @@ fn list_docs(dir: String) -> Result<Vec<String>, String> {
         if depth > 8 {
             return;
         }
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
@@ -171,51 +175,14 @@ fn lsp_send(state: State<AppState>, message: String) -> Result<(), String> {
         eprintln!("[lsp ←] {}", message.chars().take(160).collect::<String>());
     }
     let stdin = lsp.stdin.as_mut().ok_or("言語サーバーが起動していない")?;
-    write!(stdin, "Content-Length: {}\r\n\r\n{}", message.len(), message).map_err(|e| e.to_string())?;
+    write!(
+        stdin,
+        "Content-Length: {}\r\n\r\n{}",
+        message.len(),
+        message
+    )
+    .map_err(|e| e.to_string())?;
     stdin.flush().map_err(|e| e.to_string())
-}
-
-/// 誤訳の確認の手順（ADR 0017）。スキル `/check-formal` と同じものを Claude Code に渡す
-const CHECK_FORMAL: &str = include_str!("../../../.claude/skills/check-formal/SKILL.md");
-
-/// `claude`（Claude Code）の実行ファイル。GUI から起動すると PATH が短いので、よくある場所を先に見る
-fn claude_path() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    for p in [format!("{home}/.local/bin/claude"), format!("{home}/.claude/local/claude"), "/opt/homebrew/bin/claude".into(), "/usr/local/bin/claude".into()] {
-        if Path::new(&p).exists() {
-            return PathBuf::from(p);
-        }
-    }
-    PathBuf::from("claude")
-}
-
-/// 文書の形式化の誤訳を Claude Code に確かめさせ、報告（Markdown）を返す（ADR 0017・0022）。
-/// ファイルは書き換えさせない（読む道具と `lake env lean` だけを許す）
-#[tauri::command]
-async fn check_formal(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let file = Path::new(&path);
-        let cwd = lake_root(file).or_else(|| file.parent().map(Path::to_path_buf)).ok_or("文書のフォルダが分からない")?;
-        let home = std::env::var("HOME").unwrap_or_default();
-        let path_env = format!("{home}/.elan/bin:{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:{}", std::env::var("PATH").unwrap_or_default());
-        let prompt = format!(
-            "次の手順で、Leanings の文書 {path} の形式化の誤訳を確かめて、報告だけを返して。ファイルは書き換えない。\n\n{CHECK_FORMAL}"
-        );
-        let out = Command::new(claude_path())
-            .current_dir(&cwd)
-            .env("PATH", path_env)
-            .args(["-p", &prompt, "--output-format", "text", "--allowedTools", "Read,Grep,Glob,Bash(lake env lean:*)"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("claude を起動できない：{e}"))?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(format!("claude が失敗した：{}{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout)))
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -223,7 +190,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![default_doc_path, doc_root, list_docs, create_doc, read_file, write_file, lsp_start, lsp_send, check_formal])
+        .invoke_handler(tauri::generate_handler![
+            default_doc_path,
+            doc_root,
+            list_docs,
+            create_doc,
+            read_file,
+            write_file,
+            lsp_start,
+            lsp_send,
+            ai::ai_detect,
+            ai::ai_run
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

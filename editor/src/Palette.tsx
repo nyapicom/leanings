@@ -10,6 +10,8 @@ export interface Command {
   keys?: string
   /** 今は使えない理由（あれば選べない） */
   disabled?: string
+  /** 添える説明 */
+  detail?: string
   run: () => void
 }
 
@@ -23,10 +25,11 @@ export interface PaletteItem {
 }
 
 export function Palette(props: {
-  /** 'commands'：コマンド、'docs'：文書 */
-  mode: 'commands' | 'docs'
+  /** 'commands'：コマンド、'docs'：文書、'pick'：pick の中から選ぶ（コマンドの続きで使う） */
+  mode: 'commands' | 'docs' | 'pick'
   commands: Command[]
   docs: PaletteItem[]
+  pick?: { placeholder: string; items: PaletteItem[] }
   onClose: () => void
 }) {
   const [query, setQuery] = useState(props.mode === 'commands' ? '>' : '')
@@ -36,16 +39,17 @@ export function Palette(props: {
 
   useEffect(() => input.current?.focus(), [])
 
-  const isCmd = query.startsWith('>')
+  const isPick = props.mode === 'pick'
+  const isCmd = !isPick && query.startsWith('>')
   const items = useMemo(() => {
     const q = isCmd ? query.slice(1).trim() : query.trim()
-    const src: PaletteItem[] = isCmd ? props.commands.map((c) => ({ key: c.id, ...c })) : props.docs
+    const src: PaletteItem[] = isPick ? (props.pick?.items ?? []) : isCmd ? props.commands.map((c) => ({ key: c.id, ...c })) : props.docs
     return src
       .map((it) => ({ it, s: fuzzyScore(q, it.title + (it.detail ? ' ' + it.detail : '')) }))
       .filter((x) => x.s !== null)
       .sort((a, b) => a.s! - b.s!)
       .map((x) => x.it)
-  }, [query, isCmd, props.commands, props.docs])
+  }, [query, isCmd, isPick, props.commands, props.docs, props.pick])
 
   useEffect(() => setIndex(0), [query])
   useEffect(() => {
@@ -64,7 +68,7 @@ export function Palette(props: {
         <input
           ref={input}
           value={query}
-          placeholder={isCmd ? 'コマンドを探す' : '文書を探す（> を打つとコマンド）'}
+          placeholder={isPick ? props.pick?.placeholder : isCmd ? 'コマンドを探す' : '文書を探す（> を打つとコマンド）'}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -77,7 +81,7 @@ export function Palette(props: {
           }}
         />
         <div className="palette-list" ref={list}>
-          {items.length === 0 && <div className="palette-item muted">{isCmd ? '合うコマンドがない' : '合う文書がない'}</div>}
+          {items.length === 0 && <div className="palette-item muted">{isPick ? '合うものがない' : isCmd ? '合うコマンドがない' : '合う文書がない'}</div>}
           {items.map((it, i) => (
             <div
               key={it.key}

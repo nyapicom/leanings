@@ -142,3 +142,14 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .report { width: min(900px, calc(100vw - 32px)); max-height: calc(100vh - 64px); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); }
 .report-head { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .report pre { margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; }
+/* AI の設定（ADR 0023） */
+.ai-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; overflow: auto; font-size: 13px; }
+.ai-row { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.ai-row.unavailable { opacity: 0.55; }
+.ai-move { display: flex; gap: 2px; }
+.ai-move button:disabled { opacity: 0.3; }
+.ai-name { flex: none; font-weight: 600; }
+.ai-detail { flex: 1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.ai-add .muted { width: 100%; }
+.ai-add input { flex: 1; min-width: 120px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }

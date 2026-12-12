@@ -8,7 +8,9 @@ import { establishedOf, outlineFromLean, outlineToLean, proofKey, sameGroup, typ
 import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
-import { Palette, type Command } from './Palette.tsx'
+import { Palette, type Command, type PaletteItem } from './Palette.tsx'
+import { AiPanel } from './AiPanel.tsx'
+import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import {
   Doc,
   LeanLink,
@@ -82,7 +84,19 @@ export default function App() {
   const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
   /** コマンドパレット（ADR 0022） */
-  const [palette, setPalette] = useState<'commands' | 'docs' | null>(null)
+  const [palette, setPalette] = useState<'commands' | 'docs' | 'pick' | null>(null)
+  const [pick, setPick] = useState<{ placeholder: string; items: PaletteItem[] }>()
+  /** AI（ADR 0023）：見つけた CLI、設定、設定の欄を開いているか */
+  const [aiFound, setAiFound] = useState<FoundAi[]>([])
+  const [aiDetecting, setAiDetecting] = useState(false)
+  const [aiSettings, setAiSettingsState] = useState<AiSettings>(() => {
+    try {
+      return { ...emptyAiSettings, ...JSON.parse(recall('ai') ?? '{}') }
+    } catch {
+      return emptyAiSettings
+    }
+  })
+  const [aiPanel, setAiPanel] = useState(false)
   /** 誤訳の確認の結果（null は閉じている） */
   const [report, setReport] = useState<{ title: string; text: string; busy: boolean } | null>(null)
   /** 形式化（`formal:<ID>`）と証明（`proof:<ID>|<proofKey>`）のエラー */
@@ -195,7 +209,10 @@ export default function App() {
       let m: 'commands' | 'docs' | null = null
       if ((mod && e.shiftKey && e.key.toLowerCase() === 'p') || e.key === 'F1') m = 'commands'
       else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') m = 'docs'
-      else if (e.key === 'Escape') setReport((r) => (r && !r.busy ? null : r))
+      else if (e.key === 'Escape') {
+        setReport((r) => (r && !r.busy ? null : r))
+        setAiPanel(false)
+      }
       if (!m) return
       e.preventDefault()
       e.stopPropagation()
@@ -277,6 +294,11 @@ export default function App() {
     },
     [openDoc],
   )
+
+  // 起動時に使える AI を探しておく（ADR 0023）
+  useEffect(() => {
+    void invoke<FoundAi[]>('ai_detect').then(setAiFound, () => {})
+  }, [])
 
   // 起動：前に開いていたワークスペースと文書（なければ既定の文書のフォルダ）を開く（1回だけ）
   const started = useRef(false)
@@ -384,16 +406,37 @@ export default function App() {
     return { err: extraErrors[`prove:${id}`], done: !!p?.done, premises: p?.premises ?? [] }
   }
 
-  /** 誤訳を確かめる（ADR 0017）：Claude Code（`claude -p`）に /check-formal と同じ手順で確かめさせる */
-  const checkFormal = async () => {
+  const setAiSettings = (s: AiSettings) => {
+    setAiSettingsState(s)
+    remember('ai', JSON.stringify(s))
+  }
+  const detectAi = async () => {
+    setAiDetecting(true)
+    try {
+      setAiFound(await invoke('ai_detect'))
+    } catch (e) {
+      setStatus(`エラー：${String(e)}`)
+    } finally {
+      setAiDetecting(false)
+    }
+  }
+  const ais = aiEntries(aiFound, aiSettings)
+
+  /** 誤訳を確かめる（ADR 0017・0023）：AI に /check-formal と同じ手順で確かめさせる。ai を省くと優先順位の最初 */
+  const checkFormal = async (ai?: AiEntry) => {
     const p = path.current
     if (!p) return
+    const use = ai ?? firstAi(ais)
+    if (!use) {
+      setAiPanel(true)
+      return setStatus('使える AI がない。AI の設定で確かめる')
+    }
     clearTimeout(timer.current)
     await sync() // 書きかけを正本に書いてから
-    const title = `誤訳の確認：${baseName(p)}`
-    setReport({ title, text: 'Claude Code が確かめている…（1〜数分かかる）', busy: true })
+    const title = `誤訳の確認：${baseName(p)}（${use.name}）`
+    setReport({ title, text: `${use.name} が確かめている…（1〜数分かかる）`, busy: true })
     try {
-      const text: string = await invoke('check_formal', { path: p })
+      const text: string = await invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, task: 'check_formal', path: p })
       setReport((r) => r && { title, text, busy: false })
     } catch (e) {
       setReport((r) => r && { title, text: `エラー：${String(e)}`, busy: false })
@@ -414,8 +457,35 @@ export default function App() {
     {
       id: 'formal.check',
       title: '誤訳を確かめる（AI）',
+      detail: firstAi(ais)?.name,
       disabled: path.current ? undefined : '文書を開いていない',
       run: () => void checkFormal(),
+    },
+    {
+      id: 'formal.checkWith',
+      title: '誤訳を確かめる（AI を選ぶ）…',
+      disabled: path.current ? undefined : '文書を開いていない',
+      run: () => {
+        setPick({
+          placeholder: 'どの AI で確かめるか',
+          items: ais.map((a) => ({
+            key: a.id,
+            title: a.name,
+            detail: a.detail,
+            disabled: a.available ? undefined : '見つからない',
+            run: () => void checkFormal(a),
+          })),
+        })
+        setPalette('pick')
+      },
+    },
+    {
+      id: 'ai.settings',
+      title: 'AI の設定（使う AI と優先順位）…',
+      run: () => {
+        setAiPanel(true)
+        void detectAi()
+      },
     },
     {
       id: 'sentence.claim',
@@ -444,8 +514,22 @@ export default function App() {
           mode={palette}
           commands={commands}
           docs={docItems}
+          pick={pick}
           onClose={() => {
             setPalette(null)
+            backToEditor()
+          }}
+        />
+      )}
+      {aiPanel && (
+        <AiPanel
+          entries={ais}
+          settings={aiSettings}
+          detecting={aiDetecting}
+          onChange={setAiSettings}
+          onDetect={() => void detectAi()}
+          onClose={() => {
+            setAiPanel(false)
             backToEditor()
           }}
         />
