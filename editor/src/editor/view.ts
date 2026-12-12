@@ -1,0 +1,220 @@
+// 出現（項目）とモデルの対応：カーソルのある出現、モデルからの描き直し、打った本文のモデルへの写し。
+// 1つの項目が1つの出現。同じ文は何か所にも出る（展開するのは最初の1か所だけ）。
+import type { Editor, JSONContent } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
+import type { Node as PMNode } from '@tiptap/pm/model'
+import { parsePieces, piecesToText, type Outline, type Piece } from '../model.ts'
+import type { Occ, Rel } from '../layout.ts'
+import { get, update } from '../ops.ts'
+import { store, type Hint } from '../store.ts'
+import { relOf } from './schema.ts'
+
+// ---- 出現とモデルの対応 ----
+
+/** カーソルのある出現 */
+export interface Current {
+  pos: number
+  node: PMNode
+  key: string
+  id: string
+  parent: string | null
+  rel: Rel
+  /** 段落の中のカーソルの位置 */
+  offset: number
+  /** 同じ箇条書きの中での番号 */
+  index: number
+}
+
+export function currentOcc(editor: Editor): Current | null {
+  const $from = editor.state.selection.$from
+  for (let d = $from.depth; d > 0; d--) {
+    const node = $from.node(d)
+    if (node.type.name === 'listItem') {
+      const inPara = $from.parent.type.name === 'paragraph' && $from.depth === d + 1
+      return {
+        pos: $from.before(d),
+        node,
+        key: node.attrs.key,
+        id: node.attrs.id,
+        parent: node.attrs.parent ?? null,
+        rel: relOf(node.attrs),
+        offset: inPara ? $from.parentOffset : 0,
+        index: $from.index(d - 1),
+      }
+    }
+  }
+  return null
+}
+
+/** 表示の順のすべての出現（項目の位置つき） */
+export function rows(doc: PMNode): { pos: number; node: PMNode }[] {
+  const out: { pos: number; node: PMNode }[] = []
+  doc.descendants((n, pos) => {
+    if (n.type.name === 'listItem') out.push({ pos, node: n })
+    return true
+  })
+  return out
+}
+
+/** 段落の本文（リンクは `[[ID|表示名]]`） */
+export function paragraphText(p: PMNode | null | undefined): string {
+  if (!p) return ''
+  const pieces: Piece[] = []
+  p.forEach((c) => {
+    if (c.isText) pieces.push({ kind: 'str', text: c.text ?? '' })
+    else if (c.type.name === 'leanLink') pieces.push({ kind: 'link', target: c.attrs.target, alias: c.attrs.alias ?? null })
+    else if (c.type.name === 'hardBreak') pieces.push({ kind: 'str', text: ' ' })
+  })
+  return piecesToText(pieces)
+}
+
+/** リンクの表示（リンク先の本文。リンクは1段だけ展開する） */
+export function labelOf(o: Outline, id: string): string | undefined {
+  const t = get(o, id)?.text
+  return t === undefined ? undefined : parsePieces(t).map((p) => (p.kind === 'str' ? p.text : p.alias ?? '…')).join('')
+}
+
+export function inlineFromText(o: Outline, text: string): JSONContent[] {
+  return parsePieces(text).map((p) =>
+    p.kind === 'str'
+      ? { type: 'text', text: p.text }
+      : { type: 'leanLink', attrs: { target: p.target, alias: p.alias, label: labelOf(o, p.target) ?? '' } },
+  )
+}
+
+function occToJSON(o: Outline, occ: Occ): JSONContent {
+  const s = get(o, occ.id)!
+  return {
+    type: 'listItem',
+    attrs: {
+      key: occ.key,
+      id: occ.id,
+      parent: occ.parent,
+      rel: occ.rel.kind,
+      group: occ.rel.kind === 'premise' ? occ.rel.group : null,
+      gstart: !!occ.gstart,
+      gend: !!occ.gend,
+      gkey: occ.gkey ?? null,
+      collapsed: occ.hasChildren && !occ.expanded,
+      opened: !!occ.opened,
+      claimed: s.claimed,
+      formal: !!s.formal?.trim(),
+    },
+    content: [
+      { type: 'paragraph', content: s.text ? inlineFromText(o, s.text) : [] },
+      ...(occ.children.length ? [{ type: 'bulletList', content: occ.children.map((c) => occToJSON(o, c)) }] : []),
+    ],
+  }
+}
+
+/** 今のカーソルの場所（描き直した後に戻すため） */
+export function hintHere(editor: Editor): Hint | undefined {
+  const c = currentOcc(editor)
+  return c ? { key: c.key, id: c.id, parent: c.parent, offset: c.offset } : undefined
+}
+
+/** hint の場所（文書の中の位置） */
+function posOf(doc: PMNode, h: Hint): number | undefined {
+  const all = rows(doc)
+  const hit =
+    all.find((r) => h.key && r.node.attrs.key === h.key) ??
+    all.find((r) => r.node.attrs.id === h.id && h.parent !== undefined && r.node.attrs.parent === h.parent) ??
+    all.find((r) => r.node.attrs.id === h.id)
+  if (!hit) return undefined
+  const para = hit.node.firstChild!
+  return hit.pos + 2 + (h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size))
+}
+
+/** モデルから描き直し、カーソルを hint の場所に置く */
+export function render(editor: Editor, hint?: Hint) {
+  const o = store.outline
+  const h = hint ?? hintHere(editor)
+  const roots = store.layout.roots
+  const content: JSONContent = {
+    type: 'doc',
+    content: [
+      {
+        type: 'bulletList',
+        content: roots.length
+          ? roots.map((r) => occToJSON(o, r))
+          : [{ type: 'listItem', attrs: { key: '', id: null }, content: [{ type: 'paragraph' }] }],
+      },
+    ],
+  }
+  store.rendering = true
+  try {
+    editor.commands.setContent(content, { emitUpdate: false })
+    const at = h && posOf(editor.state.doc, h)
+    if (at !== undefined && h) {
+      const head = (h.to && posOf(editor.state.doc, h.to)) ?? at
+      const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, head))
+      editor.view.dispatch(tr.setMeta('leanings', true).scrollIntoView())
+    }
+  } finally {
+    store.rendering = false
+  }
+}
+
+/**
+ * エディタで打った本文をモデルへ写す。同じ文の他の出現と、その文へのリンクの表示も合わせる。
+ * 日本語の変換中は他の出現を書き換えない（変換が終わった後の入力で合わせる）
+ */
+export function pullTexts(editor: Editor) {
+  if (store.rendering) return
+  const changed = new Map<string, string>()
+  const here = currentOcc(editor)
+  // カーソルのある出現を優先する（同じ文のほかの出現は古いままのことがある）
+  const all = rows(editor.state.doc).sort((a, b) => (a.node.attrs.key === here?.key ? -1 : b.node.attrs.key === here?.key ? 1 : 0))
+  for (const r of all) {
+    const id = r.node.attrs.id as string | null
+    if (!id || changed.has(id)) continue
+    const t = paragraphText(r.node.firstChild)
+    const s = get(store.outline, id)
+    if (s && s.text !== t) changed.set(id, t)
+  }
+  if (changed.size) {
+    let o = store.outline
+    for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
+    store.commit(o, { typing: true })
+  }
+  if (!editor.view.composing) syncOccurrences(editor)
+}
+
+/** 同じ文の出現どうしと、リンクの表示を、モデルに合わせる */
+function syncOccurrences(editor: Editor) {
+  const o = store.outline
+  const tr = editor.state.tr
+  const here = currentOcc(editor)?.key
+  for (const r of rows(editor.state.doc)) {
+    const id = r.node.attrs.id as string | null
+    if (!id || r.node.attrs.key === here) continue
+    const s = get(o, id)
+    const para = r.node.firstChild!
+    if (s && paragraphText(para) !== s.text) {
+      const from = tr.mapping.map(r.pos + 2)
+      const to = tr.mapping.map(r.pos + 2 + para.content.size)
+      const nodes = inlineFromText(o, s.text).map((j) => editor.schema.nodeFromJSON(j))
+      tr.replaceWith(from, to, nodes)
+    }
+  }
+  tr.doc.descendants((n, pos) => {
+    if (n.type.name === 'leanLink') {
+      const l = labelOf(o, n.attrs.target)
+      if (l !== undefined && l !== n.attrs.label) tr.setNodeMarkup(pos, undefined, { ...n.attrs, label: l })
+    }
+    return true
+  })
+  if (tr.docChanged) editor.view.dispatch(tr.setMeta('leanings', true))
+}
+
+export type Row = { pos: number; node: PMNode }
+
+export const idOf = (r: Row) => r.node.attrs.id as string
+export const parentOf = (r: Row) => (r.node.attrs.parent as string | null) ?? null
+
+/** 位置 pos のある行 */
+export function rowAt(doc: PMNode, pos: number): Row | null {
+  const $p = doc.resolve(pos)
+  for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'listItem') return { pos: $p.before(d), node: $p.node(d) }
+  return null
+}

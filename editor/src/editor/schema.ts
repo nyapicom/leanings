@@ -1,0 +1,83 @@
+// 文書の形（ProseMirror のスキーマ）：箇条書き1つの中に文の出現（項目）が並び、本文にリンクが入る。
+import { ListItem } from '@tiptap/extension-list'
+import { Node, mergeAttributes } from '@tiptap/core'
+import type { Rel } from '../layout.ts'
+
+/** 文書の一番上は箇条書き1つだけ */
+export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
+
+const dataAttr = (name: string, def: unknown = null) => ({
+  default: def,
+  parseHTML: (el: HTMLElement) => {
+    const v = el.getAttribute(`data-${name}`)
+    if (v === null) return def
+    if (typeof def === 'boolean') return v === 'true'
+    if (name === 'group') return Number(v)
+    return v
+  },
+  renderHTML: (a: Record<string, unknown>) =>
+    a[name] === null || a[name] === false || a[name] === undefined ? {} : { [`data-${name}`]: String(a[name]) },
+})
+
+/** 文の出現。属性は描き直すたびに配置から決まる（CSS の記号にも使う） */
+export const SentenceItem = ListItem.extend({
+  addAttributes() {
+    return {
+      key: dataAttr('key'),
+      id: dataAttr('id'),
+      parent: dataAttr('parent'),
+      /** root・premise・∋・+・• */
+      rel: dataAttr('rel', 'root'),
+      group: dataAttr('group'),
+      gstart: dataAttr('gstart', false),
+      gend: dataAttr('gend', false),
+      gkey: dataAttr('gkey'),
+      /** 2回目以降の出現で、子を畳んでいる */
+      collapsed: dataAttr('collapsed', false),
+      /** 2回目以降の出現を、その場で開いている */
+      opened: dataAttr('opened', false),
+      claimed: dataAttr('claimed', false),
+      formal: dataAttr('formal', false),
+    }
+  },
+  // 構造の操作は SentenceKeys が受け持つ
+  addKeyboardShortcuts() {
+    return {}
+  },
+})
+
+/** 文中のリンク `[[ID|表示名]]`。表示は表示名、なければリンク先の文の本文 */
+export const LeanLink = Node.create({
+  name: 'leanLink',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      target: { default: null, parseHTML: (el) => el.getAttribute('data-link') },
+      alias: { default: null, rendered: false },
+      label: { default: '', rendered: false },
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-link]' }]
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-link': node.attrs.target, class: 'lean-link' }),
+      node.attrs.alias || node.attrs.label || node.attrs.target,
+    ]
+  },
+  renderText({ node }) {
+    return node.attrs.alias || node.attrs.label || ''
+  },
+})
+
+export function relOf(attrs: Record<string, unknown>): Rel {
+  const r = attrs.rel as string
+  if (r === 'premise') return { kind: 'premise', group: Number(attrs.group ?? 0) }
+  if (r === '∋' || r === '+' || r === '•') return { kind: r }
+  return { kind: 'root' }
+}

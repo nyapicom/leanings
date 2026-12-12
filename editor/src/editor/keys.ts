@@ -1,0 +1,135 @@
+// キーと入力の受け口：構造の操作のキー、構造を変える変更の拒否、貼り付け、変換（日本語入力・音声入力）。
+import { Extension } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Slice, type Node as PMNode } from '@tiptap/pm/model'
+import { update } from '../ops.ts'
+import { store } from '../store.ts'
+import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
+import { crossing, selectedTops } from './selection.ts'
+import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, splitStray } from './structure.ts'
+import { clip, dropCut, pasteClip } from './clipboard.ts'
+import { afterComposing, compositionEvents } from './compose.ts'
+
+export const SentenceKeys = Extension.create({
+  name: 'sentenceKeys',
+  priority: 1000, // ListKeymap・ListItem より先に
+  addKeyboardShortcuts() {
+    const ed = () => this.editor
+    return {
+      Enter: () => enter(ed()),
+      Backspace: () => backspace(ed()),
+      // 項目をまたいでつなげない
+      Delete: () => {
+        if (crossing(ed().state)) return deleteRows(ed())
+        if (!ed().state.selection.empty) return false
+        const c = currentOcc(ed())
+        return !!c && c.offset === c.node.firstChild!.content.size
+      },
+      Tab: () => indent(ed()),
+      'Shift-Tab': () => outdent(ed()),
+      // VS Code と同じく ⌥↑・⌥↓ で行を上下に動かす
+      'Alt-ArrowUp': () => moveRows(ed(), -1),
+      'Alt-ArrowDown': () => moveRows(ed(), 1),
+      // Obsidian・VS Code と同じく ⌘] で字下げ、⌘[ で字上げ
+      'Mod-]': () => indent(ed()),
+      'Mod-[': () => outdent(ed()),
+      // Workflowy・Logseq と同じく ⌘↓ で開き、⌘↑ で畳む（2回目以降の出現。ほかの行ではいつもの動き）
+      'Mod-ArrowDown': () => fold(ed(), true),
+      'Mod-ArrowUp': () => fold(ed(), false),
+      'Mod-x': () => clip(ed(), 'move'),
+      'Mod-c': () => clip(ed(), 'ref'),
+      // ⌘Enter で「主張」を切り替える
+      'Mod-Enter': () => {
+        pullTexts(ed())
+        const c = currentOcc(ed())
+        if (!c) return false
+        store.commit(update(store.outline, c.id, (s) => void (s.claimed = !s.claimed)), { hint: hintHere(ed()) })
+        return true
+      },
+      'Mod-z': () => {
+        pullTexts(ed())
+        store.undo(hintHere(ed()))
+        return true
+      },
+      'Shift-Mod-z': () => {
+        store.redo(hintHere(ed()))
+        return true
+      },
+      'Mod-y': () => {
+        store.redo(hintHere(ed()))
+        return true
+      },
+    }
+  },
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    const keysOf = (doc: PMNode) => rows(doc).map((r) => r.node.attrs.key).join('\n')
+    return [
+      new Plugin({
+        key: new PluginKey('sentenceGuard'),
+        // 止められずに段落が足されたときは、ここで文を分ける
+        view: () => ({
+          update: (view) => {
+            let stray = false
+            view.state.doc.descendants((n) => {
+              if (n.type.name === 'listItem' && n.childCount > 1 && n.child(1).type.name === 'paragraph') stray = true
+              return !stray
+            })
+            if (stray) setTimeout(() => afterComposing(editor, () => splitStray(editor)), 0)
+          },
+        }),
+        // 描き直し以外で、項目の並び（構造）を変える変更は受け付けない
+        filterTransaction: (tr) => {
+          if (!tr.docChanged || store.rendering || tr.getMeta('leanings')) return true
+          return keysOf(tr.before) === keysOf(tr.doc)
+        },
+        props: {
+          // 項目をまたいで選んでいるときは、操作の対象になる行（子孫ごと）を塗る
+          decorations: (state) => {
+            const ts = selectedTops(state)
+            if (!ts.length) return null
+            return DecorationSet.create(
+              state.doc,
+              ts.map((r) => Decoration.node(r.pos, r.pos + r.node.nodeSize, { class: 'row-selected' })),
+            )
+          },
+          handlePaste: (view, event, slice) => {
+            const text = event.clipboardData?.getData('text/plain') ?? ''
+            if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)
+            if (text.includes('\n')) {
+              view.dispatch(view.state.tr.insertText(text.replace(/\s*\n\s*/g, ' ')))
+              return true
+            }
+            // 文の中から写した文字（項目ごと写した形で届く）は、中身（文字とリンク）だけを入れる。
+            // そのまま貼ると、空の行では項目ごと置き換わり、構造の変更として止められていた
+            const blocks: PMNode[] = []
+            slice.content.descendants((n) => (n.isTextblock ? (blocks.push(n), false) : true))
+            if (blocks.length === 1) {
+              view.dispatch(view.state.tr.replaceSelection(new Slice(blocks[0].content, 0, 0)).scrollIntoView())
+              return true
+            }
+            return false
+          },
+          handleDrop: () => true,
+          handleDOMEvents: {
+            // 文の中の文字の切り取り・コピー：切り取ったまま置いていない文は消す（VS Code・Obsidian と同じ。⌘Z で戻る）
+            copy: () => (setTimeout(() => dropCut(editor), 0), false),
+            cut: () => (setTimeout(() => dropCut(editor), 0), false),
+            // 変換中（音声入力など）の return はキーとして届かず、WebKit が段落を足そうとする。止めて Enter にする
+            beforeinput: (view, event) => {
+              const e = event as InputEvent
+              if (e.inputType !== 'insertParagraph' && e.inputType !== 'insertLineBreak') return false
+              if (!e.cancelable) return false // 足された段落は view の update で分ける
+              e.preventDefault()
+              setTimeout(() => afterComposing(editor, () => splitStray(editor) || enter(editor)), 0)
+              return true
+            },
+            // 変換（日本語入力・音声入力）の始まりと終わり
+            ...compositionEvents(editor),
+          },
+        },
+      }),
+    ]
+  },
+})

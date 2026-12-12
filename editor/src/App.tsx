@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { EditorContent, useEditor, type Editor } from '@tiptap/react'
-import StarterKit from '@tiptap/starter-kit'
+import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
@@ -15,28 +14,10 @@ import { Result, type EditRow, type ResultState } from './Result.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
 import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, editShow, emptyOld, linkedGroups, mergeCommands, parentsOfEdit, realizeIds, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, unchanged, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
 import { displayText } from './model.ts'
-import { Search, searchHits, searchKey } from './search.ts'
+import { searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
-import {
-  Doc,
-  LeanLink,
-  LinkSuggest,
-  Proved,
-  FoldMarks,
-  SentenceItem,
-  SentenceKeys,
-  Status,
-  currentOcc,
-  targetSentenceIds,
-  hintHere,
-  labelOf,
-  provedKey,
-  pullTexts,
-  render,
-  statusKey,
-  whenNotComposing,
-} from './editor.ts'
+import { currentOcc, extensions, hintHere, initialContent, labelOf, provedKey, pullTexts, render, statusKey, targetSentenceIds, whenNotComposing } from './editor/index.ts'
 
 const DEBOUNCE_MS = 400
 /** 書き換え案が Lean で通らないとき、エラーを渡して AI にやり直させる回数（ADR 0028） */
@@ -48,39 +29,6 @@ const relLabels: Record<'premise' | ItemKind, string> = {
   '+': '+ 裏付け（親を支えるが導かない）',
   '∋': '∋ 例示（子は親（概念）の一例）',
   '•': '• その他（補足・説明など）',
-}
-
-/**
- * エディタの設定は描き直しのたびに同じオブジェクトを渡す。TipTap の useEditor は、設定が前と違うと
- * 描き直しのたびに view.updateState を呼び、日本語の変換中だと WKWebView で文字が二重に入る
- */
-const extensions = [
-  StarterKit.configure({
-    document: false,
-    listItem: false,
-    link: false,
-    codeBlock: false,
-    heading: false,
-    blockquote: false,
-    horizontalRule: false,
-    orderedList: false,
-    undoRedo: false, // 取り消しは文書のモデルで行う（store.ts）
-    listKeymap: false,
-    dropcursor: false,
-  }),
-  Doc,
-  SentenceItem,
-  LeanLink,
-  LinkSuggest,
-  Status,
-  Proved,
-  FoldMarks,
-  SentenceKeys,
-  Search,
-]
-const initialContent = {
-  type: 'doc',
-  content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [{ type: 'paragraph' }] }] }],
 }
 
 export default function App() {
