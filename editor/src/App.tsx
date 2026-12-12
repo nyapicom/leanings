@@ -4,7 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
-import { outlineFromLean, outlineToLean, proofKey, sameGroup, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
+import { establishedOf, outlineFromLean, outlineToLean, proofKey, sameGroup, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
@@ -136,7 +136,9 @@ export default function App() {
       )
       whenNotComposing(editor, () => {
         store.setDerived(derivedOf(doc))
-        editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done))
+        editor.view.dispatch(
+          editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, { done, established: [...establishedOf(doc)] }),
+        )
       })
     },
     [editor],
@@ -348,6 +350,11 @@ export default function App() {
     const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
     return { err, done: (!!p?.done && !err) || !!d }
   }
+  /** 前提のうち、確立していない文（ADR 0020） */
+  const unestablished = (premises: string[]) => {
+    const est = lastDoc.current ? establishedOf(lastDoc.current) : new Set<string>()
+    return premises.filter((p) => !est.has(p))
+  }
   /** 証明（ADR 0019）の状態 */
   const proveStatus = (id: string) => {
     const p = lastDoc.current?.sentences.find((s) => s.id === id)?.proofs?.find((p) => p.derived)
@@ -436,6 +443,11 @@ export default function App() {
                               証明済み。{ps.premises.length ? `使った前提：${ps.premises.map(label).join('、')}` : '前提なしで成り立つ'}
                             </div>
                           )}
+                          {sel.proof?.trim() && !ps.err && ps.done && unestablished(ps.premises).length > 0 && (
+                            <div className="muted">
+                              条件付き（前提がまだ確立していない：{unestablished(ps.premises).map(label).join('、')}）
+                            </div>
+                          )}
                         </>
                       )
                     })()
@@ -489,7 +501,13 @@ export default function App() {
                         <div className="group-head">
                           <span>組 {gi + 1}</span>
                           <span className={st.done ? 'proved' : 'muted'}>
-                            {st.done ? '証明済み' : proofText.trim() ? '証明を書きかけ' : '引き受け（⇐）'}
+                            {st.done
+                              ? unestablished(g).length
+                                ? '証明済み（条件付き）'
+                                : '証明済み'
+                              : proofText.trim()
+                                ? '証明を書きかけ'
+                                : '引き受け（⇐）'}
                           </span>
                         </div>
                         {g.map((f) => (

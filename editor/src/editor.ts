@@ -1036,26 +1036,40 @@ export const Status = Extension.create({
   },
 })
 
-/** 証明済みの前提の組（`<結論>|<proofKey>`）。括弧を緑にする（ADR 0011） */
-export const provedKey = new PluginKey<string[]>('proved')
+/**
+ * 証明の状態（ADR 0011・0020）。done：証明済みの組（`<結論>|<proofKey>`）、established：確立した文の ID。
+ * 証明済みの組は括弧を緑に、前提に確立していない文があれば括弧を点線に（条件付き）。確立した文は ✓ を緑に。
+ */
+export type ProvedState = { done: string[]; established: string[] }
+export const provedKey = new PluginKey<ProvedState>('proved')
 
 export const Proved = Extension.create({
   name: 'proved',
   addProseMirrorPlugins() {
     return [
-      new Plugin<string[]>({
+      new Plugin<ProvedState>({
         key: provedKey,
         state: {
-          init: () => [],
+          init: () => ({ done: [], established: [] }),
           apply: (tr, v) => tr.getMeta(provedKey) ?? v,
         },
         props: {
           decorations(state) {
-            const done = new Set(provedKey.getState(state) ?? [])
+            const st = provedKey.getState(state)
+            const done = new Set(st?.done ?? [])
+            const est = new Set(st?.established ?? [])
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
-              if (n.type.name === 'listItem' && n.attrs.gkey && done.has(n.attrs.gkey))
-                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'proved' }))
+              if (n.type.name !== 'listItem') return true
+              const cls: string[] = []
+              const gkey: string | null = n.attrs.gkey
+              if (gkey && done.has(gkey)) {
+                cls.push('proved')
+                const premises = gkey.slice(gkey.indexOf('|') + 1).split(' ').filter(Boolean)
+                if (!premises.every((p) => est.has(p))) cls.push('conditional')
+              }
+              if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
+              if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
               return true
             })
             return DecorationSet.create(state.doc, decos)

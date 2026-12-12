@@ -73,6 +73,8 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 証明済みの組（ADR 0011） */
 .editor li.proved::after { border-color: var(--proof) !important; }
 .editor li.proved::before { color: var(--proof); }
+/* 前提に確立していない文がある組は点線（条件付き。ADR 0020） */
+.editor li.proved.conditional::after { border-left-style: dashed; border-top-style: dashed; border-bottom-style: dashed; }
 /* 2回目以降の出現：子を畳んでいる（ADR 0010） */
 /* 行末の ⋯（押すとその場で開く）・開いた出現の ▴（押すと畳む）は editor.ts の FoldMarks が出す */
 .fold-mark { color: var(--muted); cursor: pointer; user-select: none; }
@@ -85,7 +87,9 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 記号は段落の左の余白に絶対位置で置く。行の中（inline-block）に置くと、WKWebView で空の文に上下キーで移れない */
 .editor li > p { position: relative; padding-left: 1.02em; }
 .editor li > p::before { content: "○"; position: absolute; left: 0; top: 0; line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
-.editor li[data-formal] > p::before { content: "✓"; color: var(--proof); }
+.editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
+/* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
+.editor li.established > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  establishedOf,
   groupOf,
   groupsAdd,
   groupsRemove,
@@ -189,4 +190,27 @@ sentence s_a := by
   assert.deepEqual(o.sentences[0].proofs, {})
   assert.deepEqual(o.rawAfter, {})
   assert.equal(outlineToLean(o), src)
+})
+
+const pj = (id: string, ...proofs: [string[], boolean][]) => ({
+  id,
+  proofs: proofs.map(([premises, done]) => ({ premises, text: '', done })),
+})
+
+test('establishedOf：前提がすべて確立した証明だけが確立させる（ADR 0020）', () => {
+  const doc = {
+    sentences: [
+      pj('a', [[], true]),
+      pj('b'),
+      pj('c', [['a'], true]),
+      pj('d', [['a', 'b'], true]),
+      pj('e', [['c'], false]),
+      pj('f', [['d'], true], [['c'], true]),
+    ],
+  }
+  assert.deepEqual([...establishedOf(doc)].sort(), ['a', 'c', 'f'])
+})
+
+test('establishedOf：循環だけでは確立しない', () => {
+  assert.equal(establishedOf({ sentences: [pj('x', [['y'], true]), pj('y', [['x'], true])] }).size, 0)
 })

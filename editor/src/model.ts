@@ -292,3 +292,21 @@ export function displayText(text: string, labelOf: (id: string) => string | unde
     .map((p) => (p.kind === 'str' ? p.text : p.alias ?? labelOf(p.target) ?? p.target))
     .join('')
 }
+
+/**
+ * 確立した文（ADR 0020）：証明済みの組（書いた組 `⇐ … :=` か、証明が使った前提）のうち、
+ * 前提がすべて確立したものがある文。前提なしの証明はそれだけで確立。循環だけで支え合う文は確立しない（最小の不動点）。
+ */
+export function establishedOf(doc: { sentences: Pick<SentenceJson, 'id' | 'proofs'>[] }): Set<string> {
+  const done = doc.sentences.map((s) => ({ id: s.id, groups: (s.proofs ?? []).filter((p) => p.done).map((p) => p.premises) }))
+  const est = new Set<string>()
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const s of done)
+      if (!est.has(s.id) && s.groups.some((g) => g.every((p) => est.has(p)))) {
+        est.add(s.id)
+        changed = true
+      }
+  }
+  return est
+}
