@@ -5,6 +5,8 @@
 /** 前提以外の子の種類：∋ 例示、+ 裏付け、• その他 */
 export type ItemKind = '∋' | '+' | '•'
 export const itemKinds: ItemKind[] = ['∋', '+', '•']
+/** 子の種類の呼び方（ADR 0006・0007） */
+export const itemKindNames: Record<ItemKind, string> = { '∋': '例', '+': '裏付け', '•': 'その他' }
 
 export interface Item {
   kind: ItemKind

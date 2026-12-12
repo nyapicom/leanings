@@ -1,0 +1,297 @@
+// AI の書き換え案（ADR 0026・0027・0030・0031）：答えから案を読み、文書に重ね、Lean のエラーを案に結びつける。
+// 案は本文（と足す関係）・形式化（≝）・証明（:=）・組の証明（⇐ … :=）。
+import { dedent, displayText, emptySentence, itemKindNames, newId, proofKey, sameGroup, type Item, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { get, update } from './ops.ts'
+
+/**
+ * 書き換えてよいもの（ADR 0030・0031）：text 本文・children 子（関係を足す・新しい文）・formal 形式化・proof 証明（組の証明も）
+ */
+export type EditScope = 'text' | 'children' | 'formal' | 'proof'
+export const allScopes: EditScope[] = ['text', 'children', 'formal', 'proof']
+
+/** 新しい文の仮の ID（`new_1` など）に使える形 */
+const idRe = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** 形式化・証明の本文をそろえる：2行目からの字下げと行末の空白を外す（文書も字下げを外して持つ。model.ts の dedent） */
+function normalizeBody(t: string): string {
+  return dedent(t.trim()).replace(/[ \t]+$/gm, '')
+}
+
+/** 書き換え案：形式化（≝）・証明（:=）・組の証明（⇐ … :=） */
+export type Edit =
+  /** 本文（ADR 0030）。claimed・froms・items は足す関係（ADR 0031）。文書にない ID なら新しい文 */
+  | { kind: 'text'; id: string; text: string; claimed?: boolean; froms?: string[][]; items?: Item[] }
+  | { kind: 'formal'; id: string; text: string }
+  | { kind: 'proof'; id: string; text: string }
+  | { kind: 'groupProof'; id: string; group: string[]; text: string }
+
+export function editKey(e: Edit): string {
+  return e.kind === 'groupProof' ? `groupProof:${e.id}|${proofKey(e.group)}` : `${e.kind}:${e.id}`
+}
+
+/** 案の見出し */
+export function editLabel(e: Edit, o?: Outline): string {
+  if (e.kind === 'text') {
+    const cur = o && get(o, e.id)
+    if (o && !cur) return '新しい文'
+    if (!hasRelations(e)) return '本文'
+    return cur && cur.text === e.text ? '子を足す' : '本文と子'
+  }
+  return e.kind === 'formal' ? '形式化' : e.kind === 'proof' ? '証明' : `組の証明 ⇐ ${e.group.join(' ')}`
+}
+
+/** Lean の文字列リテラルの中身を戻す */
+function unescapeLean(s: string): string {
+  return s.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+}
+
+const relSyms = ['⊢', '⇐', '∋', '+', '•']
+
+/** 本文の後ろの関係（`⊢`・`⇐ …`・`∋ ID`・`+ ID`・`• ID`）を読む。読めなければ null */
+export function parseRelations(rest: string): { claimed: boolean; froms: string[][]; items: Item[] } | null {
+  const toks = rest.replace(/--.*$/gm, '').split(/\s+/).filter(Boolean)
+  const out = { claimed: false, froms: [] as string[][], items: [] as Item[] }
+  for (let i = 0; i < toks.length; ) {
+    const t = toks[i]
+    if (t === '⊢') {
+      out.claimed = true
+      i++
+    } else if (t === '⇐') {
+      const g: string[] = []
+      for (i++; i < toks.length && !relSyms.includes(toks[i]); ) g.push(toks[i++])
+      if (g.length) out.froms.push(g)
+    } else if ((t === '∋' || t === '+' || t === '•') && toks[i + 1] && !relSyms.includes(toks[i + 1])) {
+      out.items.push({ kind: t as ItemKind, id: toks[i + 1] })
+      i += 2
+    } else return null
+  }
+  return out
+}
+
+function hasRelations(e: Edit): boolean {
+  return e.kind === 'text' && (!!e.claimed || !!e.froms?.length || !!e.items?.length)
+}
+
+/** 案の種類が、書き換えてよいもののうちか */
+function inScope(e: Edit, scopes: EditScope[]): boolean {
+  return scopes.includes(e.kind === 'text' ? 'text' : e.kind === 'formal' ? 'formal' : 'proof')
+}
+
+/**
+ * AI の答えから書き換え案を取り出す（```leanings-edits、なければ ```lean のブロック）。同じものは後の案。
+ * scopes の外の案は捨てる
+ */
+export function parseEdits(answer: string, scopes: EditScope[] = allScopes): Edit[] {
+  const blocks = (tag: string) => [...answer.matchAll(new RegExp('```' + tag + '[ \\t]*\\r?\\n([\\s\\S]*?)```', 'g'))].map((m) => m[1])
+  let bs = blocks('leanings-edits')
+  if (!bs.length) bs = blocks('lean')
+  const out = new Map<string, Edit>()
+  for (const b of bs) {
+    // `sentence ` で始まる行ごとに区切る
+    for (const c of b.split(/\r?\n(?=sentence\s)/)) {
+      const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/)
+      const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
+      const p = c.match(/^\s*sentence\s+(\S+)\s*:=\s*([\s\S]*)$/)
+      const t = c.match(/^\s*sentence\s+(\S+)\s*"((?:[^"\\]|\\.)*)"([^]*)$/)
+      const rel = t ? parseRelations(t[3]) : null
+      let e: Edit | null = null
+      if (t && rel) {
+        e = { kind: 'text', id: t[1], text: unescapeLean(t[2]).trim() }
+        // 子を足してよいときだけ関係を読む（ADR 0031）
+        if (scopes.includes('children') && (rel.claimed || rel.froms.length || rel.items.length)) e = { ...e, ...rel }
+        if (!scopes.includes('text') && !scopes.includes('children')) e = null
+      }
+      else if (f && f[2].trim()) e = { kind: 'formal', id: f[1], text: normalizeBody(f[2]) }
+      else if (g && g[3].trim()) e = { kind: 'groupProof', id: g[1], group: g[2].split(/\s+/).filter(Boolean), text: normalizeBody(g[3]) }
+      else if (p && p[2].trim()) e = { kind: 'proof', id: p[1], text: normalizeBody(p[2]) }
+      if (e && (e.kind === 'text' || inScope(e, scopes))) out.set(editKey(e), e)
+    }
+  }
+  return [...out.values()]
+}
+
+/** 案が足す関係の先の ID */
+function relTargets(e: Edit): string[] {
+  return e.kind === 'text' ? [...(e.froms ?? []).flat(), ...(e.items ?? []).map((i) => i.id)] : []
+}
+
+/** 新しい文の ID（文書になく、ほかの案の関係から指されている本文の案）。ADR 0031 */
+export function newIds(o: Outline, edits: Edit[]): Set<string> {
+  const have = new Set(o.sentences.map((s) => s.id))
+  const pointed = new Set(edits.flatMap(relTargets))
+  return new Set(edits.filter((e) => e.kind === 'text' && !have.has(e.id) && idRe.test(e.id) && pointed.has(e.id)).map((e) => e.id))
+}
+
+/** 案を入れられない理由（入れられるなら undefined）。all は一緒に出た案（新しい文を知るため） */
+export function editProblem(o: Outline, e: Edit, all: Edit[] = [e]): string | undefined {
+  const fresh = newIds(o, all)
+  const known = (id: string) => !!get(o, id) || fresh.has(id)
+  const bad = relTargets(e).filter((id) => !known(id) || id === e.id)
+  if (bad.length) return `知らない文を指している：${bad.join(' ')}`
+  if (e.kind === 'text' && fresh.has(e.id)) return undefined
+  const s = get(o, e.id)
+  if (!s) return e.kind === 'text' && idRe.test(e.id) ? 'どの文からも指されていない新しい文' : '文書にない文'
+  if (e.kind === 'groupProof' && !s.froms.some((g) => sameGroup(g, e.group))) return 'その前提の組は文書にない'
+  return undefined
+}
+
+/** 今の形式化・証明（なければ null） */
+export function currentOf(o: Outline, e: Edit): string | null {
+  const s = get(o, e.id)
+  if (!s) return null
+  if (e.kind === 'text') return s.text || null
+  if (e.kind === 'formal') return s.formal?.trim() || null
+  if (e.kind === 'proof') return s.proof?.trim() || null
+  const g = s.froms.find((x) => sameGroup(x, e.group))
+  return (g && s.proofs[proofKey(g)]?.trim()) || null
+}
+
+/** 本文の案を今の文に重ねる：本文を替え、関係を足す（今ある関係は残す。今の組を含む組は置き換える） */
+function mergeLine(s: Sentence, e: Extract<Edit, { kind: 'text' }>): void {
+  s.text = e.text
+  if (e.claimed) s.claimed = true
+  for (const g of e.froms ?? []) {
+    if (s.froms.some((x) => sameGroup(x, g))) continue
+    const i = s.froms.findIndex((x) => x.every((id) => g.includes(id)))
+    if (i >= 0) {
+      const old = proofKey(s.froms[i])
+      s.froms = s.froms.map((x, j) => (j === i ? g : x))
+      const { [old]: _, ...rest } = s.proofs
+      s.proofs = rest
+    } else s.froms = [...s.froms, g]
+  }
+  for (const it of e.items ?? []) if (!s.items.some((x) => x.kind === it.kind && x.id === it.id)) s.items = [...s.items, it]
+}
+
+/** 案が今の形式化・証明と同じか（行末の空白と字下げの違いは見ない） */
+export function unchanged(o: Outline, e: Edit): boolean {
+  if (e.kind === 'text') {
+    const s = get(o, e.id)
+    if (!s) return false
+    const t = structuredClone(s)
+    mergeLine(t, e)
+    return JSON.stringify(t) === JSON.stringify(s)
+  }
+  const cur = currentOf(o, e)
+  return cur != null && normalizeBody(cur) === normalizeBody(e.text)
+}
+
+/** 書き換え案を入れた文書（入れられない案は飛ばす）。新しい文は文書の末尾に足す */
+export function applyEdits(o: Outline, edits: Edit[]): Outline {
+  const ok = edits.filter((e) => !editProblem(o, e, edits))
+  const fresh = newIds(o, ok)
+  const start: Outline = { ...o, sentences: [...o.sentences, ...ok.filter((e) => e.kind === 'text' && fresh.has(e.id)).map((e) => emptySentence(e.id))] }
+  return ok.reduce((acc, e) => {
+    return update(acc, e.id, (s) => {
+      if (e.kind === 'text') mergeLine(s, e)
+      else if (e.kind === 'formal') s.formal = e.text
+      else if (e.kind === 'proof') s.proof = e.text
+      else {
+        const g = s.froms.find((x) => sameGroup(x, e.group))!
+        s.proofs = { ...s.proofs, [proofKey(g)]: e.text }
+      }
+    })
+  }, start)
+}
+
+/** 新しい文の仮の ID を本当の ID に替える（ID・関係・本文のリンク・項の中の名前） */
+export function realizeIds(o: Outline, edits: Edit[], fresh: () => string = newId): Edit[] {
+  const map = new Map([...newIds(o, edits)].map((id) => [id, fresh()]))
+  if (!map.size) return edits
+  const r = (id: string) => map.get(id) ?? id
+  const words = (t: string) => t.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (w) => (w.startsWith('h_') && map.has(w.slice(2)) ? 'h_' + map.get(w.slice(2)) : r(w)))
+  return edits.map((e) => {
+    if (e.kind === 'text')
+      return {
+        ...e,
+        id: r(e.id),
+        text: e.text.replace(/\[\[([^\]|]+)(\|[^\]]*)?\]\]/g, (_, t: string, a?: string) => `[[${r(t)}${a ?? ''}]]`),
+        ...(e.froms && { froms: e.froms.map((g) => g.map(r)) }),
+        ...(e.items && { items: e.items.map((i) => ({ ...i, id: r(i.id) })) }),
+      }
+    if (e.kind === 'groupProof') return { ...e, id: r(e.id), group: e.group.map(r), text: words(e.text) }
+    return { ...e, id: r(e.id), text: words(e.text) }
+  })
+}
+
+/** 一緒に入れないといけない案のまとまり（新しい文と、それを指す案）。案の鍵 → まとまりの代表の鍵 */
+export function linkedGroups(o: Outline, edits: Edit[]): Map<string, string> {
+  const fresh = newIds(o, edits)
+  const parent = new Map(edits.map((e) => [editKey(e), editKey(e)]))
+  const find = (k: string): string => (parent.get(k) === k ? k : find(parent.get(k)!))
+  const byNew = new Map(edits.filter((e) => e.kind === 'text' && fresh.has(e.id)).map((e) => [e.id, editKey(e)]))
+  const links = (e: Edit) => (e.kind === 'text' ? [...e.text.matchAll(/\[\[([^\]|]+)/g)].map((m) => m[1]) : [])
+  for (const e of edits)
+    for (const t of [...relTargets(e), ...links(e)]) {
+      const k = byNew.get(t)
+      if (k) parent.set(find(k), find(editKey(e)))
+    }
+  return new Map(edits.map((e) => [editKey(e), find(editKey(e))]))
+}
+
+/** 今がないときの言い方 */
+export function emptyOld(o: Outline, e: Edit): string {
+  if (e.kind !== 'text') return e.kind === 'formal' ? '（未形式化）' : '（証明なし）'
+  return !!get(o, e.id) ? '（空）' : '（新しい文）'
+}
+
+/** 文（今ある文か、案の新しい文）の本文を「」でくくって見せる。max 文字で切る */
+function quote(o: Outline, all: Edit[], id: string, max: number): string {
+  const t = get(o, id)?.text ?? all.find((x) => x.kind === 'text' && x.id === id)?.text ?? id
+  const d = displayText(t, (x) => get(o, x)?.text ?? x)
+  return `「${d.length > max ? d.slice(0, max) + '…' : d}」`
+}
+
+/** 新しい文の親（案の中で指している文）を見せる形 */
+export function parentsOfEdit(o: Outline, all: Edit[], id: string): string {
+  const out: string[] = []
+  for (const e of all) {
+    if (e.kind !== 'text') continue
+    if (e.froms?.some((g) => g.includes(id))) out.push(`${quote(o, all, e.id, 30)} の前提`)
+    for (const i of e.items ?? []) if (i.id === id) out.push(`${quote(o, all, e.id, 30)} の${itemKindNames[i.kind]}`)
+  }
+  return out.join('・') || id
+}
+
+/** 案の新しい中身を見せる形（本文の案は、足す関係も1行ずつ） */
+export function editShow(o: Outline, e: Edit, all: Edit[]): string {
+  if (e.kind !== 'text') return e.text
+  const labelOf = (id: string) => quote(o, all, id, 40)
+  const cur = get(o, e.id)
+  const lines = [displayText(e.text, (x) => labelOf(x).slice(1, -1))]
+  if (e.claimed && !cur?.claimed) lines.push('⊢ 主張')
+  for (const g of e.froms ?? []) if (!cur?.froms.some((x) => sameGroup(x, g))) lines.push(`⇐ 前提の組：${g.map(labelOf).join(' ')}`)
+  for (const i of e.items ?? [])
+    if (!cur?.items.some((x) => x.kind === i.kind && x.id === i.id)) lines.push(`${i.kind} ${itemKindNames[i.kind]}：${labelOf(i.id)}`)
+  return lines.join('\n')
+}
+
+/** 案が Lean のエラーを受け持つ行の鍵（commandKeys の鍵） */
+export function editLineKeys(e: Edit): string[] {
+  return e.kind === 'text' ? [`sentence:${e.id}`] : e.kind === 'formal' ? [`formal:${e.id}`, `sentence:${e.id}`] : [`proof:${e.id}`]
+}
+
+/**
+ * ソースの行が属する文のコマンドの鍵：`formal:ID`（形式化）・`proof:ID`（証明）・`sentence:ID`（本文）。
+ * 文のコマンドの外なら `other`
+ */
+export function commandKeys(source: string): string[] {
+  let cur = 'other'
+  return source.split('\n').map((l) => {
+    const m = l.match(/^sentence\s+(\S+)\s*(≝|⇐|:=|")?/)
+    if (m) {
+      const kind = m[2] === '≝' ? 'formal' : m[2] === '"' ? 'sentence' : 'proof'
+      cur = `${kind}:${m[1]}`
+    } else if (/^\S/.test(l) && !/^\s*$/.test(l)) cur = 'other'
+    return cur
+  })
+}
+
+/** Lean のメッセージを、どの文のどこかを添えた1行にする（AI に渡す・画面に出す） */
+export function describeError(keys: string[], m: { line: number; message: string }): string {
+  const k = keys[m.line] ?? 'other'
+  const [kind, id] = k.split(':')
+  const where =
+    kind === 'formal' ? `${id} の形式化` : kind === 'proof' ? `${id} の証明` : kind === 'sentence' ? `${id} の本文の行` : `文の外（${m.line + 1} 行目）`
+  return `- ${where}：${m.message.replace(/\n/g, '\n  ')}`
+}

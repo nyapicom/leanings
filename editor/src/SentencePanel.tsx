@@ -1,0 +1,259 @@
+// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明。
+import type { Editor } from '@tiptap/react'
+import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { addRel, get, removeRel, update } from './ops.ts'
+import type { Rel } from './layout.ts'
+import { store } from './store.ts'
+import { hintHere, labelOf, pullTexts, type Current } from './editor/index.ts'
+
+/** 親との関係の選び方（ADR 0006〜0010） */
+const relLabels: Record<'premise' | ItemKind, string> = {
+  premise: '∵ 前提（親を導く）',
+  '+': '+ 裏付け（親を支えるが導かない）',
+  '∋': '∋ 例示（子は親（概念）の一例）',
+  '•': '• その他（補足・説明など）',
+}
+
+export function SentencePanel(props: {
+  editor: Editor
+  cur: Current
+  sel: Sentence
+  outline: Outline
+  /** 最後に Lean から受け取った結果 */
+  doc: DocJson | null
+  /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
+  extraErrors: Record<string, string>
+  /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
+  backToEditor: (el?: EventTarget | null) => void
+}) {
+  const { editor, cur, sel, outline: o, doc, extraErrors, backToEditor } = props
+  const label = (id: string) => labelOf(o, id) || id
+  const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
+  const established = doc ? establishedOf(doc) : new Set<string>()
+  /** 前提のうち、確立していない文（ADR 0020） */
+  const unestablished = (premises: string[]) => premises.filter((p) => !established.has(p))
+  const proofsOf = (id: string) => doc?.sentences.find((s) => s.id === id)?.proofs ?? []
+
+  /** 文を変える（本文の入力を先にモデルへ写す） */
+  const change = (f: (s: Sentence) => void, opts: { render?: boolean } = {}) => {
+    pullTexts(editor)
+    store.commit(update(store.outline, sel.id, f), { hint: hintHere(editor), render: opts.render ?? true })
+  }
+  /** 構造を変える（関係の付け外し） */
+  const commitRel = (f: (o: Outline) => Outline, hint = hintHere(editor)) => {
+    pullTexts(editor)
+    store.commit(f(store.outline), { hint })
+  }
+
+  /** 親との関係を変える */
+  const setRel = (kind: 'premise' | ItemKind) => {
+    if (!cur.parent) return
+    const parent = cur.parent
+    const p = get(store.outline, parent)!
+    const rel: Rel = kind === 'premise' ? { kind: 'premise', group: Math.max(p.froms.length - 1, 0) } : { kind }
+    commitRel((o) => addRel(removeRel(o, parent, cur.rel, cur.id), parent, rel, cur.id), { id: cur.id, parent, offset: cur.offset })
+  }
+
+  /** この文が出てくる場所（親と関係）。逆向きにたどる */
+  const places: { parent: string; sym: string }[] = []
+  for (const s of o.sentences) {
+    s.froms.forEach((g) => g.includes(sel.id) && places.push({ parent: s.id, sym: '∵' }))
+    s.items.forEach((it) => it.id === sel.id && places.push({ parent: s.id, sym: it.kind }))
+  }
+
+  /** 組の証明（ADR 0011）の状態 */
+  const groupStatus = (group: string[]) => {
+    const key = proofKey(group)
+    const err = extraErrors[`proof:${sel.id}|${key}`]
+    const ps = proofsOf(sel.id)
+    const p = ps.find((p) => !p.derived && proofKey(p.premises) === key)
+    const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
+    return { err, done: (!!p?.done && !err) || !!d }
+  }
+  /** 証明（ADR 0019）の状態 */
+  const prove = (() => {
+    const p = proofsOf(sel.id).find((p) => p.derived)
+    return { err: extraErrors[`prove:${sel.id}`], done: !!p?.done, premises: p?.premises ?? [] }
+  })()
+
+  const relValue = cur.rel.kind === 'root' ? null : cur.rel.kind
+  const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
+
+  return (
+    <>
+      <div className="muted">ID: {sel.id}</div>
+      <label>
+        <input
+          type="checkbox"
+          checked={sel.claimed}
+          onChange={(e) => {
+            change((s) => void (s.claimed = e.target.checked))
+            backToEditor(e.target)
+          }}
+        />
+        主張する（⌘Enter）
+      </label>
+      {established.has(sel.id) && <div className="proved">確立している（定理）。主張しなくても ⊢ を緑で出す</div>}
+      <div className="formal">
+        <div>形式化（Lean の項。名詞なら述語でよい）{sel.formal?.trim() ? ' ✓' : ''}</div>
+        <textarea
+          value={sel.formal ?? ''}
+          placeholder="例：∀ x, 食器 x → 耐久財 x"
+          onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
+        />
+        {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
+      </div>
+      <div className="formal">
+        <div>証明（Lean の項。文書の文を仮定 h_&lt;ID&gt; に置いて確かめ、使った文を前提の組にする）</div>
+        {sel.formal?.trim() ? (
+          <>
+            <textarea
+              value={sel.proof ?? ''}
+              placeholder={'例：⟨‹s_a›, h_s_b⟩\nby simp_all'}
+              onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
+            />
+            {prove.err && <div className="error">{prove.err}</div>}
+            {sel.proof?.trim() && !prove.err && prove.done && (
+              <>
+                <div className="proved">
+                  証明済み。{prove.premises.length ? `使った前提：${prove.premises.map(label).join('、')}` : '前提なしで成り立つ'}
+                </div>
+                {unestablished(prove.premises).length > 0 && (
+                  <div className="muted">条件付き（前提がまだ確立していない：{unestablished(prove.premises).map(label).join('、')}）</div>
+                )}
+              </>
+            )}
+          </>
+        ) : (
+          <div className="muted">文を形式化（✓）すると証明を書ける</div>
+        )}
+      </div>
+      {cur.parent && relValue && (
+        <div className="froms">
+          <div>親「{label(cur.parent)}」との関係</div>
+          <select
+            value={relValue}
+            onChange={(e) => {
+              setRel(e.target.value as 'premise' | ItemKind)
+              backToEditor(e.target)
+            }}
+          >
+            {(Object.keys(relLabels) as ('premise' | ItemKind)[]).map((k) => (
+              <option key={k} value={k}>
+                {relLabels[k]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      <div className="froms">
+        <div>この文が出てくる場所</div>
+        {places.length === 0 && <div className="muted">根（ほかの文の子ではない）</div>}
+        {places.map((pl, i) => (
+          <button
+            key={i}
+            className="from place"
+            onClick={() => {
+              store.renderer?.({ id: sel.id, parent: pl.parent, offset: 0 })
+              editor.commands.focus()
+            }}
+          >
+            「{label(pl.parent)}」の {pl.sym}
+          </button>
+        ))}
+      </div>
+      <div className="froms">
+        <div>この文の前提（組ごとに、組の前提がすべて成り立てばこの文が成り立つ）</div>
+        {sel.froms.map((g, gi) => {
+          const key = proofKey(g)
+          const st = groupStatus(g)
+          const unformal = [...g, sel.id].filter((x) => !formalOf(x))
+          const proofText = sel.proofs[key] ?? ''
+          return (
+            <div key={gi} className="group">
+              <div className="group-head">
+                <span>組 {gi + 1}</span>
+                <span className={st.done ? 'proved' : 'muted'}>
+                  {st.done
+                    ? unestablished(g).length
+                      ? '証明済み（条件付き）'
+                      : '証明済み'
+                    : proofText.trim()
+                      ? '証明を書きかけ'
+                      : '引き受け（⇐）'}
+                </span>
+              </div>
+              {g.map((f) => (
+                <div key={f} className="from">
+                  <span>{label(f)}</span>
+                  <button
+                    onClick={(e) => {
+                      commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
+                      backToEditor(e.currentTarget)
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+              <code className="prop">{[...g, sel.id].join(' → ')}</code>
+              {!proofText.trim() ? null : unformal.length === 0 ? (
+                <>
+                  <textarea
+                    value={proofText}
+                    placeholder={'証明（Lean の項）。例：\nby\nintro h1 h2\nexact …'}
+                    onChange={(e) =>
+                      change(
+                        (s) => {
+                          if (e.target.value) s.proofs[key] = e.target.value
+                          else delete s.proofs[key]
+                        },
+                        { render: false },
+                      )
+                    }
+                  />
+                  {st.err && <div className="error">{st.err}</div>}
+                </>
+              ) : (
+                <div className="muted">組の文がすべて形式化（✓）されると証明を書ける。未形式化：{unformal.map(label).join('、')}</div>
+              )}
+              <SentenceSelect
+                label="この組に前提を追加…"
+                options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
+                onPick={(id, el) => {
+                  commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: gi }, id))
+                  backToEditor(el)
+                }}
+              />
+            </div>
+          )
+        })}
+        <SentenceSelect
+          label={sel.froms.length ? '別の組（別の導き方）で前提を追加…' : '前提を追加…'}
+          options={sentenceOptions.filter((s) => s.id !== sel.id)}
+          onPick={(id, el) => {
+            commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: sel.froms.length }, id))
+            backToEditor(el)
+          }}
+        />
+      </div>
+    </>
+  )
+}
+
+function SentenceSelect(props: {
+  label: string
+  options: { id: string; label: string }[]
+  onPick: (id: string, el: HTMLSelectElement) => void
+}) {
+  return (
+    <select value="" onChange={(e) => e.target.value && props.onPick(e.target.value, e.target)}>
+      <option value="">{props.label}</option>
+      {props.options.map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.label || '（空の文）'}
+        </option>
+      ))}
+    </select>
+  )
+}

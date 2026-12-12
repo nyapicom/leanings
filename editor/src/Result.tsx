@@ -1,6 +1,6 @@
 // AI のコマンドの結果（ADR 0026）。報告と、書き換え案（Lean で確かめた結果つき）を出し、選んだ案を入れる
 import { useEffect, useRef } from 'react'
-import type { Edit } from './commands.ts'
+import type { Edit } from './edits.ts'
 
 export interface EditRow {
   key: string

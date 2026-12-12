@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEdits, buildPrompt, commandKeys, currentOf, descendants, describeError, editProblem, linkedGroups, newIds, parseCommand, parseEdits, realizeIds, retryPrompt, targetIds, unchanged } from './commands.ts'
+import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
+import { applyEdits, commandKeys, currentOf, describeError, editProblem, linkedGroups, newIds, parseEdits, realizeIds, unchanged } from './edits.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
