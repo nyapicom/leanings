@@ -170,4 +170,4 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .settings-actions { display: flex; gap: 8px; margin-top: 6px; }
 .ws-path { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
 .ai-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
-.settings-backdrop { background: rgba(0, 0, 0, 0.45); }
+.settings-backdrop { background: rgba(0, 0, 0, 0.6); }
