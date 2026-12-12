@@ -10,7 +10,7 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
 import { childrenOf, layout, type Occ, type Rel } from './layout.ts'
-import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
+import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, update } from './ops.ts'
 import { store, type Clip, type Hint } from './store.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
@@ -625,6 +625,70 @@ function outdent(editor: Editor): boolean {
   return true
 }
 
+/**
+ * ⌥↑・⌥↓：対象の行（続いた兄弟）を、上・下の兄弟と入れ替える。論理の関係は変えない：
+ * 前提は同じ組の中だけで動く（組をまるごと選んでいれば、隣の組と入れ替える）。前提とその他の子の境は越えない
+ */
+function moveRows(editor: Editor, dir: -1 | 1): boolean {
+  pullTexts(editor)
+  const ts = targets(editor)
+  if (!ts.length) return true
+  const doc = editor.state.doc
+  const $first = doc.resolve(ts[0].pos)
+  const list = $first.parent
+  const start = $first.index()
+  const sameList = ts.every((r, k) => {
+    const $q = doc.resolve(r.pos)
+    return $q.start() === $first.start() && $q.index() === start + k
+  })
+  if (!sameList) return true
+  const ni = dir < 0 ? start - 1 : start + ts.length
+  if (ni < 0 || ni >= list.childCount) return true
+  const n = list.child(ni)
+  const nid = n.attrs.id as string
+  const nRel = relOf(n.attrs)
+  const rels = ts.map((r) => relOf(r.node.attrs))
+  const ids = ts.map(idOf)
+  const parent = parentOf(ts[0])
+  const last = ids[ids.length - 1]
+  let o = store.outline
+  if (nRel.kind === 'root') {
+    o = dir < 0 ? moveAfter(o, nid, last) : moveBefore(o, nid, ids[0])
+  } else if (nRel.kind === 'premise') {
+    const g = rels[0].kind === 'premise' ? rels[0].group : -1
+    if (g < 0 || !rels.every((r) => r.kind === 'premise' && r.group === g) || !parent) return true
+    if (nRel.group === g) {
+      o = update(o, parent, (p) => {
+        const arr = p.froms[g].filter((x) => x !== nid)
+        arr.splice(dir < 0 ? arr.indexOf(last) + 1 : arr.indexOf(ids[0]), 0, nid)
+        p.froms[g] = arr
+      })
+    } else {
+      // 組をまるごと選んでいるときだけ、隣の組と入れ替える
+      let members = 0
+      list.forEach((c) => {
+        const r = relOf(c.attrs)
+        if (r.kind === 'premise' && r.group === g) members++
+      })
+      if (members !== ts.length) return true
+      o = update(o, parent, (p) => {
+        const a = p.froms[g]
+        p.froms[g] = p.froms[nRel.group]
+        p.froms[nRel.group] = a
+      })
+    }
+  } else {
+    if (!parent || !rels.every((r) => r.kind !== 'root' && r.kind !== 'premise')) return true
+    o = update(o, parent, (p) => {
+      const at = (r: Rel, id: string) => p.items.findIndex((it) => it.id === id && it.kind === r.kind)
+      const [item] = p.items.splice(at(nRel, nid), 1)
+      p.items.splice(dir < 0 ? at(rels[rels.length - 1], last) + 1 : at(rels[0], ids[0]), 0, item)
+    })
+  }
+  store.commit(o, { hint: selHint(editor) })
+  return true
+}
+
 /** 文の本文をクリップボードへ（WKWebView でも動くよう execCommand を使う） */
 function copyText(editor: Editor, text: string) {
   const ta = document.createElement('textarea')
@@ -714,6 +778,9 @@ export const SentenceKeys = Extension.create({
       },
       Tab: () => indent(ed()),
       'Shift-Tab': () => outdent(ed()),
+      // VS Code と同じく ⌥↑・⌥↓ で行を上下に動かす
+      'Alt-ArrowUp': () => moveRows(ed(), -1),
+      'Alt-ArrowDown': () => moveRows(ed(), 1),
       // Obsidian・VS Code と同じく ⌘] で字下げ、⌘[ で字上げ
       'Mod-]': () => indent(ed()),
       'Mod-[': () => outdent(ed()),

@@ -59,6 +59,18 @@ export function moveAfter(o: Outline, id: string, anchor: string): Outline {
   return n
 }
 
+/** 文の順を変える：id を anchor の前へ */
+export function moveBefore(o: Outline, id: string, anchor: string): Outline {
+  if (id === anchor) return o
+  const n = clone(o)
+  const s = get(n, id)
+  if (!s) return o
+  n.sentences = n.sentences.filter((x) => x.id !== id)
+  const i = n.sentences.findIndex((x) => x.id === anchor)
+  n.sentences.splice(i < 0 ? 0 : i, 0, s)
+  return n
+}
+
 /** どこかの文の子（前提・∋・+・•）になっているか */
 export function isReferenced(o: Outline, id: string): boolean {
   return o.sentences.some((s) => s.froms.some((g) => g.includes(id)) || s.items.some((i) => i.id === id))
