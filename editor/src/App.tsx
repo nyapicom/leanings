@@ -258,7 +258,7 @@ export default function App() {
         <span className="path">{path.current}</span>
         {store.clip && (
           <span className="clip">
-            {store.clip.mode === 'move' ? '切り取り中' : '写し中'}：{label(store.clip.id)}（⌘V で置く）
+            {store.clip.mode === 'move' ? '切り取り中' : '写し中'}：{label(store.clip.ids[0])}{store.clip.ids.length > 1 ? ` ほか${store.clip.ids.length - 1}文` : ''}（⌘V で置く）
           </span>
         )}
         <span className="status">{status}</span>

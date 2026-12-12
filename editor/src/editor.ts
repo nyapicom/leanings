@@ -9,7 +9,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
-import type { Occ, Rel } from './layout.ts'
+import { childrenOf, layout, type Occ, type Rel } from './layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, removeRel, update } from './ops.ts'
 import { store, type Clip, type Hint } from './store.ts'
 
@@ -193,6 +193,18 @@ export function hintHere(editor: Editor): Hint | undefined {
   return c ? { key: c.key, id: c.id, parent: c.parent, offset: c.offset } : undefined
 }
 
+/** hint の場所（文書の中の位置） */
+function posOf(doc: PMNode, h: Hint): number | undefined {
+  const all = rows(doc)
+  const hit =
+    all.find((r) => h.key && r.node.attrs.key === h.key) ??
+    all.find((r) => r.node.attrs.id === h.id && h.parent !== undefined && r.node.attrs.parent === h.parent) ??
+    all.find((r) => r.node.attrs.id === h.id)
+  if (!hit) return undefined
+  const para = hit.node.firstChild!
+  return hit.pos + 2 + (h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size))
+}
+
 /** モデルから描き直し、カーソルを hint の場所に置く */
 export function render(editor: Editor, hint?: Hint) {
   const o = store.outline
@@ -212,18 +224,11 @@ export function render(editor: Editor, hint?: Hint) {
   store.rendering = true
   try {
     editor.commands.setContent(content, { emitUpdate: false })
-    if (h) {
-      const all = rows(editor.state.doc)
-      const hit =
-        all.find((r) => h.key && r.node.attrs.key === h.key) ??
-        all.find((r) => r.node.attrs.id === h.id && h.parent !== undefined && r.node.attrs.parent === h.parent) ??
-        all.find((r) => r.node.attrs.id === h.id)
-      if (hit) {
-        const para = hit.node.firstChild!
-        const off = h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size)
-        const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, hit.pos + 2 + off))
-        editor.view.dispatch(tr.setMeta('leanings', true).scrollIntoView())
-      }
+    const at = h && posOf(editor.state.doc, h)
+    if (at !== undefined && h) {
+      const head = (h.to && posOf(editor.state.doc, h.to)) ?? at
+      const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, head))
+      editor.view.dispatch(tr.setMeta('leanings', true).scrollIntoView())
     }
   } finally {
     store.rendering = false
@@ -421,11 +426,11 @@ function afterComposing(editor: Editor, fn: () => void, tries = 20) {
 }
 
 function backspace(editor: Editor): boolean {
+  if (crossing(editor.state)) return deleteRows(editor) // 項目をまたぐ選択：選んだ行を消す
   const sel = editor.state.selection
   const c = currentOcc(editor)
   if (!c) return false
-  if (!sel.empty) return !sel.$from.sameParent(sel.$to) // 項目をまたぐ選択は消さない
-  if (c.offset > 0) return false
+  if (!sel.empty || c.offset > 0) return false
   pullTexts(editor)
   const s = get(store.outline, c.id)
   if (!s) return true
@@ -453,29 +458,170 @@ function backspace(editor: Editor): boolean {
   return true
 }
 
+// ---- 複数行の選択（ADR 0013） ----
+
+type Row = { pos: number; node: PMNode }
+
+const idOf = (r: Row) => r.node.attrs.id as string
+const parentOf = (r: Row) => (r.node.attrs.parent as string | null) ?? null
+
+/** 項目をまたいで選んでいるか */
+function crossing(state: EditorState): boolean {
+  const { $from, $to, empty } = state.selection
+  return !empty && !($from.sameParent($to) && $from.parent.type.name === 'paragraph')
+}
+
+/**
+ * 項目をまたいで選んでいるとき、選んだ行のうち一番上のもの（ほかの選んだ行の子孫でないもの。子孫は一緒に動く）。
+ * 本文と少しでも重なる行を選んだことにする（次の行の先頭で終わる選択は、その行を含めない）
+ */
+function selectedTops(state: EditorState): Row[] {
+  if (!crossing(state)) return []
+  const { from, to } = state.selection
+  const sel = rows(state.doc).filter((r) => {
+    const start = r.pos + 2
+    const end = start + r.node.firstChild!.content.size
+    return start === end ? from <= start && start < to : start < to && end > from
+  })
+  return sel.filter((r) => !sel.some((s) => s.pos < r.pos && r.pos < s.pos + s.node.nodeSize))
+}
+
+/** 操作の対象の行：またいで選んでいれば選んだ行、でなければカーソルのある行 */
+function targets(editor: Editor): Row[] {
+  if (crossing(editor.state)) return selectedTops(editor.state)
+  const c = currentOcc(editor)
+  return c?.id ? [{ pos: c.pos, node: c.node }] : []
+}
+
+/** 位置 pos のある行 */
+function rowAt(doc: PMNode, pos: number): Row | null {
+  const $p = doc.resolve(pos)
+  for (let d = $p.depth; d > 0; d--) if ($p.node(d).type.name === 'listItem') return { pos: $p.before(d), node: $p.node(d) }
+  return null
+}
+
+/** 今の選択を、描き直した後に戻すための hint。親の変わる行は moved に書く（行の key → 新しい親） */
+function selHint(editor: Editor, moved = new Map<string, string | null>()): Hint | undefined {
+  const at = (pos: number): Hint | undefined => {
+    const r = rowAt(editor.state.doc, Math.max(1, pos)) ?? rows(editor.state.doc)[0]
+    if (!r) return undefined
+    const key = r.node.attrs.key as string
+    const parent = moved.has(key) ? moved.get(key)! : parentOf(r)
+    return { id: idOf(r), parent, offset: Math.max(0, Math.min(pos - r.pos - 2, r.node.firstChild!.content.size)) }
+  }
+  const { anchor, head } = editor.state.selection
+  const a = at(anchor)
+  return a && anchor !== head ? { ...a, to: at(head) } : a
+}
+
+/** 対象の行の関係を外す（前提の組の番号がずれないよう、下の行から） */
+function removeRows(o: Outline, ts: Row[]): Outline {
+  for (const r of [...ts].reverse()) o = removeRel(o, parentOf(r), relOf(r.node.attrs), idOf(r))
+  return o
+}
+
+/** ids とその子孫 */
+function withDescendants(o: Outline, ids: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  const exists = (id: string) => !!get(o, id)
+  const walk = (id: string) => {
+    if (out.has(id) || !exists(id)) return
+    out.add(id)
+    childrenOf(get(o, id)!, exists).forEach((k) => walk(k.id))
+  }
+  for (const id of ids) walk(id)
+  return out
+}
+
+/** 画面に出ない文を消す（keep とその子孫は残す） */
+function dropUnshown(o: Outline, hidden: Set<string>, keep: Iterable<string>): Outline {
+  const shown = withDescendants(o, keep)
+  const walk = (x: Occ) => (shown.add(x.id), x.children.forEach(walk))
+  layout(o, hidden).roots.forEach(walk)
+  for (const s of o.sentences) if (!shown.has(s.id)) o = deleteSentence(o, s.id)
+  return o
+}
+
+/** 対象の行を消した後にカーソルを置く行：最後の対象の子孫より後の行（同じ桁）、なければ最初の対象の前の行の末尾 */
+function landing(editor: Editor, ts: Row[], offset: number): Hint | null {
+  const all = rows(editor.state.doc)
+  const last = ts[ts.length - 1]
+  const next = all.find((r) => r.pos >= last.pos + last.node.nodeSize)
+  const prev = [...all].reverse().find((r) => r.pos < ts[0].pos)
+  const to = next ?? prev
+  if (!to) return null
+  return { key: to.node.attrs.key, id: idOf(to), ...(next ? { offset } : { end: true }) }
+}
+
+/** 項目をまたぐ選択の Backspace・Delete：選んだ行（子孫ごと）を外す。ほかで出ない文は消す */
+function deleteRows(editor: Editor): boolean {
+  const ts = selectedTops(editor.state)
+  if (!ts.length) return true
+  pullTexts(editor)
+  const ids = new Set(ts.map(idOf))
+  const keep = store.clip?.mode === 'move' ? store.clip.ids : []
+  let o = removeRows(store.outline, ts)
+  o = dropUnshown(o, new Set([...ids, ...keep]), keep)
+  let hint = landing(editor, ts, 0)
+  if (!o.sentences.length || !hint) {
+    // すべて消したら、空の文を1つ残す
+    const s = emptySentence(newId())
+    o = addSentence(o, s)
+    hint = { id: s.id }
+  }
+  store.commit(o, { hint })
+  return true
+}
+
 function indent(editor: Editor): boolean {
   pullTexts(editor)
-  const c = currentOcc(editor)
-  if (!c || c.index === 0) return true
-  const $p = editor.state.doc.resolve(c.pos)
-  const prev = $p.parent.child(c.index - 1)
-  let o = removeRel(store.outline, c.parent, c.rel, c.id)
-  o = addRel(o, prev.attrs.id, { kind: '•' }, c.id)
-  store.commit(o, { hint: { id: c.id, parent: prev.attrs.id, offset: c.offset } })
+  const ts = targets(editor)
+  // 選んでいない前の兄弟の • の子にする（なければその行はそのまま）
+  const chosen = new Set(ts.map((r) => r.node.attrs.key as string))
+  const moved = new Map<string, string | null>()
+  const plan: { r: Row; to: string }[] = []
+  for (const r of ts) {
+    const $p = editor.state.doc.resolve(r.pos)
+    for (let i = $p.index() - 1; i >= 0; i--) {
+      const sib = $p.parent.child(i)
+      if (chosen.has(sib.attrs.key)) continue
+      plan.push({ r, to: sib.attrs.id })
+      moved.set(r.node.attrs.key, sib.attrs.id)
+      break
+    }
+  }
+  if (!plan.length) return true
+  const hint = selHint(editor, moved)
+  let o = removeRows(store.outline, plan.map((p) => p.r))
+  for (const p of plan) o = addRel(o, p.to, { kind: '•' }, idOf(p.r))
+  store.commit(o, { hint })
   return true
 }
 
 function outdent(editor: Editor): boolean {
   pullTexts(editor)
-  const c = currentOcc(editor)
-  if (!c || !c.parent) return true
-  const $p = editor.state.doc.resolve(c.pos)
-  const parentRow = $p.node($p.depth - 1) // 親の項目
-  const grand = (parentRow.attrs.parent as string | null) ?? null
-  let o = removeRel(store.outline, c.parent, c.rel, c.id)
-  if (grand) o = addRel(o, grand, { kind: '•' }, c.id, { id: parentRow.attrs.id, after: true })
-  else o = moveAfter(o, c.id, parentRow.attrs.id)
-  store.commit(o, { hint: { id: c.id, parent: grand, offset: c.offset } })
+  const ts = targets(editor).filter((r) => parentOf(r))
+  if (!ts.length) return true
+  // 親から外し、祖父の • の子にする（親の後ろ。根なら親の後ろの根）。同じ親から出る行は並びを保つ
+  const moved = new Map<string, string | null>()
+  const plan: { r: Row; grand: string | null; after: string }[] = []
+  const lastPlaced = new Map<string, string>()
+  for (const r of ts) {
+    const $p = editor.state.doc.resolve(r.pos)
+    const parentRow = $p.node($p.depth - 1)
+    const grand = (parentRow.attrs.parent as string | null) ?? null
+    const after = lastPlaced.get(parentRow.attrs.key) ?? parentRow.attrs.id
+    plan.push({ r, grand, after })
+    lastPlaced.set(parentRow.attrs.key, idOf(r))
+    moved.set(r.node.attrs.key, grand)
+  }
+  const hint = selHint(editor, moved)
+  let o = removeRows(store.outline, ts)
+  for (const p of plan) {
+    if (p.grand) o = addRel(o, p.grand, { kind: '•' }, idOf(p.r), { id: p.after, after: true })
+    else o = moveAfter(o, idOf(p.r), p.after)
+  }
+  store.commit(o, { hint })
   return true
 }
 
@@ -496,58 +642,58 @@ function copyText(editor: Editor, text: string) {
 }
 
 /**
- * ⌘X（移す）・⌘C（参照を足す）：何も選んでいないとき、カーソルのある文を覚える。
+ * ⌘X（移す）・⌘C（参照を足す）：カーソルのある文（項目をまたいで選んでいれば、選んだ行）を覚える。
  * ⌘X はその場所から文を外す（⌘V で置くまで、ほかで使われていなければ画面から消える）。
  * 置かずにもう一度 ⌘X すると、前に外した文は消える（⌘X を続けて行の削除に使える）
  */
 function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
-  if (!editor.state.selection.empty) return false
+  const multi = crossing(editor.state)
+  if (!multi && !editor.state.selection.empty) return false // 1つの文の中の選択は、ふつうの切り取り・コピー
   pullTexts(editor)
-  const c = currentOcc(editor)
-  if (!c || !c.id) return false
-  const text = get(store.outline, c.id)?.text ?? ''
-  const at = editor.state.selection.from
+  const ts = targets(editor)
+  if (!ts.length) return multi
+  const ids = [...new Set(ts.map(idOf))]
+  const text = ids.map((id) => get(store.outline, id)?.text ?? '').join('\n')
+  const hint = selHint(editor)
   copyText(editor, text)
-  const cl: Clip = { id: c.id, mode, from: { parent: c.parent, rel: c.rel }, text }
+  const cl: Clip = { ids, mode, text }
   if (mode === 'ref') {
-    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)).setMeta('leanings', true))
-    store.setClip(cl)
+    store.setClip(cl, hint)
     return true
   }
-  // カーソルを移す先：この文の子孫より後の行（同じ桁）。なければ前の行の末尾（ほかのエディタと同じ）
-  const all = rows(editor.state.doc)
-  const i = all.findIndex((r) => r.pos === c.pos)
-  const next = all.find((r) => r.pos >= c.pos + c.node.nodeSize)
-  const to = next ?? all[i - 1]
-  if (!to) return true // 最後の1文は切り取らない
+  // カーソルを移す先：切り取る行の子孫より後の行（同じ桁）。なければ前の行の末尾（ほかのエディタと同じ）
+  const to = landing(editor, ts, multi ? 0 : (currentOcc(editor)?.offset ?? 0))
+  if (!to) return true // すべての文は切り取らない
   let o = store.outline
   // 前に切り取ったまま置いていない文は消す（画面に出ていない文。その子孫でほかに出ないものも）。⌘Z で戻る
-  if (store.clip?.mode === 'move') {
-    const shown = new Set<string>()
-    const walk = (x: Occ) => (shown.add(x.id), x.children.forEach(walk))
-    store.layout.roots.forEach(walk)
-    for (const s of o.sentences) if (!shown.has(s.id)) o = deleteSentence(o, s.id)
-  }
-  o = removeRel(o, c.parent, c.rel, c.id)
-  store.commit(o, { clip: cl, hint: { key: to.node.attrs.key, id: to.node.attrs.id, ...(next ? { offset: c.offset } : { end: true }) } })
+  if (store.clip?.mode === 'move') o = dropUnshown(o, new Set(store.clip.ids), [])
+  o = removeRows(o, ts)
+  store.commit(o, { clip: cl, hint: to })
   return true
 }
 
-/** 覚えた文を、カーソルのある文の次（空の文ならその場所）に、同じ関係で置く */
+/** 覚えた文を、カーソルのある文の次（空の文ならその場所）に、同じ関係で置く。複数なら並びのまま */
 function pasteClip(editor: Editor): boolean {
   const cl = store.clip
   pullTexts(editor)
   const c = currentOcc(editor)
-  if (!cl || !c || !c.id || cl.id === c.id) return true
+  if (!cl || !c || !c.id || cl.ids.includes(c.id)) return true
   let o = store.outline
-  if (!get(o, cl.id)) return true
+  const ids = cl.ids.filter((id) => get(o, id))
+  if (!ids.length) return true
   const s = get(o, c.id)!
   const replace =
     s.text === '' && !s.froms.length && !s.items.length && (store.layout.occurrences.get(c.id)?.length ?? 0) <= 1
-  o = addRel(o, c.parent, c.rel, cl.id, { id: c.id, after: true })
-  if (!c.parent) o = moveAfter(o, cl.id, c.id)
+  let anchor = c.id
+  for (const id of ids) {
+    o = addRel(o, c.parent, c.rel, id, { id: anchor, after: true })
+    if (!c.parent) o = moveAfter(o, id, anchor)
+    anchor = id
+  }
   if (replace) o = deleteSentence(removeRel(o, c.parent, c.rel, c.id), c.id)
-  store.commit(o, { hint: { id: cl.id, parent: c.parent, end: true }, ...(cl.mode === 'move' ? { clip: null } : {}) })
+  const last: Hint = { id: ids[ids.length - 1], parent: c.parent, end: true }
+  const hint: Hint = ids.length > 1 ? { id: ids[0], parent: c.parent, offset: 0, to: last } : last
+  store.commit(o, { hint, ...(cl.mode === 'move' ? { clip: null } : {}) })
   return true
 }
 
@@ -561,8 +707,8 @@ export const SentenceKeys = Extension.create({
       Backspace: () => backspace(ed()),
       // 項目をまたいでつなげない
       Delete: () => {
-        const sel = ed().state.selection
-        if (!sel.empty) return !sel.$from.sameParent(sel.$to)
+        if (crossing(ed().state)) return deleteRows(ed())
+        if (!ed().state.selection.empty) return false
         const c = currentOcc(ed())
         return !!c && c.offset === c.node.firstChild!.content.size
       },
@@ -616,6 +762,15 @@ export const SentenceKeys = Extension.create({
           return keysOf(tr.before) === keysOf(tr.doc)
         },
         props: {
+          // 項目をまたいで選んでいるときは、操作の対象になる行（子孫ごと）を塗る
+          decorations: (state) => {
+            const ts = selectedTops(state)
+            if (!ts.length) return null
+            return DecorationSet.create(
+              state.doc,
+              ts.map((r) => Decoration.node(r.pos, r.pos + r.node.nodeSize, { class: 'row-selected' })),
+            )
+          },
           handlePaste: (view, event) => {
             const text = event.clipboardData?.getData('text/plain') ?? ''
             if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)

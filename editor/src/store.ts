@@ -1,13 +1,13 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
-import { layout, type Layout, type Rel } from './layout.ts'
+import { layout, type Layout } from './layout.ts'
 import type { Outline } from './model.ts'
 
-/** 描き直した後にカーソルを置く場所 */
-export type Hint = { key?: string; id: string; parent?: string | null; offset?: number; end?: boolean }
+/** 描き直した後にカーソルを置く場所。to があれば、そこまでを選ぶ */
+export type Hint = { key?: string; id: string; parent?: string | null; offset?: number; end?: boolean; to?: Hint }
 
-/** 文ごとの切り取り・写し（⌘X / ⌘C） */
-export type Clip = { id: string; mode: 'move' | 'ref'; from: { parent: string | null; rel: Rel }; text: string }
+/** 文ごとの切り取り・写し（⌘X / ⌘C）。複数行を選んでいれば、上の行から順に */
+export type Clip = { ids: string[]; mode: 'move' | 'ref'; text: string }
 
 const TYPING_MS = 1000
 
@@ -34,7 +34,7 @@ class DocStore {
 
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
-    this.layout = layout(this.outline, this.clip?.mode === 'move' ? this.clip.id : undefined)
+    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined)
   }
 
   private notify() {
@@ -85,10 +85,10 @@ class DocStore {
   }
 
   /** 写し（⌘C）を覚える。文書は変えないので取り消しの単位にしない */
-  setClip(c: Clip | null) {
+  setClip(c: Clip | null, hint?: Hint) {
     this.clip = c
     this.relayout()
-    this.renderer?.()
+    this.renderer?.(hint)
     this.notify()
   }
 

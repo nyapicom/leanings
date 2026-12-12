@@ -9,6 +9,7 @@
   --proof: #16a34a;
   --error: #dc2626;
   --link: #7c3aed;
+  --selected: rgba(37, 99, 235, 0.08);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -23,6 +24,7 @@
     --proof: #4ade80;
     --error: #f87171;
     --link: #c4b5fd;
+    --selected: rgba(96, 165, 250, 0.12);
   }
 }
 * { box-sizing: border-box; }
@@ -40,6 +42,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor .ProseMirror { outline: none; line-height: 1.7; }
 .editor ul { padding-left: 22px; margin: 0; }
 .editor li > p { margin: 2px 0; }
+.editor li.row-selected { background: var(--selected); border-radius: 4px; }
+.editor li.row-selected li.row-selected { background: none; }
 .editor li::marker { color: var(--muted); }
 .editor li[data-claimed="true"] > p { font-weight: 600; }
 /* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
