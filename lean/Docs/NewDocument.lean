@@ -35,7 +35,7 @@ sentence s_c5dc4f ≝ ∀ n : Nat, 1 < n → ∀ p : Nat,
   (1 < p ∧ ∀ d : Nat, d ∣ p → d = 1 ∨ d = p)
 
 sentence s_bb5149 "適当な数学の問題" • s_fd164f
-sentence s_fd164f "連続する3つの整数の積が6の倍数であることを示せ。" ⇐ s_8f5e43 s_eb2485 s_44f88c
+sentence s_fd164f "連続する3つの整数の積が6の倍数であることを示せ。" ⊢ ⇐ s_8f5e43 s_eb2485 s_44f88c
 sentence s_dd1ebf "ステップ数の多い問題とその証明の例" • s_5abde5
 sentence s_8f5e43 "連続する3つの整数には偶数が少なくとも1つある。" ⇐ s_578412
 sentence s_eb2485 "連続する3つの整数には3の倍数が1つある。" ⇐ s_4bb91c
