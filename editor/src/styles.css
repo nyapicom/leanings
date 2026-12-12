@@ -74,7 +74,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.proved::after { border-color: var(--proof) !important; }
 .editor li.proved::before { color: var(--proof); }
 /* 前提に確立していない文がある組は点線（条件付き。ADR 0020） */
-.editor li.proved.conditional::after { border-left-style: dashed; border-top-style: dashed; border-bottom-style: dashed; }
+/* 上下の線は組の端の文にだけある。他の文に border-top/bottom-style を付けると既定の太さ（3px）の線が出るので分ける */
+.editor li.proved.conditional::after { border-left-style: dashed; }
+.editor li.proved.conditional[data-gstart]::after { border-top-style: dashed; }
+.editor li.proved.conditional[data-gend]::after { border-bottom-style: dashed; }
 /* 2回目以降の出現：子を畳んでいる（ADR 0010） */
 /* 行末の ⋯（押すとその場で開く）・開いた出現の ▴（押すと畳む）は editor.ts の FoldMarks が出す */
 .fold-mark { color: var(--muted); cursor: pointer; user-select: none; }
