@@ -9,7 +9,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Slice, type Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
-import { childrenOf, layout, type Occ, type Rel } from './layout.ts'
+import { childrenOf, layout, relKey, type Occ, type Rel } from './layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, update } from './ops.ts'
 import { store, type Clip, type Hint } from './store.ts'
 
@@ -784,7 +784,7 @@ function fold(editor: Editor, open: boolean): boolean {
   pullTexts(editor)
   if (open) {
     if (!c.node.attrs.collapsed) return false
-    store.toggleOpen(c.key, true, hintHere(editor))
+    store.toggleOpen(c.key, true, insideHint(c.key, c.id))
     return true
   }
   const $from = editor.state.selection.$from
@@ -796,6 +796,13 @@ function fold(editor: Editor, open: boolean): boolean {
     return true
   }
   return false
+}
+
+/** 開いた出現の中身（最初の子）の先頭。子がなければその行の末尾 */
+function insideHint(key: string, id: string): Hint {
+  const s = get(store.outline, id)
+  const k = s && childrenOf(s, (x) => !!get(store.outline, x))[0]
+  return k ? { key: `${key}/${relKey(k.rel)}:${k.id}`, id: k.id, offset: 0 } : { key, id, end: true }
 }
 
 /** 2回目以降の出現の行末に、開く ⋯・畳む ▴ の印を出す（押すと切り替える） */
@@ -826,7 +833,9 @@ export const FoldMarks = Extension.create({
                     b.onmousedown = (e) => {
                       e.preventDefault()
                       pullTexts(editor)
-                      store.toggleOpen(key, undefined, { key, id, end: true })
+                      editor.view.focus() // エディタの外から押しても、続けてキーで操作できるように
+                      const opening = !n.attrs.opened
+                      store.toggleOpen(key, opening, opening ? insideHint(key, id) : { key, id, end: true })
                     }
                     return b
                   },
