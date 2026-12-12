@@ -714,6 +714,9 @@ export const SentenceKeys = Extension.create({
       },
       Tab: () => indent(ed()),
       'Shift-Tab': () => outdent(ed()),
+      // Obsidian・VS Code と同じく ⌘] で字下げ、⌘[ で字上げ
+      'Mod-]': () => indent(ed()),
+      'Mod-[': () => outdent(ed()),
       'Mod-x': () => clip(ed(), 'move'),
       'Mod-c': () => clip(ed(), 'ref'),
       // ⌘Enter で「主張」を切り替える
