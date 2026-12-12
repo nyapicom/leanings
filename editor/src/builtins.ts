@@ -16,7 +16,7 @@ export const builtinCommands: AiCommand[] = [
 export const commandTemplate = `---
 title: 新しいコマンド
 output: report                # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめ、差分を見せる）
-targets: document, sentence   # document（文書全体）・sentence（カーソルの文。行を選んでいればその文たち）
+targets: document, sentence   # document（文書全体）・sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
 ---
 # AI への手順
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds, unchanged } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, descendants, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds, unchanged } from './commands.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
@@ -92,4 +92,22 @@ test('parseEdits・unchanged：Lean のソースの字下げのままの案も�
   assert.ok(unchanged(o, p))
   assert.ok(unchanged(o, f))
   assert.ok(!unchanged(o, { kind: 'proof', id: 's_a', text: 'by\n  intro n\n  simp' }))
+})
+
+test('descendants・subtree：子孫を文書の順で。循環しても止まる', () => {
+  const o: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_r', 'r'), froms: [['s_p']], items: [{ kind: '∋', id: 's_e' }] },
+      { ...emptySentence('s_p', 'p'), items: [{ kind: '•', id: 's_r' }] },
+      emptySentence('s_e', 'e'),
+      emptySentence('s_q', 'q'),
+      emptySentence('s_x', 'x'),
+    ],
+  }
+  assert.deepEqual(descendants(o, ['s_r']), ['s_r', 's_p', 's_e'])
+  assert.deepEqual(targetIds('subtree', ['s_e'], o), ['s_e'])
+  // 証明が使った前提（表示の層）も子
+  assert.deepEqual(descendants(o, ['s_q'], new Map([['s_q', ['s_x']]])), ['s_q', 's_x'])
 })

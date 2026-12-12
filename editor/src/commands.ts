@@ -9,15 +9,20 @@
 //   手順…
 import { dedent, displayText, proofKey, sameGroup, type Outline, type Sentence } from './model.ts'
 import { update } from './ops.ts'
+import { childrenOf, type Derived } from './layout.ts'
 
 export type CommandOutput = 'report' | 'edits'
-/** document：文書全体。sentence：カーソルの文（行をまたいで選んでいればその文たち） */
-export type CommandTarget = 'document' | 'sentence'
-const allTargets: CommandTarget[] = ['document', 'sentence']
+/**
+ * document：文書全体。sentence：カーソルの文（行をまたいで選んでいればその文たち）。
+ * subtree：カーソルの文とその下（配置の木の子孫。前提・裏付け・例・その他の子と、そのさらに下）
+ */
+export type CommandTarget = 'document' | 'sentence' | 'subtree'
+const allTargets: CommandTarget[] = ['document', 'sentence', 'subtree']
 
 export const targetLabels: Record<CommandTarget, string> = {
   document: '文書全体',
   sentence: 'カーソルの文',
+  subtree: 'カーソルの文とその下',
 }
 
 export interface AiCommand {
@@ -79,9 +84,23 @@ export function mergeCommands(builtin: AiCommand[], ws: AiCommand[]): AiCommand[
   return [...builtin.filter((c) => !names.has(c.name)), ...ws]
 }
 
+/** 文たちとその子孫（配置の木の子。証明が使った前提の組も含む）。文書の順 */
+export function descendants(o: Outline, ids: string[], derived?: Derived): string[] {
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const seen = new Set<string>()
+  const walk = (id: string) => {
+    if (seen.has(id) || !byId.has(id)) return
+    seen.add(id)
+    for (const c of childrenOf(byId.get(id)!, (x) => byId.has(x), derived)) walk(c.id)
+  }
+  ids.forEach(walk)
+  return o.sentences.filter((s) => seen.has(s.id)).map((s) => s.id)
+}
+
 /** 対象の文の ID。document なら空 */
-export function targetIds(target: CommandTarget, cursor: string[]): string[] {
+export function targetIds(target: CommandTarget, cursor: string[], o?: Outline, derived?: Derived): string[] {
   if (target === 'sentence') return cursor
+  if (target === 'subtree' && o) return descendants(o, cursor, derived)
   return []
 }
 

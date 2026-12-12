@@ -1,7 +1,7 @@
 ---
 title: 論証を点検する
 output: report
-targets: document, sentence
+targets: document, subtree, sentence
 ---
 # 論証を点検する
 

@@ -548,8 +548,8 @@ export default function App() {
       setSettings('ai')
       return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
     }
-    const ids = targetIds(target, targetSentenceIds(editor))
-    if (target === 'sentence' && !ids.length) return setStatus('文にカーソルがない')
+    const ids = targetIds(target, targetSentenceIds(editor), store.outline, store.derived)
+    if (target !== 'document' && !ids.length) return setStatus('文にカーソルがない')
     clearTimeout(timer.current)
     await sync() // 書きかけを正本に書いてから
     const o = store.outline
