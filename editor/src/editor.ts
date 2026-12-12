@@ -745,7 +745,8 @@ function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
 function dropCut(editor: Editor) {
   if (store.clip?.mode !== 'move') return
   pullTexts(editor)
-  store.commit(dropUnshown(store.outline, new Set(store.clip.ids), []), { clip: null, hint: hintHere(editor) })
+  // 選択はそのまま残す（コピーした後も選んだまま）
+  store.commit(dropUnshown(store.outline, new Set(store.clip.ids), []), { clip: null, hint: selHint(editor) })
 }
 
 /** 覚えた文を、カーソルのある文の次（空の文ならその場所）に、同じ関係で置く。複数なら並びのまま */
