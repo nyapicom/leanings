@@ -182,12 +182,23 @@ export function outlineToLean(o: Outline): string {
   const out: string[] = []
   const header = o.header.trim() || 'import Leanings'
   out.push(header, '')
-  // 形式化は文より前に（文の定数になる）。証明は文より後に（前提と結論の定数が要る）
-  const formals = o.sentences.filter((s) => s.formal?.trim()).map((s) => `sentence ${s.id} ≝ ${indent(s.formal!.trim())}`)
+  // 形式化は文より前に（文の定数になる）。証明は文より後に（前提と結論の定数が要る）。
+  // 形式化は依存の順に並べる（書いた順や文の並びによらない。ADR 0017）
+  const head = formalOrder(o.sentences)
+  const hoisted = new Set(head.filter((c) => c.kind === 'sentence').map((c) => c.s.id))
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const formals = head.map((c) =>
+    c.kind === 'formal' ? `sentence ${c.s.id} ≝ ${indent(c.s.formal!.trim())}` : sentenceCommand(byId.get(c.s.id)!),
+  )
   if (formals.length) out.push(...formals, '')
   const used = new Set<string>()
   for (const s of o.sentences) {
     used.add(s.id)
+    if (hoisted.has(s.id)) {
+      const raw = o.rawAfter[s.id]
+      if (raw) out.push('', raw, '')
+      continue
+    }
     out.push(sentenceCommand(s))
     const raw = o.rawAfter[s.id]
     if (raw) out.push('', raw, '')
@@ -201,6 +212,42 @@ export function outlineToLean(o: Outline): string {
   )
   if (proofs.length) out.push('', ...proofs)
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
+}
+
+/** 形式化の項が参照する文の ID（Lean の構文は解析せず、文の ID と同じ語を拾う） */
+export function formalRefs(term: string, ids: Set<string>): string[] {
+  const found: string[] = []
+  for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*/g)) {
+    const before = m.index! > 0 ? term[m.index! - 1] : ''
+    if (before === '.' || /[A-Za-z0-9_']/.test(before)) continue
+    if (ids.has(m[0]) && !found.includes(m[0])) found.push(m[0])
+  }
+  return found
+}
+
+/**
+ * ファイルの頭に書くコマンドの順（ADR 0017）。形式化は、項が参照する文の定数の後に置く。
+ * 参照される未形式化の文は、本文の `sentence`（`Stmt` の定数を作る）ごと頭に移す。
+ * 依存のない形式化どうしは文の並びの順。循環していれば残りは文の並びの順に出す（Lean がエラーにする）
+ */
+export function formalOrder(sentences: Sentence[]): { kind: 'formal' | 'sentence'; s: Sentence }[] {
+  const ids = new Set(sentences.map((s) => s.id))
+  const formal = new Map(sentences.filter((s) => s.formal?.trim()).map((s) => [s.id, s]))
+  const refs = new Map([...formal.values()].map((s) => [s.id, formalRefs(s.formal!, ids).filter((r) => r !== s.id)]))
+  // 頭に出すもの：形式化と、形式化から参照される未形式化の文
+  const nodes = sentences.filter((s) => formal.has(s.id) || [...refs.values()].some((r) => r.includes(s.id)))
+  const deps = (s: Sentence) => (formal.has(s.id) ? refs.get(s.id)! : [])
+  const out: { kind: 'formal' | 'sentence'; s: Sentence }[] = []
+  const done = new Set<string>()
+  const rest = [...nodes]
+  while (rest.length) {
+    let i = rest.findIndex((s) => deps(s).every((d) => done.has(d)))
+    if (i < 0) i = 0
+    const [s] = rest.splice(i, 1)
+    done.add(s.id)
+    out.push({ kind: formal.has(s.id) ? 'formal' : 'sentence', s })
+  }
+  return out
 }
 
 /** 本文を文字列とリンクに分ける */

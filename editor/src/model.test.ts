@@ -10,6 +10,8 @@ import {
   piecesToText,
   sentenceCommand,
   emptySentence,
+  formalOrder,
+  formalRefs,
   type DocJson,
   type SentenceJson,
 } from './model.ts'
@@ -130,4 +132,34 @@ sentence s_p ⇐ s_a := by
   const once = outlineToLean(o)
   assert.match(once, /sentence s_p ≝ \(∀ n : Nat, n \+ 0 = n\) ∧\n  1 = 1\nsentence s_a ≝/)
   assert.match(once, /sentence s_p ⇐ s_a := by\n  intro ha\n  exact ⟨ha, rfl⟩\n$/)
+})
+
+test('形式化は依存の順に書き出す（ADR 0017）', () => {
+  const mk = (id: string, formal: string | null) => ({ ...emptySentence(id, id), formal })
+  const ss = [mk('s_a', 's_b ∧ s_c'), mk('s_b', '∀ x : Nat, s_d.foo x = x'), mk('s_c', null), mk('s_d', '1 = 1'), mk('s_e', null)]
+  assert.deepEqual(formalRefs('s_b ∧ s_c ∧ xs_c ∧ y.s_e', new Set(['s_b', 's_c', 's_e'])), ['s_b', 's_c'])
+  assert.deepEqual(
+    formalOrder(ss).map((c) => `${c.kind}:${c.s.id}`),
+    ['sentence:s_c', 'formal:s_d', 'formal:s_b', 'formal:s_a'],
+  )
+  const src = outlineToLean({ header: 'import Leanings', sentences: ss, rawAfter: { s_c: 'theorem t : True := trivial' } })
+  // 参照される未形式化の文 s_c は頭に移る。後ろのユーザーのコードは元の場所に残る
+  assert.equal(
+    src,
+    `import Leanings
+
+sentence s_c "s_c"
+sentence s_d ≝ 1 = 1
+sentence s_b ≝ ∀ x : Nat, s_d.foo x = x
+sentence s_a ≝ s_b ∧ s_c
+
+sentence s_a "s_a"
+sentence s_b "s_b"
+
+theorem t : True := trivial
+
+sentence s_d "s_d"
+sentence s_e "s_e"
+`,
+  )
 })
