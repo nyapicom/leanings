@@ -11,6 +11,12 @@ export interface EditRow {
   text: string
   /** 今の形式化・証明 */
   old: string | null
+  /** 今がないときの言い方 */
+  oldEmpty: string
+  /** 新しい中身（見せる形） */
+  next: string
+  /** 一緒に入れる案のまとまり（新しい文と、それを指す案。ADR 0031） */
+  group?: string
   status: 'checking' | 'ok' | 'error' | 'unknown'
   errors: string
   accept: boolean
@@ -44,8 +50,11 @@ export function Result(props: {
   useEffect(() => {
     if (hasEdits && !r.busy) rows.current[0]?.focus()
   }, [hasEdits, r.busy])
-  const toggle = (i: number) =>
-    props.onChange({ ...r, edits: r.edits!.map((e, j) => (j === i ? { ...e, accept: !e.accept } : e)) })
+  const toggle = (i: number) => {
+    const t = r.edits![i]
+    const on = !t.accept
+    props.onChange({ ...r, edits: r.edits!.map((e, j) => (j === i || (t.group && e.group === t.group) ? { ...e, accept: on } : e)) })
+  }
 
   return (
     <div className="report-backdrop" onMouseDown={() => !r.busy && props.onClose()}>
@@ -108,8 +117,8 @@ export function Result(props: {
                       {e.status === 'checking' ? '確かめ中…' : e.status === 'ok' ? 'Lean で通る' : e.status === 'error' ? 'Lean のエラー' : '入れられない'}
                     </span>
                   </div>
-                  <pre className="edit-old">{e.old ?? (e.edit.kind === 'text' ? '（空）' : e.edit.kind === 'formal' ? '（未形式化）' : '（証明なし）')}</pre>
-                  <pre className="edit-new">{e.edit.text}</pre>
+                  <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
+                  <pre className="edit-new">{e.next}</pre>
                   {e.errors && <pre className="edit-errors">{e.errors}</pre>}
                 </div>
               ))}

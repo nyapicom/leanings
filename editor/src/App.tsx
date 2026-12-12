@@ -13,7 +13,7 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result, type EditRow, type ResultState } from './Result.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
-import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, unchanged, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, editShow, emptyOld, linkedGroups, mergeCommands, parentsOfEdit, realizeIds, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, unchanged, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
 import { displayText } from './model.ts'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
@@ -572,15 +572,18 @@ export default function App() {
     if (cmd.output !== 'edits') return setReport({ title, text, busy: false })
 
     type LeanMsg = { line: number; severity: string; message: string }
-    const rowOf = (e: Edit): EditRow => {
+    const rowOf = (e: Edit, all: Edit[] = edits): EditRow => {
       const s = o.sentences.find((x) => x.id === e.id)
-      const problem = editProblem(o, e)
+      const problem = editProblem(o, e, all)
       return {
         key: editKey(e),
         edit: e,
-        label: editLabel(e),
-        text: s ? displayText(s.text, (t) => label(t)) : e.id,
+        label: editLabel(e, o),
+        text: s ? displayText(s.text, (t) => label(t)) : parentsOfEdit(o, all, e.id),
         old: currentOf(o, e),
+        oldEmpty: emptyOld(o, e),
+        next: editShow(o, e, all),
+        group: linkedGroups(o, all).get(editKey(e)),
         status: problem ? 'unknown' : 'checking',
         errors: problem ?? '',
         accept: false,
@@ -590,14 +593,14 @@ export default function App() {
     const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e))
     let edits = changed(parseEdits(text, cmd.edits))
     let answers = text
-    setReport({ title, text: answers, busy: false, edits: edits.map(rowOf) })
+    setReport({ title, text: answers, busy: false, edits: edits.map((e) => rowOf(e)) })
     if (!edits.length) return
     try {
       // 入れる前のエラー（案で新しく出たものだけを見るため）
       const base: LeanMsg[] = await invoke('lean_check', { path: p, text: source })
       const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
       for (let round = 0; ; round++) {
-        const known = edits.filter((e) => !editProblem(o, e))
+        const known = edits.filter((e) => !editProblem(o, e, edits))
         const after = outlineToLean(applyEdits(o, known))
         const keys = commandKeys(after)
         const cand: LeanMsg[] = await invoke('lean_check', { path: p, text: after })
@@ -608,12 +611,15 @@ export default function App() {
         }
         const mine = new Set(known.flatMap(editLineKeys))
         const broken = fresh.filter((m) => !mine.has(keys[m.line]))
-        const rows = edits.map((e) => {
+        const rows0 = edits.map((e) => {
           const r = rowOf(e)
           if (r.status === 'unknown') return r
           const errs = errsOf(e)
           return { ...r, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length } as EditRow
         })
+        // 新しい文とそれを指す案は一緒に入れる：まとまりの中に通らない案があれば、どれも選ばない
+        const badGroups = new Set(rows0.filter((r) => r.status !== 'ok').map((r) => r.group))
+        const rows = rows0.map((r) => (badGroups.has(r.group) ? { ...r, accept: false } : r))
         const done = !fresh.length || round >= RETRIES
         setReport((r) =>
           same(r)
@@ -651,7 +657,8 @@ export default function App() {
     if (!report?.edits || !editor) return
     const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
     if (!chosen.length) return
-    store.commit(applyEdits(store.outline, chosen), { hint: hintHere(editor) })
+    // 新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
+    store.commit(applyEdits(store.outline, realizeIds(store.outline, chosen)), { hint: hintHere(editor) })
     setReport({ ...report, applied: true })
   }
 

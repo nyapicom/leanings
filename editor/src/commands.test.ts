@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEdits, buildPrompt, commandKeys, currentOf, descendants, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds, unchanged } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, descendants, describeError, editProblem, linkedGroups, newIds, parseCommand, parseEdits, realizeIds, retryPrompt, targetIds, unchanged } from './commands.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
@@ -135,4 +135,37 @@ test('本文の書き換え案（ADR 0030）：取り出し・書き換えてよ
   assert.ok(prompt.includes('s_a の例（∋）'))
   assert.ok(!prompt.includes('Leanings の形式化と証明'))
   assert.ok(!prompt.includes('sentence <ID> ≝'))
+})
+
+test('子の文を足す（ADR 0031）：関係の読み取り・新しい文・まとまり・本当の ID', () => {
+  const a = '```leanings-edits\nsentence s_c "もう一つ" + new_1 ⇐ new_2\nsentence new_1 "裏付け [[new_2]]" ∋ new_3\nsentence new_2 "前提"\nsentence new_3 "例"\nsentence new_9 "迷子"\n```'
+  const es = parseEdits(a, ['text', 'children'])
+  assert.deepEqual(es[0], { kind: 'text', id: 's_c', text: 'もう一つ', claimed: false, froms: [['new_2']], items: [{ kind: '+', id: 'new_1' }] })
+  // children がなければ関係は読まない
+  assert.deepEqual(parseEdits(a, ['text'])[0], { kind: 'text', id: 's_c', text: 'もう一つ' })
+  const o = outline()
+  assert.deepEqual([...newIds(o, es)], ['new_1', 'new_2', 'new_3'])
+  assert.equal(editProblem(o, es[4], es), 'どの文からも指されていない新しい文')
+  assert.equal(editProblem(o, { kind: 'text', id: 's_a', text: 'x', items: [{ kind: '•', id: 's_zz' }] }), '知らない文を指している：s_zz')
+  const g = linkedGroups(o, es)
+  assert.equal(new Set(es.slice(0, 4).map((e) => g.get(`text:${e.id}`))).size, 1)
+  // 本文のリンクで新しい文を指す案も同じまとまり
+  const es2 = [...es, { kind: 'text' as const, id: 's_b', text: '補足 [[new_3]]' }]
+  assert.equal(linkedGroups(o, es2).get('text:s_b'), linkedGroups(o, es2).get('text:new_3'))
+  assert.ok(!unchanged(o, es[0]))
+  assert.ok(unchanged(o, { kind: 'text', id: 's_b', text: '補足', items: [] }))
+  let n = 0
+  const real = realizeIds(o, es, () => `s_x${++n}`)
+  const o2 = applyEdits(o, real)
+  const c = o2.sentences.find((s) => s.id === 's_c')!
+  assert.deepEqual(c.items, [{ kind: '+', id: 's_x1' }])
+  assert.deepEqual(c.froms, [['s_x2']])
+  assert.equal(o2.sentences.find((s) => s.id === 's_x1')!.text, '裏付け [[s_x2]]')
+  assert.deepEqual(o2.sentences.find((s) => s.id === 's_x1')!.items, [{ kind: '∋', id: 's_x3' }])
+  assert.ok(!o2.sentences.some((s) => s.id === 'new_9'))
+  // 今の組を含む組は置き換える（組の証明は外す）
+  const o3 = { ...o, sentences: o.sentences.map((s) => (s.id === 's_c' ? { ...s, froms: [['s_b']], proofs: { s_b: 'p' } } : s)) }
+  const o4 = applyEdits(o3, [{ kind: 'text', id: 's_c', text: 'もう一つ', froms: [['s_b', 's_a']] }])
+  assert.deepEqual(o4.sentences[2].froms, [['s_b', 's_a']])
+  assert.deepEqual(o4.sentences[2].proofs, {})
 })
