@@ -45,21 +45,24 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.row-selected { background: var(--selected); border-radius: 4px; }
 .editor li.row-selected li.row-selected { background: none; }
 .editor li::marker { color: var(--muted); }
-.editor li[data-claimed="true"] > p { font-weight: 600; }
+/* 主張（⊢）。確立した文（ADR 0020）は主張していなくても定理として主張と同じに描く（ADR 0021） */
+.editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
 /* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
 .editor li { position: relative; }
-.editor li[data-claimed="true"], .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"] { list-style: none; }
-.editor li[data-claimed="true"]::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before {
+.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"] { list-style: none; }
+.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before {
   /* 数学記号は欧文の基準線に乗るので、和文の行の中心より下に見える。0.2em 上げる */
   position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
-.editor li[data-claimed="true"]::before { content: "⊢"; }
+.editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
 .editor li[data-rel="premise"]::before { content: "∵"; }
 .editor li[data-rel="+"]::before { content: "+"; }
 /* ∋ は親から出る向き（橙）。支える向き（∵ +）は青 */
 .editor li[data-rel="∋"]::before { content: "∋"; color: var(--derives); }
 /* • その他：主張していれば ⊢、していなければ普通の点 */
-.editor li[data-rel="•"][data-claimed="true"]::before { content: "⊢"; }
+.editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
+/* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
+.editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
 /* 前提の組：組の最初の文にだけ ∵ を出し、組を括弧でくくる */
 .editor li[data-rel="premise"]:not([data-gstart])::before { content: ""; }
 .editor li[data-rel="premise"]::before { left: -24px; }

@@ -416,6 +416,9 @@ export default function App() {
                   />
                   主張する（⌘Enter）
                 </label>
+                {lastDoc.current && establishedOf(lastDoc.current).has(sel.id) && (
+                  <div className="proved">確立している（定理）。主張しなくても ⊢ を緑で出す</div>
+                )}
                 <div className="formal">
                   <div>形式化（Lean の項。名詞なら述語でよい）{sel.formal?.trim() ? ' ✓' : ''}</div>
                   <textarea
