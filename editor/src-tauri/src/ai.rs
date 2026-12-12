@@ -5,8 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
+
+use crate::env::{full_path, which};
 
 /// 知っている AI の CLI
 struct Known {
@@ -48,33 +50,6 @@ pub struct Found {
 pub struct Provider {
     id: String,
     command: Option<String>,
-}
-
-fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
-}
-
-/// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す
-fn full_path() -> String {
-    let h = home();
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let login = Command::new(&shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let base = std::env::var("PATH").unwrap_or_default();
-    format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
-}
-
-fn which(bin: &str, path: &str) -> Option<PathBuf> {
-    path.split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(bin))
-        .find(|p| p.is_file())
 }
 
 /// 手元にある AI の CLI を探す
@@ -124,7 +99,7 @@ pub async fn ai_run(provider: Provider, prompt: String, path: String) -> Result<
 
 fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<String, String> {
     let file = Path::new(&path);
-    let cwd = crate::lake_root(file)
+    let cwd = crate::lean::lake_root(file)
         .or_else(|| file.parent().map(Path::to_path_buf))
         .ok_or("文書のフォルダが分からない")?;
     let env_path = full_path();
@@ -229,144 +204,5 @@ mod tests {
         let r = run_blocking(Provider { id, command }, prompt, doc);
         println!("{r:?}");
         assert!(r.is_ok());
-    }
-}
-
-/// Lean で確かめた結果の1件
-#[derive(Serialize, Debug)]
-pub struct LeanMessage {
-    /// 0 始まりの行
-    line: usize,
-    severity: String,
-    message: String,
-}
-
-/// 書き換え案を確かめる（ADR 0026）。text を一時ファイルに書き、文書の Lake プロジェクトで `lake env lean` にかける
-#[tauri::command]
-pub async fn lean_check(path: String, text: String) -> Result<Vec<LeanMessage>, String> {
-    tauri::async_runtime::spawn_blocking(move || lean_check_blocking(&path, &text))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, String> {
-    let root = crate::lake_root(Path::new(path)).ok_or("Lake プロジェクトが見つからない")?;
-    let tmp = std::env::temp_dir().join(format!(
-        "leanings-check-{}-{}.lean",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    ));
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    let env_path = full_path();
-    let lake = which("lake", &env_path).ok_or("lake が見つからない")?;
-    let out = Command::new(lake)
-        .args(["env", "lean"])
-        .arg(&tmp)
-        .current_dir(&root)
-        .env("PATH", &env_path)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("lake を起動できない：{e}"));
-    let _ = std::fs::remove_file(&tmp);
-    let out = out?;
-    let all = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    Ok(parse_lean_output(&all, &tmp.to_string_lossy()))
-}
-
-/// `<file>:<行>:<桁>: error: …`（続く行も同じメッセージ）を拾う
-fn parse_lean_output(all: &str, file: &str) -> Vec<LeanMessage> {
-    let mut out: Vec<LeanMessage> = Vec::new();
-    let prefix = format!("{file}:");
-    for l in all.lines() {
-        if let Some(rest) = l.strip_prefix(&prefix) {
-            let mut parts = rest.splitn(4, ':');
-            let line = parts.next().and_then(|x| x.parse::<usize>().ok());
-            let _col = parts.next();
-            // `error` のほか `error(lean.synthInstanceFailed)` の形もある
-            let sev = parts.next().map(|x| x.trim().split('(').next().unwrap_or("").to_string());
-            let msg = parts.next().map(|x| x.trim_start().to_string());
-            if let (Some(line), Some(severity), Some(message)) = (line, sev, msg) {
-                out.push(LeanMessage { line: line.saturating_sub(1), severity, message });
-                continue;
-            }
-        }
-        if let Some(last) = out.last_mut() {
-            last.message.push('\n');
-            last.message.push_str(l);
-        }
-    }
-    out
-}
-
-/// ワークスペースのコマンド（ADR 0026）：`<dir>/.leanings/commands/*.md`。（ファイル名, 中身）
-#[tauri::command]
-pub fn list_commands(dir: String) -> Vec<(String, String)> {
-    let d = Path::new(&dir).join(".leanings").join("commands");
-    let mut out: Vec<(String, String)> = std::fs::read_dir(&d)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .filter_map(|p| Some((p.to_string_lossy().into_owned(), std::fs::read_to_string(&p).ok()?)))
-        .collect();
-    out.sort();
-    out
-}
-
-/// コマンドの雛形を作る。作ったファイルのパスを返す（あれば作らない）
-#[tauri::command]
-pub fn create_command(dir: String, name: String, text: String) -> Result<String, String> {
-    let d = Path::new(&dir).join(".leanings").join("commands");
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let p = d.join(format!("{name}.md"));
-    if !p.exists() {
-        std::fs::write(&p, text).map_err(|e| e.to_string())?;
-    }
-    Ok(p.to_string_lossy().into_owned())
-}
-
-/// ファイルを既定のアプリで開く（macOS の open）
-#[tauri::command]
-pub fn open_path(path: String) -> Result<(), String> {
-    Command::new("open")
-        .arg(&path)
-        .status()
-        .map_err(|e| e.to_string())
-        .and_then(|s| if s.success() { Ok(()) } else { Err(format!("開けない：{path}")) })
-}
-
-#[cfg(test)]
-mod check_tests {
-    use super::*;
-
-    #[test]
-    fn parses_lean_output() {
-        let all = "/t/x.lean:40:33: error(lean.x): Type mismatch\n  a\nhas type\n/t/x.lean:2:0: warning: unused\n";
-        let m = parse_lean_output(all, "/t/x.lean");
-        assert_eq!(m.len(), 2);
-        assert_eq!(m[0].line, 39);
-        assert_eq!(m[0].severity, "error");
-        assert_eq!(m[0].message, "Type mismatch\n  a\nhas type");
-        assert_eq!(m[1].severity, "warning");
-    }
-}
-
-#[cfg(test)]
-mod lean_check_tests {
-    use super::*;
-
-    /// 実際に lake env lean を動かす（数秒かかる）。cargo test lean_check_real -- --ignored
-    #[test]
-    #[ignore]
-    fn lean_check_real() {
-        let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/Docs/Samples/Proof.lean");
-        let m = lean_check_blocking(doc, "import Leanings\n\nsentence s_x ≝ 1 = \"a\"\nsentence s_x \"x\"\n").unwrap();
-        assert!(m.iter().any(|m| m.severity == "error" && m.line == 2), "{:?}", m.iter().map(|m| (m.line, &m.message)).collect::<Vec<_>>());
-        let ok = lean_check_blocking(doc, "import Leanings\n\nsentence s_x ≝ 1 = 1\nsentence s_x \"x\"\n").unwrap();
-        assert!(ok.iter().all(|m| m.severity != "error"));
     }
 }
