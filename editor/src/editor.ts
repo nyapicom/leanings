@@ -386,6 +386,40 @@ function enter(editor: Editor): boolean {
   return true
 }
 
+/**
+ * 項目の中に2つ目の段落があれば、そこで文を分ける。音声入力の途中で return を押すと、キーとしては届かず
+ * WebKit が段落を直接足すので、項目の中に段落が2つできる（行頭の点のない行になる）
+ */
+function splitStray(editor: Editor): boolean {
+  if (editor.view.composing || store.rendering) return false
+  for (const r of rows(editor.state.doc)) {
+    const extra: { pos: number; node: PMNode }[] = []
+    r.node.forEach((n, off, i) => {
+      if (i > 0 && n.type.name === 'paragraph') extra.push({ pos: r.pos + 1 + off, node: n })
+    })
+    if (!extra.length) continue
+    // 足された段落の本文を最初の段落の後ろへつなげ、つなぎ目で Enter する
+    const para = r.node.firstChild!
+    const join = r.pos + 2 + para.content.size
+    const tr = editor.state.tr
+    for (const e of [...extra].reverse()) tr.delete(e.pos, e.pos + e.node.nodeSize)
+    const tail = extra.flatMap((e) => (e.node.content.size ? [e.node.content] : []))
+    for (const c of [...tail].reverse()) tr.insert(join, c)
+    tr.setSelection(TextSelection.create(tr.doc, join))
+    editor.view.dispatch(tr.setMeta('leanings', true))
+    pullTexts(editor)
+    enter(editor)
+    return true
+  }
+  return false
+}
+
+/** 変換が終わってから fn を実行する（ProseMirror の composing は compositionend より遅れて下りる） */
+function afterComposing(editor: Editor, fn: () => void, tries = 20) {
+  if (!editor.view.composing) fn()
+  else if (tries > 0) setTimeout(() => afterComposing(editor, fn, tries - 1), 50)
+}
+
 function backspace(editor: Editor): boolean {
   const sel = editor.state.selection
   const c = currentOcc(editor)
@@ -565,6 +599,17 @@ export const SentenceKeys = Extension.create({
     return [
       new Plugin({
         key: new PluginKey('sentenceGuard'),
+        // 止められずに段落が足されたときは、ここで文を分ける
+        view: () => ({
+          update: (view) => {
+            let stray = false
+            view.state.doc.descendants((n) => {
+              if (n.type.name === 'listItem' && n.childCount > 1 && n.child(1).type.name === 'paragraph') stray = true
+              return !stray
+            })
+            if (stray) setTimeout(() => afterComposing(editor, () => splitStray(editor)), 0)
+          },
+        }),
         // 描き直し以外で、項目の並び（構造）を変える変更は受け付けない
         filterTransaction: (tr) => {
           if (!tr.docChanged || store.rendering || tr.getMeta('leanings')) return true
@@ -582,6 +627,15 @@ export const SentenceKeys = Extension.create({
           },
           handleDrop: () => true,
           handleDOMEvents: {
+            // 変換中（音声入力など）の return はキーとして届かず、WebKit が段落を足そうとする。止めて Enter にする
+            beforeinput: (view, event) => {
+              const e = event as InputEvent
+              if (e.inputType !== 'insertParagraph' && e.inputType !== 'insertLineBreak') return false
+              if (!e.cancelable) return false // 足された段落は view の update で分ける
+              e.preventDefault()
+              setTimeout(() => afterComposing(editor, () => splitStray(editor) || enter(editor)), 0)
+              return true
+            },
             // ProseMirror が変換の結果を読み終えてから、ほかの出現を合わせ、待たせていた処理を行う
             compositionstart: (view) => {
               composeStart = composeRange(view.state)
@@ -601,6 +655,7 @@ export const SentenceKeys = Extension.create({
                 if (editor.view.composing) return
                 if (start) fixComposed(editor, start, data)
                 pullTexts(editor)
+                splitStray(editor)
                 afterCompose.splice(0).forEach((f) => f())
               }, 50)
               // 確定の文字が遅れて入ったときのために、もう一度確かめる
