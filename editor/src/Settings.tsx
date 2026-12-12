@@ -270,7 +270,7 @@ function CommandsSection(props: CommandsSectionProps) {
                 <span className="error-text">{c.error}</span>
               ) : (
                 <>
-                  {c.output === 'edits' ? `書き換え案（${c.edits.map((x) => ({ text: '本文', children: '子', formal: '形式化', proof: '証明' })[x]).join('・')}）` : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
+                  {c.output === 'edits' ? `書き換え案（${c.edits.map((x) => ({ text: '本文', children: '子', arrange: '子の並び', formal: '形式化', proof: '証明' })[x]).join('・')}）` : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
                   {'　'}
                   {c.builtin ? '組み込み' : c.id}
                 </>

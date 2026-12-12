@@ -141,11 +141,24 @@ const childrenSpec = `## 子の文を足す
 - 前提を足すとき：\`⇐ <ID …>\` は新しい組。今ある組に足すなら、今の組の文をすべて含めて書く（\`⇐ s_a s_b new_3\` は組 \`s_a s_b\` を置き換える）。
 - 本文の \`[[new_1]]\` で新しい文を指してもよい。`
 
+/** 子の並びを置き換える書き方（ADR 0034） */
+const arrangeSpec = `## 子の並びを置き換える（再配置）
+
+- 文の行 \`sentence <ID> "<本文>" <関係…>\` を書くと、その文の関係（\`⇐\`・\`∋\`・\`+\`・\`•\`）を**書いた並びに置き換える**（書いた順が表示の順。書かなかった今の関係は外れる。関係を書かなければ子をなくす）。書かなかった文は今のまま。
+- 今ある文の本文と \`⊢\` は変わらない（本文は今のものをそのまま写す。変えても入らない）。
+- 新しい文は、文書にない仮の ID（\`new_1\`・\`new_2\` …。英数字と \`_\`）で同じ形に書き、どれかの文の関係から指す。エディタが入れるときに本当の ID に替える。
+- 文は消えない。今ある文を、どこからも指されなくなるように外してはいけない（必ずどこかの文の子に置き直す）。
+- 対象の文（とその下）の関係だけを書く。対象の外の文の関係は書かない。
+- 案はまとめて1つの並べ替えとして入る（一部だけは選べない）。`
+
 /** 書き換え案の返し方（edits のコマンドに、エディタが足す） */
 function editsSpec(scopes: EditScope[]): string {
   const forms: string[] = []
   const example: string[] = []
-  if (scopes.includes('children')) {
+  if (scopes.includes('arrange')) {
+    forms.push('`sentence <ID> "<本文>" <関係…>`（その文の関係をこの並びに置き換える。今ある文は今の本文をそのまま写す。新しい文も同じ形。Lean の文字列で、`"` と `\\` は `\\` で逃がす）')
+    example.push('sentence s_abc "今の本文" • new_1 • new_2', 'sentence new_1 "まとまりの見出し" • s_a • s_b', 'sentence new_2 "もう一つのまとまり" ⇐ s_c s_d • s_e', 'sentence s_a "今の本文"')
+  } else if (scopes.includes('children')) {
     forms.push('`sentence <ID> "<本文>" <足す関係…>`（本文と足す関係。今の本文を変えないなら今の本文をそのまま書く。新しい文も同じ形。Lean の文字列で、`"` と `\\` は `\\` で逃がす）')
     example.push('sentence s_abc "自然数に 0 を足しても変わらない" + new_1', 'sentence new_1 "0 + 0 = 0 で確かめられる" ∋ new_2', 'sentence new_2 "例：3 + 0 = 3"')
   } else if (scopes.includes('text')) {
@@ -161,8 +174,9 @@ function editsSpec(scopes: EditScope[]): string {
     example.push('sentence s_abc := by\n  intro n\n  exact h_s_def n')
   }
   const fixed = [
-    !scopes.includes('text') && !scopes.includes('children') && '文の本文',
-    scopes.includes('children') ? '今ある関係（外す・並べ替える）' : '前提の組（`⇐` の並び）・文の関係',
+    !scopes.includes('text') && !scopes.includes('children') && !scopes.includes('arrange') && '文の本文',
+    scopes.includes('arrange') && !scopes.includes('text') && '今ある文の本文と `⊢`',
+    scopes.includes('arrange') ? false : scopes.includes('children') ? '今ある関係（外す・並べ替える）' : '前提の組（`⇐` の並び）・文の関係',
     !scopes.includes('formal') && '形式化',
     !scopes.includes('proof') && '証明',
   ].filter(Boolean)
@@ -175,7 +189,7 @@ function editsSpec(scopes: EditScope[]): string {
 ${example.join('\n')}
 \`\`\`
 
-変えないものは書かない。${fixed.join('・')}は変えられない。${scopes.includes('children') ? '' : '新しい文は足せない。'}ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ${checked ? '、通らなければエラーを渡してもう一度頼むことがある' : ''}。最後にユーザーが差分を見て選ぶ。`
+変えないものは書かない。${fixed.join('・')}は変えられない。${scopes.includes('children') || scopes.includes('arrange') ? '' : '新しい文は足せない。'}ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ${checked ? '、通らなければエラーを渡してもう一度頼むことがある' : ''}。最後にユーザーが差分を見て選ぶ。`
 }
 
 /** 文の親（関係を持っている文）と、どの関係の子か */
@@ -196,8 +210,9 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     `<手順>\n${cmd.body}\n</手順>`,
   ]
   if (cmd.output === 'edits') {
-    if (cmd.edits.includes('text') || cmd.edits.includes('children')) parts.push(textSpec)
-    if (cmd.edits.includes('children')) parts.push(childrenSpec)
+    if (cmd.edits.some((x) => x === 'text' || x === 'children' || x === 'arrange')) parts.push(textSpec)
+    if (cmd.edits.includes('arrange')) parts.push(arrangeSpec)
+    else if (cmd.edits.includes('children')) parts.push(childrenSpec)
     if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(leaningsSpec)
     parts.push(editsSpec(cmd.edits))
   }
@@ -206,7 +221,9 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
       const s = get(o, id)
       const text = s ? displayText(s.text, (t) => label(t)) : ''
       const parents = s ? parentsOf(o, id) : []
-      return `- ${id}：${text || '（空）'}${parents.length ? `（${parents.join('・')}）` : ''}${s?.formal ? `（形式化：${s.formal.trim()}）` : '（未形式化）'}${s && hasProof(s) ? '（証明あり）' : ''}`
+      // 子の並びを置き換えるときは、対象の根（親が対象の外）を示す（ADR 0034）
+      const isRoot = cmd.edits.includes('arrange') && cmd.output === 'edits' && !parents.some((p) => ids.includes(p.split(' ')[0]))
+      return `- ${id}${isRoot ? '（対象の根）' : ''}：${text || '（空）'}${parents.length ? `（${parents.join('・')}）` : ''}${s?.formal ? `（形式化：${s.formal.trim()}）` : '（未形式化）'}${s && hasProof(s) ? '（証明あり）' : ''}`
     })
     parts.push(`<対象の文>\nこの文だけを扱う（ほかの文は読むだけ。ただし対象の文の形式化・証明に要るなら、ほかの文を形式化してもよい）。\n${lines.join('\n')}\n</対象の文>`)
   }

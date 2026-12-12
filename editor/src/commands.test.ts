@@ -170,3 +170,47 @@ test('子の文を足す（ADR 0031）：関係の読み取り・新しい文・
   assert.deepEqual(o4.sentences[2].froms, [['s_b', 's_a']])
   assert.deepEqual(o4.sentences[2].proofs, {})
 })
+
+test('子の並びを置き換える（ADR 0034）：読み取り・本文は変えない・組の証明・迷子・まとまり・プロンプト', () => {
+  // s_r の下に s_a s_b s_c が雑多に並ぶ。s_r ⇐ s_a には証明がある
+  const o: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_r', '題'), claimed: true, froms: [['s_a']], proofs: { s_a: 'p' }, items: [{ kind: '•', id: 's_b' }, { kind: '•', id: 's_c' }] },
+      emptySentence('s_a', 'あ'),
+      emptySentence('s_b', 'い'),
+      emptySentence('s_c', 'う'),
+    ],
+  }
+  const a = '```leanings-edits\nsentence s_r "書き換えた題" ⇐ s_a • new_1\nsentence new_1 "いとう" ⊢ • s_b + s_c\n```'
+  const es = parseEdits(a, ['arrange'])
+  assert.deepEqual(es[0], { kind: 'arrange', id: 's_r', text: '書き換えた題', claimed: false, froms: [['s_a']], items: [{ kind: '•', id: 'new_1' }] })
+  assert.equal(editProblem(o, es[0], es), undefined)
+  // 2つの案は一緒に入れる
+  const g = linkedGroups(o, es)
+  assert.equal(g.get('arrange:s_r'), g.get('arrange:new_1'))
+  const o2 = applyEdits(o, realizeIds(o, es, () => 's_n'))
+  const r = o2.sentences[0]
+  assert.equal(r.text, '題')
+  assert.equal(r.claimed, true)
+  assert.deepEqual(r.items, [{ kind: '•', id: 's_n' }])
+  assert.deepEqual(r.proofs, { s_a: 'p' })
+  const n = o2.sentences.find((s) => s.id === 's_n')!
+  assert.equal(n.text, 'いとう')
+  assert.equal(n.claimed, true)
+  assert.deepEqual(n.items, [{ kind: '•', id: 's_b' }, { kind: '+', id: 's_c' }])
+  // s_c をどこにも置き直さないと、どの文からも指されなくなる
+  const lost = parseEdits('```leanings-edits\nsentence s_r "題" ⇐ s_a • s_b\n```', ['arrange'])
+  assert.match(editProblem(o, lost[0], lost)!, /どの文からも指されなくなる：「う」/)
+  // 組が変われば組の証明は外れる。並びが同じなら変わらない
+  assert.deepEqual(applyEdits(o, [{ kind: 'arrange', id: 's_r', text: '', claimed: false, froms: [['s_a', 's_b']], items: [{ kind: '•', id: 's_c' }] }]).sentences[0].proofs, {})
+  assert.ok(unchanged(o, { kind: 'arrange', id: 's_r', text: '', claimed: false, froms: [['s_a']], items: o.sentences[0].items }))
+  // プロンプト：置き換えの書き方と対象の根
+  const cmd = parseCommand('builtin:arrange', 'arrange', '---\noutput: edits\nedits: arrange\ntargets: subtree\n---\n整理する')
+  const ids = targetIds('subtree', ['s_r'], o)
+  const pr = buildPrompt(cmd, o, 'x.lean', '', ids)
+  assert.match(pr, /書いた並びに置き換える/)
+  assert.match(pr, /- s_r（対象の根）：題/)
+  assert.doesNotMatch(pr, /- s_a（対象の根）/)
+})
