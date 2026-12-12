@@ -261,6 +261,8 @@ export function pullTexts(editor: Editor) {
 /** 変換を始めたときの、段落の中の変換する範囲（前後に残る長さで持つ） */
 type ComposeStart = { key: string; before: number; after: number }
 let composeStart: ComposeStart | null = null
+/** 最後に届いた変換中の文字（compositionupdate の data） */
+let lastComposed = ''
 
 function composeRange(state: EditorState): ComposeStart | null {
   const { $from, $to } = state.selection
@@ -587,11 +589,17 @@ export const SentenceKeys = Extension.create({
             // ProseMirror が変換の結果を読み終えてから、ほかの出現を合わせ、待たせていた処理を行う
             compositionstart: (view) => {
               composeStart = composeRange(view.state)
+              lastComposed = ''
+              return false
+            },
+            compositionupdate: (_view, event) => {
+              lastComposed = (event as CompositionEvent).data ?? ''
               return false
             },
             compositionend: (_view, event) => {
               const start = composeStart
-              const data = (event as CompositionEvent).data ?? ''
+              // 音声入力では data が空で届き、本文は compositionend の後に入る。そのときは最後の変換中の文字を使う
+              const data = (event as CompositionEvent).data || lastComposed
               composeStart = null
               setTimeout(() => {
                 imeLog(`compositionend+50 composing=${editor.view.composing} waiting=${afterCompose.length}`)
@@ -600,6 +608,12 @@ export const SentenceKeys = Extension.create({
                 pullTexts(editor)
                 afterCompose.splice(0).forEach((f) => f())
               }, 50)
+              // 確定の文字が遅れて入ったときのために、もう一度確かめる
+              setTimeout(() => {
+                if (editor.view.composing || !start) return
+                fixComposed(editor, start, data)
+                pullTexts(editor)
+              }, 300)
               return false
             },
           },
