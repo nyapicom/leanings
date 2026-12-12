@@ -463,7 +463,8 @@ function copyText(editor: Editor, text: string) {
 
 /**
  * ⌘X（移す）・⌘C（参照を足す）：何も選んでいないとき、カーソルのある文を覚える。
- * ⌘X はその場所から文を外す（⌘V で置くまで、ほかで使われていなければ画面から消える）
+ * ⌘X はその場所から文を外す（⌘V で置くまで、ほかで使われていなければ画面から消える）。
+ * 置かずにもう一度 ⌘X すると、前に外した文は消える（⌘X を続けて行の削除に使える）
  */
 function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   if (!editor.state.selection.empty) return false
@@ -485,9 +486,13 @@ function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   const to = all[i - 1] ?? all.find((r) => r.pos >= c.pos + c.node.nodeSize)
   if (!to) return true // 最後の1文は切り取らない
   let o = store.outline
-  // 前に切り取ったまま置いていない文は、元の場所へ戻す
-  const prev = store.clip
-  if (prev?.mode === 'move' && get(o, prev.id)) o = addRel(o, prev.from.parent, prev.from.rel, prev.id)
+  // 前に切り取ったまま置いていない文は消す（画面に出ていない文。その子孫でほかに出ないものも）。⌘Z で戻る
+  if (store.clip?.mode === 'move') {
+    const shown = new Set<string>()
+    const walk = (x: Occ) => (shown.add(x.id), x.children.forEach(walk))
+    store.layout.roots.forEach(walk)
+    for (const s of o.sentences) if (!shown.has(s.id)) o = deleteSentence(o, s.id)
+  }
   o = removeRel(o, c.parent, c.rel, c.id)
   store.commit(o, { clip: cl, hint: { key: to.node.attrs.key, id: to.node.attrs.id, end: true } })
   return true
