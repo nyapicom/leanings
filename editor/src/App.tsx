@@ -22,6 +22,7 @@ import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, typ
 import { baseName, recall, relativeTo, remember } from './util.ts'
 import {
   currentOcc,
+  dropUnshown,
   extensions,
   hintHere,
   initialContent,
@@ -127,7 +128,9 @@ export default function App() {
   /** 文書を正本（Lean ファイル）に書き、Lean に確かめさせる */
   const sync = useCallback(async () => {
     if (!path.current) return
-    const text = outlineToLean(store.outline)
+    // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
+    const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
+    const text = outlineToLean(cut ? dropUnshown(store.outline, cut, []) : store.outline)
     if (text === lastText.current) return
     lastText.current = text
     const v = ++version.current

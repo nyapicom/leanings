@@ -15,7 +15,7 @@ import { Search } from '../search.ts'
 
 export { currentOcc, hintHere, labelOf, pullTexts, render, type Current } from './view.ts'
 export { whenNotComposing } from './compose.ts'
-export { targetSentenceIds } from './selection.ts'
+export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { provedKey, statusKey, type ProvedState } from './decorations.ts'
 
 /**
