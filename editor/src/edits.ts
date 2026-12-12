@@ -289,6 +289,15 @@ export function realizeIds(o: Outline, edits: Edit[], fresh: () => string = newI
   })
 }
 
+/** 子の並びの案が、今ある文の子（の集まり）を変えずに関係の種類・組・順だけを変えるか（ADR 0037） */
+function keepsChildren(o: Outline, e: Extract<Edit, { kind: 'arrange' }>): boolean {
+  const s = get(o, e.id)
+  if (!s) return false
+  const a = new Set(childIds(s))
+  const b = new Set(childIds(e))
+  return a.size === b.size && [...a].every((id) => b.has(id))
+}
+
 /** 一緒に入れないといけない案のまとまり（新しい文と、それを指す案）。案の鍵 → まとまりの代表の鍵 */
 export function linkedGroups(o: Outline, edits: Edit[]): Map<string, string> {
   const fresh = newIds(o, edits)
@@ -296,8 +305,9 @@ export function linkedGroups(o: Outline, edits: Edit[]): Map<string, string> {
   const find = (k: string): string => (parent.get(k) === k ? k : find(parent.get(k)!))
   const byNew = new Map(edits.filter((e) => isLine(e) && fresh.has(e.id)).map((e) => [e.id, editKey(e)]))
   const links = (e: Edit) => (isLine(e) ? [...e.text.matchAll(/\[\[([^\]|]+)/g)].map((m) => m[1]) : [])
-  // 子の並びの案は全体で1つの並べ替えなので、一緒に入れる（一部だけ入れると文が迷子になる。ADR 0034）
-  const arr = edits.filter((e) => e.kind === 'arrange').map(editKey)
+  // 子を動かす子の並びの案は全体で1つの並べ替えなので、一緒に入れる（一部だけ入れると文が迷子になる。ADR 0034）。
+  // 子は同じで関係の種類・組・順だけを変える案は、それだけで入れられる（ADR 0037）
+  const arr = edits.filter((e) => e.kind === 'arrange' && !keepsChildren(o, e)).map(editKey)
   for (const k of arr.slice(1)) parent.set(find(k), find(arr[0]))
   for (const e of edits)
     for (const t of [...relTargets(e), ...links(e)]) {

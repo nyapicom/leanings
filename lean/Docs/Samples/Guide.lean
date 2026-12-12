@@ -62,7 +62,7 @@ sentence s_ug0440 "形式化が本文の意味と合っているか（誤訳）�
 sentence s_ug0500 "AI のコマンド" • s_ug0510 • s_ug0520 • s_ug0530 • s_ug0540 • s_ug0550
 sentence s_ug0510 "⌘⇧P（F1）のコマンドパレットから、手元の AI の CLI（Claude Code・Codex・Gemini、または自分で足したコマンド）に頼む"
 sentence s_ug0520 "対象は、文書全体・カーソルの文・カーソルの文とその下（配置の木の子孫）から選ぶ"
-sentence s_ug0530 "組み込みのコマンド" • s_ug0531 • s_ug0532 • s_ug0533 • s_ug0534 • s_ug0535 • s_ug0536 • s_ug0537
+sentence s_ug0530 "組み込みのコマンド" • s_ug0531 • s_ug0532 • s_ug0533 • s_ug0534 • s_ug0535 • s_ug0536 • s_ug0537 • s_ug0538
 sentence s_ug0531 "形式化して証明する"
 sentence s_ug0532 "誤訳を直す"
 sentence s_ug0533 "Lean のエラーを直す"
@@ -70,6 +70,7 @@ sentence s_ug0534 "論証を点検する（書き換えず、報告だけ出す�
 sentence s_ug0535 "行の中身を埋める（たたき台）：空・書きかけの文に、位置に合う本文を書く"
 sentence s_ug0536 "子孫を作る（たたき台）：子の文を足す"
 sentence s_ug0537 "配下を整理する（KJ法）：カーソルの文の下の文を、本文を変えずに、見出しの文を足してまとまりに組み直す"
+sentence s_ug0538 "関係を点検する：前提の組・裏付け・例・その他が本文の意味に合っているかを見て、合わない関係の付け替えを案に出す"
 sentence s_ug0540 "書き換え案はエディタが Lean で確かめ（通らなければ AI に2回までやり直させ）、差分で見せる。↑↓・Space で選び、⌘Enter で入れる"
 sentence s_ug0550 "ワークスペースの .leanings/commands/ に .md を置くと、自分のコマンドを足せる。使う AI と優先順位は設定（⌘,）の AI の節で決める"
 sentence s_ug0600 "そのほかの機能" • s_ug0610 • s_ug0620 • s_ug0630 • s_ug0640 • s_ug0650

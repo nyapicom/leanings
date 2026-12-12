@@ -6,6 +6,7 @@ import reviewArgument from './commands/review-argument.md?raw'
 import fillRows from './commands/fill-rows.md?raw'
 import buildTree from './commands/build-tree.md?raw'
 import arrange from './commands/arrange.md?raw'
+import reviewRelations from './commands/review-relations.md?raw'
 import { parseCommand, type AiCommand } from './commands.ts'
 
 export const builtinCommands: AiCommand[] = [
@@ -13,6 +14,7 @@ export const builtinCommands: AiCommand[] = [
   parseCommand('builtin:fix-formal', 'fix-formal', fixFormal, true),
   parseCommand('builtin:fix-errors', 'fix-errors', fixErrors, true),
   parseCommand('builtin:review-argument', 'review-argument', reviewArgument, true),
+  parseCommand('builtin:review-relations', 'review-relations', reviewRelations, true),
   parseCommand('builtin:fill-rows', 'fill-rows', fillRows, true),
   parseCommand('builtin:build-tree', 'build-tree', buildTree, true),
   parseCommand('builtin:arrange', 'arrange', arrange, true),

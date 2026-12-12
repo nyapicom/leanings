@@ -200,6 +200,11 @@ test('子の並びを置き換える（ADR 0034）：読み取り・本文は変
   assert.equal(n.text, 'いとう')
   assert.equal(n.claimed, true)
   assert.deepEqual(n.items, [{ kind: '•', id: 's_b' }, { kind: '+', id: 's_c' }])
+  // 子は同じで関係だけを変える案は、ほかの案と別に入れられる（ADR 0037）
+  const rel = parseEdits('```leanings-edits\nsentence s_r "題" ⇐ s_a + s_b • s_c\nsentence new_1 "x"\nsentence s_a "あ" • new_1\n```', ['arrange'])
+  const gr = linkedGroups(o, rel)
+  assert.notEqual(gr.get('arrange:s_r'), gr.get('arrange:s_a'))
+  assert.equal(gr.get('arrange:s_a'), gr.get('arrange:new_1'))
   // s_c をどこにも置き直さないと、どの文からも指されなくなる
   const lost = parseEdits('```leanings-edits\nsentence s_r "題" ⇐ s_a • s_b\n```', ['arrange'])
   assert.match(editProblem(o, lost[0], lost)!, /どの文からも指されなくなる：「う」/)
