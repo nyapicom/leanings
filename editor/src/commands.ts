@@ -7,7 +7,7 @@
 //   targets: document, sentence   # 何について頼むか（パレットに対象ごとに出る）
 //   ---
 //   手順…
-import { displayText, proofKey, sameGroup, type Outline, type Sentence } from './model.ts'
+import { dedent, displayText, proofKey, sameGroup, type Outline, type Sentence } from './model.ts'
 import { update } from './ops.ts'
 
 export type CommandOutput = 'report' | 'edits'
@@ -169,10 +169,12 @@ export function parseEdits(answer: string): Edit[] {
       const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/)
       const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
       const p = c.match(/^\s*sentence\s+(\S+)\s*:=\s*([\s\S]*)$/)
+      // 文書は2行目からの字下げを外して持つ（model.ts の dedent）。案もそろえる
+      const body = (t: string) => dedent(t.trim()).replace(/[ \t]+$/gm, '')
       let e: Edit | null = null
-      if (f && f[2].trim()) e = { kind: 'formal', id: f[1], text: f[2].trim() }
-      else if (g && g[3].trim()) e = { kind: 'groupProof', id: g[1], group: g[2].split(/\s+/).filter(Boolean), text: g[3].trim() }
-      else if (p && p[2].trim()) e = { kind: 'proof', id: p[1], text: p[2].trim() }
+      if (f && f[2].trim()) e = { kind: 'formal', id: f[1], text: body(f[2]) }
+      else if (g && g[3].trim()) e = { kind: 'groupProof', id: g[1], group: g[2].split(/\s+/).filter(Boolean), text: body(g[3]) }
+      else if (p && p[2].trim()) e = { kind: 'proof', id: p[1], text: body(p[2]) }
       if (e) out.set(editKey(e), e)
     }
   }
@@ -195,6 +197,13 @@ export function currentOf(o: Outline, e: Edit): string | null {
   if (e.kind === 'proof') return s.proof?.trim() || null
   const g = s.froms.find((x) => sameGroup(x, e.group))
   return (g && s.proofs[proofKey(g)]?.trim()) || null
+}
+
+/** 案が今の形式化・証明と同じか（行末の空白と字下げの違いは見ない） */
+export function unchanged(o: Outline, e: Edit): boolean {
+  const norm = (t: string) => dedent(t.trim()).replace(/[ \t]+$/gm, '')
+  const cur = currentOf(o, e)
+  return cur != null && norm(cur) === norm(e.text)
 }
 
 /** 書き換え案を入れた文書（入れられない案は飛ばす） */

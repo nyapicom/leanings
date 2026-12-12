@@ -13,7 +13,7 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result, type EditRow, type ResultState } from './Result.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
-import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editKey, editLabel, editLineKeys, editProblem, mergeCommands, parseCommand, parseEdits, retryPrompt, targetIds, targetLabels, unchanged, type AiCommand, type CommandTarget, type Edit } from './commands.ts'
 import { displayText } from './model.ts'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
@@ -587,7 +587,7 @@ export default function App() {
       }
     }
     /** 今と同じ案は出さない */
-    const changed = (es: Edit[]) => es.filter((e) => currentOf(o, e) !== e.text.trim())
+    const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e))
     let edits = changed(parseEdits(text))
     let answers = text
     setReport({ title, text: answers, busy: false, edits: edits.map(rowOf) })

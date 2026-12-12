@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds } from './commands.ts'
+import { applyEdits, buildPrompt, commandKeys, currentOf, describeError, editProblem, parseCommand, parseEdits, retryPrompt, targetIds, unchanged } from './commands.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
@@ -21,12 +21,12 @@ test('parseEdits：leanings-edits のブロックから、複数行の項も含�
   const a = '理由…\n```leanings-edits\nsentence s_a ≝ ∀ n : Nat, n = n\nsentence s_b ≝ fun x : Nat =>\n  x % 2 = 0\n```\n後書き'
   assert.deepEqual(parseEdits(a), [
     { kind: 'formal', id: 's_a', text: '∀ n : Nat, n = n' },
-    { kind: 'formal', id: 's_b', text: 'fun x : Nat =>\n  x % 2 = 0' },
+    { kind: 'formal', id: 's_b', text: 'fun x : Nat =>\nx % 2 = 0' },
   ])
   assert.deepEqual(parseEdits('```lean\nsentence s_c ≝ True\n```'), [{ kind: 'formal', id: 's_c', text: 'True' }])
   const p = '```leanings-edits\nsentence s_a := by\n  exact h_s_b\nsentence s_c ⇐ s_a s_b := fun a _ => a\n```'
   assert.deepEqual(parseEdits(p), [
-    { kind: 'proof', id: 's_a', text: 'by\n  exact h_s_b' },
+    { kind: 'proof', id: 's_a', text: 'by\nexact h_s_b' },
     { kind: 'groupProof', id: 's_c', group: ['s_a', 's_b'], text: 'fun a _ => a' },
   ])
   assert.deepEqual(parseEdits('案なし'), [])
@@ -82,4 +82,14 @@ test('describeError：どの文のどこか', () => {
 test('commandKeys：行ごとに属するコマンド', () => {
   const src = 'import Leanings\n\nsentence s_a ≝ fun x =>\n  x\nsentence s_a "本文"\nsentence s_a := by\n  simp\nsentence s_b ⇐ s_a := id\ntheorem t : True := trivial'
   assert.deepEqual(commandKeys(src), ['other', 'other', 'formal:s_a', 'formal:s_a', 'sentence:s_a', 'proof:s_a', 'proof:s_a', 'proof:s_b', 'other'])
+})
+
+test('parseEdits・unchanged：Lean のソースの字下げのままの案も、文書の持ち方にそろえて比べる', () => {
+  const o: Outline = { header: '', rawAfter: {}, sentences: [{ ...emptySentence('s_a', 'a'), formal: '∀ n : Nat, n = n', proof: 'by\n  intro n\n  rfl' }] }
+  // ソースでは 2 文字下げて書かれる（outlineToLean の indent）
+  const [p, f] = parseEdits('```leanings-edits\nsentence s_a := by\n    intro n\n    rfl  \nsentence s_a ≝ ∀ n : Nat, n = n\n```')
+  assert.equal(p.text, 'by\nintro n\nrfl')
+  assert.ok(unchanged(o, p))
+  assert.ok(unchanged(o, f))
+  assert.ok(!unchanged(o, { kind: 'proof', id: 's_a', text: 'by\n  intro n\n  simp' }))
 })
