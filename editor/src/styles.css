@@ -114,3 +114,5 @@ pre.lean { font-size: 11px; white-space: pre-wrap; background: var(--bg); border
 .suggest-item { padding: 4px 8px; border-radius: 4px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggest-item.active { background: color-mix(in srgb, var(--link) 18%, transparent); }
 .suggest-item.create { color: var(--muted); }
+header .ws { font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: inherit; cursor: pointer; }
+header .docs { font: inherit; font-size: 12px; max-width: 320px; }

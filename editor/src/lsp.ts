@@ -25,12 +25,33 @@ export class LeanClient {
   uri = ''
   onDiagnostics: (d: Diagnostic[]) => void = () => {}
 
-  async start(docPath: string): Promise<void> {
-    await listen<string>('lsp-message', (e) => this.onMessage(JSON.parse(e.payload)))
-    const root: string = await invoke('lsp_start', { docPath })
+  private listening = false
+  /** いま動いている言語サーバーの Lake プロジェクトの根 */
+  private root = ''
+
+  /**
+   * 文書を開く。別の Lake プロジェクトの文書なら言語サーバーを起動し直す。
+   * 同じプロジェクトなら、前の文書を閉じて開き直すだけ
+   */
+  async openDoc(docPath: string, text: string, version: number): Promise<void> {
+    if (!this.listening) {
+      this.listening = true
+      await listen<string>('lsp-message', (e) => this.onMessage(JSON.parse(e.payload)))
+    }
+    const root: string | null = await invoke('doc_root', { path: docPath })
+    if (!root) throw `Lake プロジェクトの中にない（lakefile のあるフォルダの下に置く）：${docPath}`
+    clearInterval(this.keepAlive)
+    this.sessionId = null
+    if (root !== this.root) {
+      this.pending.clear()
+      this.root = await invoke('lsp_start', { docPath })
+      await this.request('initialize', { processId: null, rootUri: fileUri(this.root), capabilities: {} })
+      this.notify('initialized', {})
+    } else if (this.uri) {
+      this.notify('textDocument/didClose', { textDocument: { uri: this.uri } })
+    }
     this.uri = fileUri(docPath)
-    await this.request('initialize', { processId: null, rootUri: fileUri(root), capabilities: {} })
-    this.notify('initialized', {})
+    this.open(text, version)
   }
 
   private send(m: object) {

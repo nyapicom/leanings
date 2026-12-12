@@ -49,6 +49,58 @@ fn default_doc_path() -> String {
     p.canonicalize().unwrap_or(p).to_string_lossy().into_owned()
 }
 
+/// 文書のある Lake プロジェクトの根（言語サーバーを起動し直すかどうかの判断に使う）
+#[tauri::command]
+fn doc_root(path: String) -> Option<String> {
+    lake_root(Path::new(&path)).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// ワークスペース（フォルダ）の中の Leanings の文書（`import Leanings` を含む .lean ファイル）。
+/// 隠しフォルダと `.lake` などは見ない
+#[tauri::command]
+fn list_docs(dir: String) -> Result<Vec<String>, String> {
+    fn walk(dir: &Path, out: &mut Vec<String>, depth: usize) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "node_modules" || name == "build" {
+                continue;
+            }
+            if p.is_dir() {
+                walk(&p, out, depth + 1);
+            } else if name.ends_with(".lean") {
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    if text.lines().any(|l| l.trim() == "import Leanings") {
+                        out.push(p.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    let d = Path::new(&dir);
+    if !d.is_dir() {
+        return Err(format!("フォルダがない: {dir}"));
+    }
+    let mut out = Vec::new();
+    walk(d, &mut out, 0);
+    out.sort();
+    Ok(out)
+}
+
+/// 新しい文書を作る（すでにあれば作らない）
+#[tauri::command]
+fn create_doc(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if p.exists() {
+        return Err(format!("もうある: {path}"));
+    }
+    std::fs::write(p, "import Leanings\n").map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn read_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
@@ -126,8 +178,9 @@ fn lsp_send(state: State<AppState>, message: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![default_doc_path, read_file, write_file, lsp_start, lsp_send])
+        .invoke_handler(tauri::generate_handler![default_doc_path, doc_root, list_docs, create_doc, read_file, write_file, lsp_start, lsp_send])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

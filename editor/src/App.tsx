@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { outlineFromLean, outlineToLean, proofKey, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
@@ -165,31 +166,104 @@ export default function App() {
     }
   }, [applyDoc])
 
-  // 起動：既定の文書を開く（1回だけ）
-  const started = useRef(false)
-  useEffect(() => {
-    if (!editor || started.current) return
-    started.current = true
-    ;(async () => {
+  /** ワークスペース（文書を探すフォルダ）と、その中の文書 */
+  const [workspace, setWorkspace] = useState('')
+  const [docs, setDocs] = useState<string[]>([])
+
+  const refreshDocs = useCallback(async (dir: string) => {
+    try {
+      setDocs(await invoke('list_docs', { dir }))
+    } catch (e) {
+      setDocs([])
+      setStatus(`エラー：${String(e)}`)
+    }
+  }, [])
+
+  /** 文書を開く。開いている文書の書きかけは先に保存する */
+  const openDoc = useCallback(
+    async (p: string) => {
       try {
-        const p: string = await invoke('default_doc_path')
-        path.current = p
+        clearTimeout(timer.current)
+        if (path.current && path.current !== p) await sync()
         const text: string = await invoke('read_file', { path: p })
+        path.current = p
+        remember('doc', p)
         lastText.current = text
+        lastDoc.current = null
+        diagsRef.current = []
+        setDiags([])
+        setProblems([])
+        setExtraErrors({})
         const t0 = performance.now()
-        setStatus('Lean を起動中…')
-        await lean.current.start(p)
-        lean.current.open(text, 1)
-        await lean.current.waitDone(1)
+        setStatus('Lean で確かめ中…')
+        const v = ++version.current
+        await lean.current.openDoc(p, text, v)
+        await lean.current.waitDone(v)
         const doc = await lean.current.getDoc()
+        if (path.current !== p) return
         store.load(outlineFromLean(text, doc))
         applyDoc(doc, diagsRef.current)
         setStatus(`開いた（${Math.round(performance.now() - t0)} ms）`)
       } catch (e) {
         setStatus(`エラー：${typeof e === 'string' ? e : JSON.stringify(e)}`)
       }
+    },
+    [applyDoc, sync],
+  )
+
+  /** ワークスペースを選ぶ。前に開いていた文書がその中にあれば開き、なければ最初の文書を開く */
+  const openWorkspace = useCallback(
+    async (dir: string, doc?: string) => {
+      setWorkspace(dir)
+      remember('workspace', dir)
+      let list: string[] = []
+      try {
+        list = await invoke('list_docs', { dir })
+      } catch (e) {
+        setStatus(`エラー：${String(e)}`)
+      }
+      setDocs(list)
+      const target = doc && list.includes(doc) ? doc : list[0]
+      if (target) await openDoc(target)
+      else setStatus('このフォルダには Leanings の文書（import Leanings を含む .lean）がない。「新しい文書」で作れる')
+    },
+    [openDoc],
+  )
+
+  // 起動：前に開いていたワークスペースと文書（なければ既定の文書のフォルダ）を開く（1回だけ）
+  const started = useRef(false)
+  useEffect(() => {
+    if (!editor || started.current) return
+    started.current = true
+    ;(async () => {
+      const def: string = await invoke('default_doc_path')
+      const ws = recall('workspace') ?? def.slice(0, def.lastIndexOf('/'))
+      await openWorkspace(ws, recall('doc') ?? def)
     })()
-  }, [editor, applyDoc])
+  }, [editor, openWorkspace])
+
+  const chooseWorkspace = async () => {
+    const dir = await openDialog({ directory: true, defaultPath: workspace || undefined, title: 'ワークスペース（フォルダ）を選ぶ' })
+    if (typeof dir === 'string') await openWorkspace(dir)
+  }
+
+  const newDoc = async () => {
+    let p = await saveDialog({
+      defaultPath: workspace ? `${workspace}/Untitled.lean` : undefined,
+      filters: [{ name: 'Lean', extensions: ['lean'] }],
+      title: '新しい文書',
+    })
+    if (!p) return
+    if (!p.endsWith('.lean')) p += '.lean'
+    try {
+      await invoke('create_doc', { path: p })
+    } catch (e) {
+      // もうあれば、それを開く
+      if (!String(e).startsWith('もうある')) return setStatus(`エラー：${String(e)}`)
+    }
+    await refreshDocs(workspace)
+    await openDoc(p)
+  }
 
   /**
    * 右の欄で操作したら、編集中の文へフォーカスを戻す。選択欄にフォーカスが残ると、
@@ -257,7 +331,21 @@ export default function App() {
     <div className="app">
       <header>
         <strong>Leanings</strong>
-        <span className="path">{path.current}</span>
+        <button className="ws" onClick={chooseWorkspace} title={workspace}>
+          {baseName(workspace) || 'ワークスペース'} ▾
+        </button>
+        <select className="docs" value={path.current} onChange={(e) => openDoc(e.target.value)}>
+          {!docs.includes(path.current) && path.current && <option value={path.current}>{baseName(path.current)}</option>}
+          {docs.map((d) => (
+            <option key={d} value={d}>
+              {d.startsWith(workspace + '/') ? d.slice(workspace.length + 1) : d}
+            </option>
+          ))}
+        </select>
+        <button className="ws" onClick={newDoc}>
+          ＋ 新しい文書
+        </button>
+        <span className="path" />
         {store.clip && (
           <span className="clip">
             {store.clip.mode === 'move' ? '切り取り中' : '写し中'}：{label(store.clip.ids[0])}{store.clip.ids.length > 1 ? ` ほか${store.clip.ids.length - 1}文` : ''}（⌘V で置く）
@@ -441,6 +529,25 @@ export default function App() {
       </main>
     </div>
   )
+}
+
+function baseName(p: string): string {
+  return p.slice(p.lastIndexOf('/') + 1)
+}
+
+/** 表示の設定（前に開いていたワークスペースと文書）。読めなくても動く */
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(`leanings.${key}`, value)
+  } catch {}
+}
+
+function recall(key: string): string | null {
+  try {
+    return localStorage.getItem(`leanings.${key}`)
+  } catch {
+    return null
+  }
 }
 
 function SentenceSelect(props: {
