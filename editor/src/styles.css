@@ -86,10 +86,10 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-opened] > ul { background: color-mix(in srgb, var(--muted) 7%, transparent); border-radius: 4px; }
 /* 形式化された文（ADR 0011） */
 /* 状態の欄：本文の前に幅を決めて置き、行によって本文の位置がずれないようにする */
-/* 未形式化は薄い ○、形式化済みは ✓（ADR 0011） */
+/* 未形式化は何も出さない（欄の幅は残す）、形式化済みは ✓（ADR 0011） */
 /* 記号は段落の左の余白に絶対位置で置く。行の中（inline-block）に置くと、WKWebView で空の文に上下キーで移れない */
 .editor li > p { position: relative; padding-left: 1.02em; }
-.editor li > p::before { content: "○"; position: absolute; left: 0; top: 0; line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
+.editor li > p::before { content: ""; position: absolute; left: 0; top: 0; line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
 /* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
 .editor li.established > p::before { content: "✓"; color: var(--proof); }
