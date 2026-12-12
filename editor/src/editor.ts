@@ -6,7 +6,7 @@ import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from 
 import { ListItem } from '@tiptap/extension-list'
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { Node as PMNode } from '@tiptap/pm/model'
+import { Slice, type Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId, parsePieces, piecesToText, type Outline, type Piece } from './model.ts'
 import { childrenOf, layout, type Occ, type Rel } from './layout.ts'
@@ -741,6 +741,13 @@ function clip(editor: Editor, mode: 'move' | 'ref'): boolean {
   return true
 }
 
+/** 切り取ったまま置いていない文（⌘X）を消し、覚えたものを捨てる */
+function dropCut(editor: Editor) {
+  if (store.clip?.mode !== 'move') return
+  pullTexts(editor)
+  store.commit(dropUnshown(store.outline, new Set(store.clip.ids), []), { clip: null, hint: hintHere(editor) })
+}
+
 /** 覚えた文を、カーソルのある文の次（空の文ならその場所）に、同じ関係で置く。複数なら並びのまま */
 function pasteClip(editor: Editor): boolean {
   const cl = store.clip
@@ -918,17 +925,28 @@ export const SentenceKeys = Extension.create({
               ts.map((r) => Decoration.node(r.pos, r.pos + r.node.nodeSize, { class: 'row-selected' })),
             )
           },
-          handlePaste: (view, event) => {
+          handlePaste: (view, event, slice) => {
             const text = event.clipboardData?.getData('text/plain') ?? ''
             if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)
             if (text.includes('\n')) {
               view.dispatch(view.state.tr.insertText(text.replace(/\s*\n\s*/g, ' ')))
               return true
             }
+            // 文の中から写した文字（項目ごと写した形で届く）は、中身（文字とリンク）だけを入れる。
+            // そのまま貼ると、空の行では項目ごと置き換わり、構造の変更として止められていた
+            const blocks: PMNode[] = []
+            slice.content.descendants((n) => (n.isTextblock ? (blocks.push(n), false) : true))
+            if (blocks.length === 1) {
+              view.dispatch(view.state.tr.replaceSelection(new Slice(blocks[0].content, 0, 0)).scrollIntoView())
+              return true
+            }
             return false
           },
           handleDrop: () => true,
           handleDOMEvents: {
+            // 文の中の文字の切り取り・コピー：切り取ったまま置いていない文は消す（VS Code・Obsidian と同じ。⌘Z で戻る）
+            copy: () => (setTimeout(() => dropCut(editor), 0), false),
+            cut: () => (setTimeout(() => dropCut(editor), 0), false),
             // 変換中（音声入力など）の return はキーとして届かず、WebKit が段落を足そうとする。止めて Enter にする
             beforeinput: (view, event) => {
               const e = event as InputEvent
