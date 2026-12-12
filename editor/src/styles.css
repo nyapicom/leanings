@@ -165,7 +165,14 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .ai-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 .ai-add .muted { width: 100%; }
 .ai-add input { flex: 1; min-width: 120px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
-.editor-col { position: relative; flex: 1; display: flex; min-width: 0; }
+.editor-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+/* ズームしている場所（ADR 0038） */
+.crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; padding: 10px 48px 0 24px; font-size: 13px; color: var(--muted); }
+.crumbs button.link { color: var(--muted); }
+.crumbs button.link:hover { color: var(--fg); text-decoration: underline; }
+.crumbs .sep { margin: 0 6px; }
+.crumbs .here { color: var(--fg); }
+.zoomed .ProseMirror > ul > li > p { font-size: 1.3em; }
 .search-bar { position: absolute; top: 8px; right: 20px; z-index: 20; display: flex; gap: 8px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); padding: 4px 8px; font-size: 13px; }
 .search-bar input { width: 220px; border: none; background: transparent; color: var(--fg); font: inherit; outline: none; }
 .search-count { color: var(--muted); font-size: 12px; min-width: 4.5em; text-align: right; }

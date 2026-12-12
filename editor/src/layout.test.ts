@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { layout, flatten, type Occ } from './layout.ts'
+import { ancestry, layout, flatten, type Occ } from './layout.ts'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
 import { addRel, removeRel } from './ops.ts'
 
@@ -153,4 +153,24 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
   const l2 = layout(o, undefined, undefined, undefined, new Set([key]))
   assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
   assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
+})
+
+test('focus を渡せば、その文だけを根にしてその下を作る。祖先は最初に出るところまでの道（ADR 0038）', () => {
+  const o = doc(
+    s('題', { items: [{ kind: '•', id: '主張' }, { kind: '•', id: '別' }] }),
+    s('主張', { froms: [['P']], items: [{ kind: '•', id: '例' }] }),
+    s('P'),
+    s('例'),
+    s('別', { items: [{ kind: '•', id: '例' }] }),
+    s('孤立'),
+  )
+  // 全体では「例」は主張の下で展開し、別の下は2回目。ズームすれば別の下で展開する
+  assert.deepEqual(show(layout(o, undefined, undefined, undefined, undefined, '別').roots), ['別', '  •例'])
+  assert.deepEqual(show(layout(o, undefined, undefined, undefined, undefined, '主張').roots), ['主張', '  ∵P', '  •例'])
+  // ない文なら全体
+  assert.equal(layout(o, undefined, undefined, undefined, undefined, 'ない').roots.length, 2)
+  const full = layout(o).roots
+  assert.deepEqual(ancestry(full, 'P'), ['題', '主張'])
+  assert.deepEqual(ancestry(full, '題'), [])
+  assert.equal(ancestry(full, 'ない'), null)
 })

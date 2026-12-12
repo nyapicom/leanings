@@ -1,4 +1,5 @@
 // コマンドパレット（ADR 0022）。⌘⇧P（と F1）でコマンド、⌘P で文書を開く。
+// ⌘P は文書と、今の文書の文を探す（文を選ぶとそこへ行く。ADR 0038）。
 // ⌘P の欄で先頭に `>` を打つとコマンドに切り替わる（VS Code・Sublime Text・Zed と同じ）。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
@@ -19,6 +20,8 @@ export interface PaletteItem {
   key: string
   title: string
   detail?: string
+  /** 探すときに照らす文字（省けば題と説明） */
+  match?: string
   keys?: string
   disabled?: string
   run: () => void
@@ -45,7 +48,7 @@ export function Palette(props: {
     const q = isCmd ? query.slice(1).trim() : query.trim()
     const src: PaletteItem[] = isPick ? (props.pick?.items ?? []) : isCmd ? props.commands.map((c) => ({ key: c.id, ...c })) : props.docs
     return src
-      .map((it) => ({ it, s: fuzzyScore(q, it.title + (it.detail ? ' ' + it.detail : '')) }))
+      .map((it) => ({ it, s: fuzzyScore(q, 'match' in it && it.match !== undefined ? it.match : it.title + (it.detail ? ' ' + it.detail : '')) }))
       .filter((x) => x.s !== null)
       .sort((a, b) => a.s! - b.s!)
       .map((x) => x.it)
@@ -68,7 +71,7 @@ export function Palette(props: {
         <input
           ref={input}
           value={query}
-          placeholder={isPick ? props.pick?.placeholder : isCmd ? 'コマンドを探す' : '文書を探す（> を打つとコマンド）'}
+          placeholder={isPick ? props.pick?.placeholder : isCmd ? 'コマンドを探す' : '文書・文を探す（> を打つとコマンド）'}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -81,7 +84,7 @@ export function Palette(props: {
           }}
         />
         <div className="palette-list" ref={list}>
-          {items.length === 0 && <div className="palette-item muted">{isPick ? '合うものがない' : isCmd ? '合うコマンドがない' : '合う文書がない'}</div>}
+          {items.length === 0 && <div className="palette-item muted">{isPick ? '合うものがない' : isCmd ? '合うコマンドがない' : '合う文書・文がない'}</div>}
           {items.map((it, i) => (
             <div
               key={it.key}

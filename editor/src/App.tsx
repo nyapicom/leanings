@@ -32,11 +32,16 @@ import {
   render,
   setRelation,
   statusKey,
+  zoomIn,
+  zoomOut,
   targetSentenceIds,
   whenNotComposing,
 } from './editor/index.ts'
 
 const DEBOUNCE_MS = 400
+
+/** 長い本文を max 文字で切る */
+const short = (t: string, max: number) => (t.length > max ? t.slice(0, max) + '…' : t)
 
 export default function App() {
   const lean = useRef(new LeanClient())
@@ -342,6 +347,31 @@ export default function App() {
   const sel = cur ? get(o, cur.id) : undefined
   const label = (id: string) => labelOf(o, id) || id
 
+  /** ズームする文を変える（null で全体。ADR 0038）。今の文（なければズームしていた文）にカーソルを置く */
+  const zoomTo = (id: string | null) => {
+    if (editor) pullTexts(editor)
+    const at = cur?.id ?? store.focus
+    const i = id ? store.trail.indexOf(id) : -1
+    // パンくずの祖先へ戻るなら、道をそこまでにする
+    store.setFocus(id, at ? { id: at, end: true } : undefined, i >= 0 ? store.trail.slice(0, i) : undefined)
+  }
+
+  /** ⌘P で探す文（本文のある文。説明は祖先） */
+  const sentenceItems = (): PaletteItem[] =>
+    o.sentences
+      .filter((s) => s.text.trim())
+      .map((s) => {
+        const up = store.ancestry(s.id) ?? []
+        const t = label(s.id)
+        return {
+          key: `sentence:${s.id}`,
+          title: t,
+          match: t,
+          detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : '文',
+          run: () => store.goto({ id: s.id, end: true }),
+        }
+      })
+
   /** カーソルのある文の「主張」を切り替える */
   const toggleClaim = () => {
     if (!editor || !cur) return
@@ -542,12 +572,43 @@ export default function App() {
         backToEditor()
       },
     })),
+    {
+      id: 'view.zoomIn',
+      title: 'カーソルの文にズームする',
+      keys: '⌘.',
+      disabled: cur ? undefined : '文にカーソルがない',
+      run: () => {
+        if (editor) zoomIn(editor)
+        backToEditor()
+      },
+    },
+    {
+      id: 'view.zoomOut',
+      title: 'ズームを1段戻す',
+      keys: '⌘⇧.',
+      disabled: store.focus ? undefined : 'ズームしていない',
+      run: () => {
+        zoomOut(editor ?? undefined)
+        backToEditor()
+      },
+    },
+    {
+      id: 'view.zoomTop',
+      title: 'ズームをやめる（文書全体を見る）',
+      disabled: store.focus ? undefined : 'ズームしていない',
+      run: () => {
+        zoomTo(null)
+        backToEditor()
+      },
+    },
     { id: 'view.lean', title: showLean ? 'Lean のソースを隠す' : 'Lean のソースを見る', run: () => setShowLean((s) => !s) },
   ]
-  const docItems = docs.map((d) => {
+  const docItems: PaletteItem[] = docs.map((d) => {
     const rel = relativeTo(workspace, d)
     return { key: d, title: baseName(d), detail: rel === baseName(d) ? undefined : rel, run: () => void openDoc(d) }
   })
+  // ⌘P では今の文書の文も探せる（ADR 0038）。説明に祖先を出すが、探すのは本文だけ
+  if (palette === 'docs') docItems.push(...sentenceItems())
 
   const otherDiags = diags.filter((d) => d.severity === 1)
 
@@ -637,7 +698,24 @@ export default function App() {
       <main>
         <div className="editor-col">
           {search.bar}
-          <div className="editor-wrap">
+          {store.focus && (
+            <nav className="crumbs" aria-label="ズームしている場所">
+              <button className="link" onClick={() => zoomTo(null)} title="文書全体（⌘⇧. で1段戻る）">
+                {baseName(path.current) || '全体'}
+              </button>
+              {store.trail.map((a) => (
+                <span key={a}>
+                  <span className="sep">›</span>
+                  <button className="link" onClick={() => zoomTo(a)}>
+                    {short(label(a), 24)}
+                  </button>
+                </span>
+              ))}
+              <span className="sep">›</span>
+              <span className="here">{short(label(store.focus), 24)}</span>
+            </nav>
+          )}
+          <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`}>
             <EditorContent editor={editor} className="editor" />
           </div>
         </div>

@@ -20,6 +20,14 @@ function ensureFirst(editor: Editor): boolean {
   return true
 }
 
+/** 項目の深さ（根の項目が 0） */
+function depthOf(editor: Editor, r: Row): number {
+  const $p = editor.state.doc.resolve(r.pos)
+  let d = 0
+  for (let i = $p.depth - 1; i > 0; i--) if ($p.node(i).type.name === 'listItem') d++
+  return d
+}
+
 /** 子を展開している出現の、最初の子の項目 */
 function firstChildRow(node: PMNode): PMNode | null {
   let first: PMNode | null = null
@@ -45,6 +53,7 @@ export function enter(editor: Editor): boolean {
   const para = c.node.firstChild!
   let o = store.outline
   const s = emptySentence(newId())
+  if (c.rel.kind === 'root' && c.id === store.focus) return enterAtFocus(c, para)
   if (c.offset === 0 && para.content.size > 0) {
     // 先頭で Enter：前に空の文を足す
     o = addSentence(o, s, c.id, true)
@@ -65,6 +74,25 @@ export function enter(editor: Editor): boolean {
     o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: true })
     store.commit(o, { hint: { id: s.id, parent: c.parent, offset: 0 } })
   }
+  return true
+}
+
+/**
+ * ズームの根（ADR 0038）での Enter：新しい文はいつも最初の子にする（兄弟にすると、ズームの外に出て見えなくなる）。
+ * 先頭なら空の子を足し、でなければカーソルの後ろの本文を子へ移す
+ */
+function enterAtFocus(c: Current, para: PMNode): boolean {
+  const s = emptySentence(newId())
+  let o = store.outline
+  if (c.offset > 0 || para.content.size === 0) {
+    s.text = paragraphText(para.cut(c.offset))
+    const before = paragraphText(para.cut(0, c.offset))
+    o = update(o, c.id, (x) => void (x.text = before))
+  }
+  o = addSentence(o, s, c.id)
+  const first = firstChildRow(c.node)
+  o = first ? addRel(o, c.id, relOf(first.attrs), s.id, { id: first.attrs.id, after: false }) : addRel(o, c.id, { kind: '•' }, s.id)
+  store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
   return true
 }
 
@@ -176,7 +204,8 @@ export function indent(editor: Editor): boolean {
 
 export function outdent(editor: Editor): boolean {
   pullTexts(editor)
-  const ts = targets(editor).filter((r) => parentOf(r))
+  // ズームの根の直下の行は外さない（根にすると、ズームの外に出て見えなくなる。ADR 0038）
+  const ts = targets(editor).filter((r) => parentOf(r) && !(store.focus && parentOf(r) === store.focus && depthOf(editor, r) === 1))
   if (!ts.length) return true
   // 親から外し、祖父の • の子にする（親の後ろ。根なら親の後ろの根）。同じ親から出る行は並びを保つ
   const moved = new Map<string, string | null>()
@@ -326,4 +355,25 @@ export function insideHint(key: string, id: string): Hint {
   const s = get(store.outline, id)
   const k = s && childrenOf(s, (x) => !!get(store.outline, x), store.derived)[0]
   return k ? { key: `${key}/${relKey(k.rel)}:${k.id}`, id: k.id, offset: 0 } : { key, id, end: true }
+}
+
+/** ⌘.：カーソルの文にズームする（ADR 0038）。入ってきた道（今の祖先と、出現の道）を覚える */
+export function zoomIn(editor: Editor): boolean {
+  pullTexts(editor)
+  const c = currentOcc(editor)
+  if (!c || c.id === store.focus) return true
+  const path = c.key.split('/').slice(1, -1).map((p) => p.slice(p.indexOf(':') + 1))
+  store.setFocus(c.id, { key: `/root:${c.id}`, id: c.id, offset: c.offset }, [...(store.focus ? store.trail : []), ...path])
+  return true
+}
+
+/** ⌘⇧.：入ってきた道を1段戻る（なければ全体へ。ADR 0038） */
+export function zoomOut(editor?: Editor): boolean {
+  if (editor) pullTexts(editor)
+  const f = store.focus
+  if (!f) return true
+  const trail = store.trail
+  const to = trail.length ? trail[trail.length - 1] : null
+  store.setFocus(to, { id: f, parent: to ?? undefined, end: true }, trail.slice(0, -1))
+  return true
 }

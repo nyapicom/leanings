@@ -8,6 +8,7 @@
 //   畳んだ支えの文は「出た」ことに数えないので、ほかの場所で最初に出たところで展開する。
 // - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
 // - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
+// - focus を渡せば、その文だけを根にして、その下だけを作る（ズーム。ADR 0038）。
 import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
 export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind }
@@ -92,6 +93,7 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived
  * open：その場で展開する2回目以降の出現の鍵
  * shown：支え（∵・+）を出す出現の鍵。渡さなければ支えをすべて出す。渡せば、ほかの出現の支えは畳む（ADR 0035）。
  *   その場で開いた2回目以降の出現は、その段の支えを出す
+ * focus：ズームしている文（ADR 0038）。その文だけを根にする（ほかの文は出さない）
  */
 export function layout(
   o: Outline,
@@ -99,6 +101,7 @@ export function layout(
   open?: ReadonlySet<string>,
   derived?: Derived,
   shown?: ReadonlySet<string>,
+  focus?: string | null,
 ): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
@@ -156,9 +159,10 @@ export function layout(
   const maximal = (id: string) => !notMaximal.has(comp.get(id)!)
 
   // 根：→ の極大で、∋・+・• の子でない文。同値類からは1つ（ファイルで最初の文）
-  const rootIds: string[] = []
+  const zoom = !!focus && exists(focus)
+  const rootIds: string[] = zoom ? [focus!] : []
   const usedComp = new Set<number>()
-  for (const s of o.sentences) {
+  for (const s of zoom ? [] : o.sentences) {
     if (!maximal(s.id) || itemChild.has(s.id)) continue
     const c = comp.get(s.id)!
     if (usedComp.has(c)) continue
@@ -216,7 +220,7 @@ export function layout(
     for (const k of childrenOf(byId.get(id)!, exists, derived)) walk(k.id)
   }
   rootIds.forEach(walk)
-  for (const s of o.sentences) {
+  for (const s of zoom ? [] : o.sentences) {
     if (reach.has(s.id) || visited.has(s.id)) continue
     warnings.push(`「${name(s.id)}」はどの根からもたどれない（関係が循環している）ので、根に出した`)
     roots.push(build(s.id, null, { kind: 'root' }, ''))
@@ -248,6 +252,19 @@ export function layout(
         )
     }
   return { roots, warnings, occurrences }
+}
+
+/**
+ * 文の祖先（根から親まで）：ズームしない配置で最初に出るところまでの道（ADR 0038）。
+ * 出なければ null。根なら空
+ */
+export function ancestry(roots: Occ[], id: string): string[] | null {
+  const hit = flatten(roots).find((x) => x.id === id && !x.mirror)
+  if (!hit) return null
+  return hit.key
+    .split('/')
+    .slice(1, -1)
+    .map((p) => p.slice(p.indexOf(':') + 1))
 }
 
 /** 表示の順に並べた出現 */

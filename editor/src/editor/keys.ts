@@ -7,7 +7,7 @@ import { update } from '../ops.ts'
 import { store } from '../store.ts'
 import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
 import { crossing, selectedTops } from './selection.ts'
-import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray } from './structure.ts'
+import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray, zoomIn, zoomOut } from './structure.ts'
 import { clip, dropCut, pasteClip } from './clipboard.ts'
 import { afterComposing, compositionEvents } from './compose.ts'
 
@@ -42,6 +42,9 @@ export const SentenceKeys = Extension.create({
       'Alt-2': () => setRelation(ed(), '+'),
       'Alt-3': () => setRelation(ed(), '∋'),
       'Alt-4': () => setRelation(ed(), '•'),
+      // ⌘. でカーソルの文にズームし、⌘⇧. で1段戻る（ADR 0038）
+      'Mod-.': () => zoomIn(ed()),
+      'Shift-Mod-.': () => zoomOut(ed()),
       'Mod-x': () => clip(ed(), 'move'),
       'Mod-c': () => clip(ed(), 'ref'),
       // ⌘Enter で「主張」を切り替える

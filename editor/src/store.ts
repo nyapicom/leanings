@@ -1,6 +1,6 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
-import { flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
+import { ancestry, flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
 import type { Outline } from './model.ts'
 
 /** 描き直した後にカーソルを置く場所。to があれば、そこまでを選ぶ */
@@ -21,6 +21,10 @@ class DocStore {
   open = new Set<string>()
   /** 支え（∵・+）を出している出現の鍵。ほかは畳む（表示だけの状態。取り消しの単位にしない。ADR 0035） */
   shown = new Set<string>()
+  /** ズームしている文（その文を根にして、その下だけを出す。表示だけの状態。ADR 0038） */
+  focus: string | null = null
+  /** ズームしている文の祖先（入ってきた道。根から親まで。パンくずと、1段戻るときに使う） */
+  trail: string[] = []
   /** 証明が使った前提（Lean の結果。ADR 0019）。表示の層のもの */
   derived: Derived = new Map()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
@@ -40,7 +44,11 @@ class DocStore {
 
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
-    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown)
+    // ズームしている文が消えたら、ズームをやめる
+    if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) this.focus = null
+    if (!this.focus) this.trail = []
+    else this.trail = this.trail.filter((id) => this.outline.sentences.some((s) => s.id === id))
+    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown, this.focus)
   }
 
   private hiddenIds() {
@@ -49,7 +57,28 @@ class DocStore {
 
   /** 支えを畳まない配置（検索や、隠れた文を出すときに使う） */
   fullLayout(): Layout {
-    return layout(this.outline, this.hiddenIds(), this.open, this.derived)
+    return layout(this.outline, this.hiddenIds(), this.open, this.derived, undefined, this.focus)
+  }
+
+  /** ズームしない、支えも畳まない配置での、文の祖先（根から親まで。ADR 0038） */
+  ancestry(id: string): string[] | null {
+    return ancestry(layout(this.outline, this.hiddenIds(), undefined, this.derived).roots, id)
+  }
+
+  /**
+   * 文にズームする（null で全体に戻る。ADR 0038）。開いた出現・出した支えの鍵は根からの道なので、
+   * ズームの前後で引き継がない。trail は入ってきた道（省けば、ズームしない配置で最初に出るところまでの道）
+   */
+  setFocus(id: string | null, hint?: Hint, trail?: string[]) {
+    if (id === this.focus) return
+    this.focus = id
+    this.trail = id ? (trail ?? this.ancestry(id) ?? []) : []
+    this.open = new Set()
+    this.shown = new Set()
+    this.relayout()
+    this.reveal(hint)
+    this.renderer?.(hint)
+    this.notify()
   }
 
   /**
@@ -64,7 +93,17 @@ class DocStore {
       (h.parent !== undefined ? occs.find((x) => x.id === h.id && x.parent === h.parent) : undefined) ??
       occs.find((x) => x.id === h.id)
     if (find(flatten(this.layout.roots))) return
-    const hit = find(flatten(this.fullLayout().roots))
+    let hit = find(flatten(this.fullLayout().roots))
+    if (!hit && this.focus) {
+      // ズームの外の文へ行くときは、ズームをやめる（ADR 0038）
+      this.focus = null
+      this.trail = []
+      this.open = new Set()
+      this.shown = new Set()
+      this.relayout()
+      if (find(flatten(this.layout.roots))) return
+      hit = find(flatten(this.fullLayout().roots))
+    }
     if (!hit) return
     const next = new Set(this.shown)
     const parts = hit.key.split('/')
@@ -135,6 +174,7 @@ class DocStore {
     this.clip = null
     this.open = new Set()
     this.shown = new Set()
+    this.focus = null
     this.relayout()
     this.history = []
     this.future = []
