@@ -530,6 +530,18 @@ export default function App() {
         backToEditor()
       },
     })),
+    ...([true, false] as const).map((show) => ({
+      id: `view.supports.${show ? 'show' : 'fold'}`,
+      title: show ? '前提と裏付けをすべて出す' : '前提と裏付けをすべて畳む',
+      disabled: editor ? undefined : '文書がない',
+      run: () => {
+        if (editor) {
+          pullTexts(editor)
+          store.setAllSupports(show, hintHere(editor))
+        }
+        backToEditor()
+      },
+    })),
     { id: 'view.lean', title: showLean ? 'Lean のソースを隠す' : 'Lean のソースを見る', run: () => setShowLean((s) => !s) },
   ]
   const docItems = docs.map((d) => {

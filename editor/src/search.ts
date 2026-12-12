@@ -1,9 +1,13 @@
 // 文書の中の文字列の検索（⌘F）。文ごとに1回だけ数え、最初の出現で止まる。形式化（Lean）は探さない。
+// 畳んだ支え（ADR 0035）の中の文も探す（数えて、移るときにそこまでの支えを出す）。
 import { Extension } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { store } from './store.ts'
+import { flatten } from './layout.ts'
+import { parsePieces } from './model.ts'
+import { labelOf } from './editor/view.ts'
 
 /** 段落の見えている文字の切れ端。リンクは表示名の文字がすべてリンクの節点を指す */
 export type Segment = { text: string; from: number; atom: boolean }
@@ -88,10 +92,31 @@ export function searchHits(doc: PMNode, query: string): Hit[] {
   return hits
 }
 
+/**
+ * query を含む文（支えを畳まない配置の表示の順。文ごとに最初の出現）。key は畳まない配置での出現の鍵。
+ * 見えている行の印（searchHits）と違い、畳んだ支えの中の文も入る
+ */
+export function allHits(query: string): { key: string; id: string }[] {
+  const q = query.toLowerCase()
+  if (!q) return []
+  const o = store.outline
+  const full = store.fullLayout()
+  const out: { key: string; id: string }[] = []
+  for (const occ of flatten(full.roots)) {
+    if (occ.mirror || full.occurrences.get(occ.id)?.[0] !== occ.key) continue
+    const text = parsePieces(o.sentences.find((s) => s.id === occ.id)?.text ?? '')
+      .map((p) => (p.kind === 'str' ? p.text : p.alias || labelOf(o, p.target) || ''))
+      .join('')
+    if (text.toLowerCase().includes(q)) out.push({ key: occ.key, id: occ.id })
+  }
+  return out
+}
+
+/** current は今の文の ID */
 export type SearchState = { query: string; current: string | null }
 export const searchKey = new PluginKey<SearchState>('search')
 
-/** 一致した文字に印をつける。今の文（current は出現の鍵）は強く */
+/** 一致した文字に印をつける。今の文（current は文の ID）は強く */
 export const Search = Extension.create({
   name: 'search',
   addProseMirrorPlugins() {
@@ -108,7 +133,7 @@ export const Search = Extension.create({
             if (!st?.query) return null
             const decos: Decoration[] = []
             for (const h of searchHits(state.doc, st.query)) {
-              const cls = h.key === st.current ? 'search-hit current' : 'search-hit'
+              const cls = h.id === st.current ? 'search-hit current' : 'search-hit'
               for (const r of h.ranges) decos.push(Decoration.inline(r.from, r.to, { class: cls }))
             }
             return DecorationSet.create(state.doc, decos)

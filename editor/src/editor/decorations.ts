@@ -1,12 +1,31 @@
-// 行に重ねる印：2回目以降の出現の開く・畳む、Lean のエラー、証明の状態（ADR 0011・0016・0020）。
-import { Extension } from '@tiptap/core'
+// 行に重ねる印：2回目以降の出現の開く・畳む、支えの畳み（ADR 0035）、Lean のエラー、証明の状態（ADR 0011・0016・0020）。
+import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { store } from '../store.ts'
 import { pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
-/** 2回目以降の出現の行末に、開く ⋯・畳む ▴ の印を出す（押すと切り替える） */
+/** 行末の印を作る（押すと切り替える）。エディタの外から押しても、続けてキーで操作できるようにする */
+function mark(editor: Editor, cls: string, text: string, title: string, onPress: () => void): HTMLElement {
+  const b = document.createElement('span')
+  b.className = 'fold-mark ' + cls
+  b.textContent = text
+  b.title = title
+  b.contentEditable = 'false'
+  b.onmousedown = (e) => {
+    e.preventDefault()
+    pullTexts(editor)
+    editor.view.focus()
+    onPress()
+  }
+  return b
+}
+
+/**
+ * 行末の印：2回目以降の出現の開く ⋯・畳む ▴（ADR 0016）と、畳んだ支えの数 `∵2 +1`・支えを畳む ▴（ADR 0035）。
+ * 支えを畳む ▴ は行に重ねたときだけ見せる
+ */
 export const FoldMarks = Extension.create({
   name: 'foldMarks',
   addProseMirrorPlugins() {
@@ -18,31 +37,28 @@ export const FoldMarks = Extension.create({
           decorations(state) {
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
-              if (n.type.name !== 'listItem' || !(n.attrs.collapsed || n.attrs.opened)) return true
-              const key = n.attrs.key as string
-              const id = n.attrs.id as string
+              if (n.type.name !== 'listItem') return true
+              const a = n.attrs
+              const key = a.key as string
+              const id = a.id as string
               const end = pos + 2 + n.firstChild!.content.size
-              decos.push(
-                Decoration.widget(
-                  end,
-                  () => {
-                    const b = document.createElement('span')
-                    b.className = 'fold-mark' + (n.attrs.opened ? ' opened' : '')
-                    b.textContent = n.attrs.opened ? ' ▴' : ' ⋯'
-                    b.title = n.attrs.opened ? '畳む（⌘↑）' : 'ここで開く（⌘↓）'
-                    b.contentEditable = 'false'
-                    b.onmousedown = (e) => {
-                      e.preventDefault()
-                      pullTexts(editor)
-                      editor.view.focus() // エディタの外から押しても、続けてキーで操作できるように
-                      const opening = !n.attrs.opened
-                      store.toggleOpen(key, opening, opening ? insideHint(key, id) : { key, id, end: true })
-                    }
-                    return b
-                  },
-                  { side: 1, ignoreSelection: true, key: `${key}|${n.attrs.opened ? 1 : 0}` },
-                ),
-              )
+              const here = { key, id, end: true }
+              const add = (k: string, f: () => HTMLElement) =>
+                decos.push(Decoration.widget(end, f, { side: 1, ignoreSelection: true, key: `${key}|${k}` }))
+              if (a.collapsed || a.opened)
+                add(a.opened ? 'opened' : 'collapsed', () =>
+                  mark(editor, a.opened ? 'opened' : '', a.opened ? ' ▴' : ' ⋯', a.opened ? '畳む（⌘↑）' : 'ここで開く（⌘↓）', () =>
+                    store.toggleOpen(key, !a.opened, a.opened ? here : insideHint(key, id)),
+                  ),
+                )
+              if (a.folded)
+                add(`folded:${a.folded}`, () =>
+                  mark(editor, 'supports', ` ${a.folded}`, '前提・裏付けを出す（⌘↓）', () => store.toggleSupports(key, true, here)),
+                )
+              if (a.supportsShown)
+                add('shown', () =>
+                  mark(editor, 'supports-shown', ' ▴', '前提・裏付けを畳む（⌘↑）', () => store.toggleSupports(key, false, here)),
+                )
               return true
             })
             return DecorationSet.create(state.doc, decos)

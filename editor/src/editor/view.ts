@@ -82,6 +82,11 @@ export function inlineFromText(o: Outline, text: string): JSONContent[] {
   )
 }
 
+/** 畳んだ支えの印（`∵2 +1`） */
+export function foldedLabel(f: { premise: number; plus: number }): string {
+  return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : ''].filter(Boolean).join(' ')
+}
+
 function occToJSON(o: Outline, occ: Occ): JSONContent {
   const s = get(o, occ.id)!
   return {
@@ -97,6 +102,8 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       gkey: occ.gkey ?? null,
       collapsed: occ.hasChildren && !occ.expanded,
       opened: !!occ.opened,
+      folded: occ.folded ? foldedLabel(occ.folded) : null,
+      supportsShown: !!occ.supportsShown,
       claimed: s.claimed,
       formal: !!s.formal?.trim(),
     },

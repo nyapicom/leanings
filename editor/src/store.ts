@@ -1,6 +1,6 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
-import { layout, type Derived, type Layout } from './layout.ts'
+import { flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
 import type { Outline } from './model.ts'
 
 /** 描き直した後にカーソルを置く場所。to があれば、そこまでを選ぶ */
@@ -19,6 +19,8 @@ class DocStore {
   clip: Clip | null = null
   /** その場で開いた2回目以降の出現の鍵（表示だけの状態。取り消しの単位にしない） */
   open = new Set<string>()
+  /** 支え（∵・+）を出している出現の鍵。ほかは畳む（表示だけの状態。取り消しの単位にしない。ADR 0035） */
+  shown = new Set<string>()
   /** 証明が使った前提（Lean の結果。ADR 0019）。表示の層のもの */
   derived: Derived = new Map()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
@@ -38,7 +40,79 @@ class DocStore {
 
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
-    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined, this.open, this.derived)
+    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown)
+  }
+
+  private hiddenIds() {
+    return this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined
+  }
+
+  /** 支えを畳まない配置（検索や、隠れた文を出すときに使う） */
+  fullLayout(): Layout {
+    return layout(this.outline, this.hiddenIds(), this.open, this.derived)
+  }
+
+  /**
+   * hint の場所が畳んだ支えの中に隠れていれば、そこまでの支えを出す（ADR 0035）。
+   * 出現の鍵は根からの道なので、支えを畳まない配置で見つけた出現の、道の上の出現をすべて出せばよい
+   */
+  private reveal(h?: Hint) {
+    if (!h) return
+    if (h.to) this.reveal(h.to)
+    const find = (occs: Occ[]) =>
+      (h.key ? occs.find((x) => x.key === h.key) : undefined) ??
+      (h.parent !== undefined ? occs.find((x) => x.id === h.id && x.parent === h.parent) : undefined) ??
+      occs.find((x) => x.id === h.id)
+    if (find(flatten(this.layout.roots))) return
+    const hit = find(flatten(this.fullLayout().roots))
+    if (!hit) return
+    const next = new Set(this.shown)
+    const parts = hit.key.split('/')
+    for (let i = 2; i < parts.length; i++) next.add(parts.slice(0, i).join('/'))
+    this.shown = next
+    this.relayout()
+  }
+
+  /** hint の場所へ（隠れていれば支えを出して）描き直す */
+  goto(hint: Hint) {
+    this.reveal(hint)
+    this.renderer?.(hint)
+    this.notify()
+  }
+
+  /** 出現の支え（∵・+）を出す・畳む（show を省けば切り替える）。文書は変えない（ADR 0035） */
+  toggleSupports(key: string, show?: boolean, hint?: Hint) {
+    const now = show ?? !this.shown.has(key)
+    if (now === this.shown.has(key)) return
+    const next = new Set(this.shown)
+    if (now) next.add(key)
+    else next.delete(key)
+    this.shown = next
+    this.relayout()
+    this.renderer?.(hint)
+    this.notify()
+  }
+
+  /** すべての支えを出す・畳む（ADR 0035） */
+  setAllSupports(show: boolean, hint?: Hint) {
+    if (show) {
+      const keys = new Set<string>()
+      const walk = (o: Occ) => {
+        keys.add(o.key)
+        o.children.forEach(walk)
+      }
+      // 出すと新しく現れる出現の支えも出すので、変わらなくなるまで繰り返す
+      for (let n = -1; n !== keys.size; ) {
+        n = keys.size
+        this.shown = new Set(keys)
+        this.relayout()
+        this.layout.roots.forEach(walk)
+      }
+      this.shown = keys
+    } else this.shown = new Set()
+    this.relayout()
+    this.renderer?.(hint)
+    this.notify()
   }
 
   private notify() {
@@ -60,6 +134,7 @@ class DocStore {
     this.derived = derived
     this.clip = null
     this.open = new Set()
+    this.shown = new Set()
     this.relayout()
     this.history = []
     this.future = []
@@ -130,6 +205,7 @@ class DocStore {
     // 写し（⌘C）は取り消しに関わらず残す
     if (s.clip || this.clip?.mode === 'move') this.clip = s.clip
     this.relayout()
+    if (render) this.reveal(hint)
     if (render) this.renderer?.(hint)
     this.notify()
   }

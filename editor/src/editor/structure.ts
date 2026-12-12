@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { emptySentence, newId, type ItemKind } from '../model.ts'
-import { childrenOf, relKey, type Rel } from '../layout.ts'
+import { childrenOf, isSupport, relKey, type Rel } from '../layout.ts'
 import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
@@ -279,7 +279,8 @@ export function setRelation(editor: Editor, kind: 'premise' | ItemKind): boolean
 }
 
 /**
- * 2回目以降の出現を開く・畳む。畳むのは、カーソルのある行か、それを含む開いた出現（近いもの）。
+ * ⌘↓：2回目以降の出現をその場で開く（ADR 0016）か、畳んだ支え（∵・+）を出す（ADR 0035）。
+ * ⌘↑：カーソルの行の支えを畳む。でなければ、カーソルを含む支えの親（近いもの）の支えか、開いた出現を畳む。
  * 当てはまらなければ何もしない（false を返し、いつものキーの動きに任せる）
  */
 export function fold(editor: Editor, open: boolean): boolean {
@@ -287,17 +288,35 @@ export function fold(editor: Editor, open: boolean): boolean {
   if (!c) return false
   pullTexts(editor)
   if (open) {
-    if (!c.node.attrs.collapsed) return false
-    store.toggleOpen(c.key, true, insideHint(c.key, c.id))
+    if (c.node.attrs.collapsed) {
+      store.toggleOpen(c.key, true, insideHint(c.key, c.id))
+      return true
+    }
+    if (c.node.attrs.folded) {
+      store.toggleSupports(c.key, true, hintHere(editor))
+      return true
+    }
+    return false
+  }
+  if (c.node.attrs.supportsShown) {
+    store.toggleSupports(c.key, false, hintHere(editor))
     return true
   }
   const $from = editor.state.selection.$from
+  let child: PMNode | null = null
   for (let d = $from.depth; d > 0; d--) {
     const n = $from.node(d)
-    if (n.type.name !== 'listItem' || !n.attrs.opened) continue
-    const here = n.attrs.key === c.key
-    store.toggleOpen(n.attrs.key, false, here ? hintHere(editor) : { key: n.attrs.key, id: n.attrs.id, end: true })
-    return true
+    if (n.type.name !== 'listItem') continue
+    const end = { key: n.attrs.key, id: n.attrs.id, end: true }
+    if (child && n.attrs.supportsShown && isSupport(relOf(child.attrs))) {
+      store.toggleSupports(n.attrs.key, false, end)
+      return true
+    }
+    if (n.attrs.opened) {
+      store.toggleOpen(n.attrs.key, false, n.attrs.key === c.key ? hintHere(editor) : end)
+      return true
+    }
+    child = n
   }
   return false
 }

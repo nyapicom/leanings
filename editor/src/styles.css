@@ -82,9 +82,13 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.proved.conditional[data-gstart]::after { border-top-style: dashed; }
 .editor li.proved.conditional[data-gend]::after { border-bottom-style: dashed; }
 /* 2回目以降の出現：子を畳んでいる（ADR 0010） */
-/* 行末の ⋯（押すとその場で開く）・開いた出現の ▴（押すと畳む）は editor.ts の FoldMarks が出す */
+/* 行末の ⋯（押すとその場で開く）・開いた出現の ▴（押すと畳む）は editor/decorations.ts の FoldMarks が出す */
 .fold-mark { color: var(--muted); cursor: pointer; user-select: none; }
 .fold-mark:hover { color: var(--link); }
+/* 畳んだ支え（∵・+）の数（ADR 0035）。支えを畳む ▴ は行に重ねたときだけ */
+.fold-mark.supports { font-size: 0.8em; color: var(--follows); opacity: 0.75; }
+.fold-mark.supports-shown { visibility: hidden; }
+.editor li > p:hover .fold-mark.supports-shown { visibility: visible; }
 /* その場で開いた出現の子：写しであることが分かるよう、薄く地を敷く */
 .editor li[data-opened] > ul { background: color-mix(in srgb, var(--muted) 7%, transparent); border-radius: 4px; }
 /* 形式化された文（ADR 0011） */

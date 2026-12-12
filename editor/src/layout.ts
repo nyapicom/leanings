@@ -4,6 +4,8 @@
 // - ∋（集合 → 元）・+（一般法則 → 裏付け）・•（親 → 子）は親の下に描く。
 // - 同じ文が何度出てきても、展開するのは最初の1度だけ（深さ優先・根はファイルの順）。
 //   2回目以降の出現も、open に鍵があればその場で1段展開する（中の文はさらに開くまで畳む）。
+// - 支え（前提 ∵ と裏付け +）は、shown を渡せば最初は畳む。shown に鍵のある出現だけ支えを出す（ADR 0035）。
+//   畳んだ支えの文は「出た」ことに数えないので、ほかの場所で最初に出たところで展開する。
 // - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
 // - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
 import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
@@ -24,6 +26,10 @@ export interface Occ {
   mirror?: boolean
   /** 子を持つか（展開していなくても） */
   hasChildren: boolean
+  /** 支え（∵・+）を畳んでいるときの数（ADR 0035） */
+  folded?: { premise: number; plus: number }
+  /** 支えを畳めるのに、出している（ADR 0035） */
+  supportsShown?: boolean
   children: Occ[]
   /** 前提の組の最初・最後 */
   gstart?: boolean
@@ -39,6 +45,11 @@ export interface Layout {
   warnings: string[]
   /** 文ごとの出現の鍵（表示の順。開いた出現の中の写しは数えない） */
   occurrences: Map<string, string[]>
+}
+
+/** 支え（前提と裏付け）か（ADR 0035） */
+export function isSupport(r: Rel): boolean {
+  return r.kind === 'premise' || r.kind === '+'
 }
 
 export function relKey(r: Rel): string {
@@ -79,8 +90,16 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived
 /**
  * hidden：切り取り中（⌘X）の文。親のなくなったものは根に出さず、その子孫も（ほかで出なければ）出さない
  * open：その場で展開する2回目以降の出現の鍵
+ * shown：支え（∵・+）を出す出現の鍵。渡さなければ支えをすべて出す。渡せば、ほかの出現の支えは畳む（ADR 0035）。
+ *   その場で開いた2回目以降の出現は、その段の支えを出す
  */
-export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: ReadonlySet<string>, derived?: Derived): Layout {
+export function layout(
+  o: Outline,
+  hidden?: ReadonlySet<string>,
+  open?: ReadonlySet<string>,
+  derived?: Derived,
+  shown?: ReadonlySet<string>,
+): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
   const exists = (id: string) => byId.has(id)
@@ -163,16 +182,24 @@ export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: Readonly
     const first = !visited.has(id)
     visited.add(id)
     const opened = !first && kids.length > 0 && !!open?.has(key)
+    const expanded = first || opened
+    const sup = kids.filter((k) => isSupport(k.rel))
+    const foldable = !!shown && expanded && !opened && sup.length > 0
+    const fold = foldable && !shown.has(key)
+    const visible = fold ? kids.filter((k) => !isSupport(k.rel)) : kids
+    const count = (f: (k: Child) => boolean) => new Set(sup.filter(f).map((k) => k.id)).size
     return {
       key,
       id,
       parent,
       rel,
-      expanded: first || opened,
+      expanded,
       ...(opened ? { opened } : {}),
       ...(mirror ? { mirror } : {}),
       hasChildren: kids.length > 0,
-      children: first || opened ? kids.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
+      ...(fold ? { folded: { premise: count((k) => k.rel.kind === 'premise'), plus: count((k) => k.rel.kind === '+') } } : {}),
+      ...(foldable && !fold ? { supportsShown: true } : {}),
+      children: expanded ? visible.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
       ...extra,
     }
   }
@@ -181,11 +208,19 @@ export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: Readonly
   // 隠す文はほかの根の後にたどり、子孫を訪れたことにする（どこからもたどれない文として根に出さない）
   for (const id of rootIds) if (hidden?.has(id) && !visited.has(id)) build(id, null, { kind: 'root' }, '')
   const warnings: string[] = []
-  // どの根からもたどれない文
+  // どの根からもたどれない文（畳んだ支えの中の文も、たどれることに数える）
+  const reach = new Set<string>()
+  const walk = (id: string) => {
+    if (reach.has(id)) return
+    reach.add(id)
+    for (const k of childrenOf(byId.get(id)!, exists, derived)) walk(k.id)
+  }
+  rootIds.forEach(walk)
   for (const s of o.sentences) {
-    if (visited.has(s.id)) continue
+    if (reach.has(s.id) || visited.has(s.id)) continue
     warnings.push(`「${name(s.id)}」はどの根からもたどれない（関係が循環している）ので、根に出した`)
     roots.push(build(s.id, null, { kind: 'root' }, ''))
+    walk(s.id)
   }
   roots.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 

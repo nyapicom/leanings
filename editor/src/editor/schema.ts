@@ -36,6 +36,10 @@ export const SentenceItem = ListItem.extend({
       collapsed: dataAttr('collapsed', false),
       /** 2回目以降の出現を、その場で開いている */
       opened: dataAttr('opened', false),
+      /** 畳んだ支えの印（`∵2 +1`。ADR 0035） */
+      folded: dataAttr('folded'),
+      /** 支えを畳めるのに、出している（ADR 0035） */
+      supportsShown: dataAttr('supports-shown', false),
       claimed: dataAttr('claimed', false),
       formal: dataAttr('formal', false),
     }

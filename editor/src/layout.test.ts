@@ -130,3 +130,27 @@ test('証明が使った前提（ADR 0019）は組として出す。書いた組
   assert.deepEqual(ds, [['乙', true, false, '結論|乙 丙'], ['丙', false, true, '結論|乙 丙']])
   assert.deepEqual(show(layout(o, undefined, undefined, new Map([['結論', ['甲']]])).roots), ['結論', '  ∵甲', '  •補足', '乙', '丙'])
 })
+
+test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ文はほかの場所で展開する（ADR 0035）', () => {
+  const o = doc(
+    s('題', { items: [{ kind: '•', id: '主張' }, { kind: '•', id: '別' }] }),
+    s('主張', { froms: [['P', 'Q']], items: [{ kind: '+', id: '例1' }, { kind: '∋', id: '例2' }] }),
+    s('P', { froms: [['R']] }),
+    s('Q'),
+    s('R'),
+    s('例1'),
+    s('例2'),
+    s('別', { items: [{ kind: '•', id: 'P' }] }),
+  )
+  const l = layout(o, undefined, undefined, undefined, new Set())
+  assert.deepEqual(show(l.roots), ['題', '  •主張', '    ∋例2', '  •別', '    •P'])
+  const occs = flatten(l.roots)
+  assert.deepEqual(occs.find((x) => x.id === '主張')!.folded, { premise: 2, plus: 1 })
+  assert.deepEqual(occs.find((x) => x.id === 'P')!.folded, { premise: 1, plus: 0 })
+  assert.deepEqual(l.warnings, [])
+  // 主張の支えを出すと、P は主張の下で最初に出る（別の下は2回目）
+  const key = occs.find((x) => x.id === '主張')!.key
+  const l2 = layout(o, undefined, undefined, undefined, new Set([key]))
+  assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
+  assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
+})

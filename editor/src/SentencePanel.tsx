@@ -147,7 +147,7 @@ export function SentencePanel(props: {
             key={i}
             className="from place"
             onClick={() => {
-              store.renderer?.({ id: sel.id, parent: pl.parent, offset: 0 })
+              store.goto({ id: sel.id, parent: pl.parent, offset: 0 })
               editor.commands.focus()
             }}
           >
