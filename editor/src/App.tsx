@@ -194,6 +194,14 @@ export default function App() {
     }
   }, [])
 
+  // 外で足した・消した文書を一覧に出す：アプリに戻ってきたときに読み直す
+  useEffect(() => {
+    if (!workspace) return
+    const onFocus = () => void refreshDocs(workspace)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [workspace, refreshDocs])
+
   /** 文書を開く。開いている文書の書きかけは先に保存する */
   const openDoc = useCallback(
     async (p: string) => {
@@ -356,7 +364,12 @@ export default function App() {
         <button className="ws" onClick={chooseWorkspace} title={workspace}>
           {baseName(workspace) || 'ワークスペース'} ▾
         </button>
-        <select className="docs" value={path.current} onChange={(e) => openDoc(e.target.value)}>
+        <select
+          className="docs"
+          value={path.current}
+          onFocus={() => workspace && refreshDocs(workspace)}
+          onChange={(e) => openDoc(e.target.value)}
+        >
           {!docs.includes(path.current) && path.current && <option value={path.current}>{baseName(path.current)}</option>}
           {docs.map((d) => (
             <option key={d} value={d}>
