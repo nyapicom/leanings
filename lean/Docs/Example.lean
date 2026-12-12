@@ -23,10 +23,9 @@ sentence s_dg0001 "耐久財"
 theorem keep_of (h : s_law001 → s_dish01 → s_root01) (a : s_law001) (b : s_dish01) : s_root01 := h a b
 
 sentence s_9c2b68 "子要素" • s_dd60fb • s_7c7021 • s_eb3bfd • s_b33e34 • s_1ee794 • s_49fbc3 • s_e5ba9b
-sentence s_5a4961 "音声入力をしている"
 sentence s_dd60fb "1"
 sentence s_7c7021 "2" • s_60ad30
-sentence s_eb3bfd "3" • s_8d749b • s_393b1c
+sentence s_eb3bfd "3" • s_8d749b
 sentence s_8d749b "ループを試す A" • s_393b1c
 sentence s_393b1c "ループを試す B" • s_8d749b
 sentence s_b33e34 "4"
