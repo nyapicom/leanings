@@ -153,3 +153,9 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .ai-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
 .ai-add .muted { width: 100%; }
 .ai-add input { flex: 1; min-width: 120px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+.editor-col { position: relative; flex: 1; display: flex; min-width: 0; }
+.search-bar { position: absolute; top: 8px; right: 20px; z-index: 20; display: flex; gap: 8px; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); padding: 4px 8px; font-size: 13px; }
+.search-bar input { width: 220px; border: none; background: transparent; color: var(--fg); font: inherit; outline: none; }
+.search-count { color: var(--muted); font-size: 12px; min-width: 4.5em; text-align: right; }
+.search-hit { background: rgba(250, 204, 21, 0.35); border-radius: 2px; }
+.search-hit.current { background: rgba(249, 115, 22, 0.55); }

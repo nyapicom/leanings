@@ -10,6 +10,8 @@ import type { Rel } from './layout.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { AiPanel } from './AiPanel.tsx'
+import { Search, searchHits, searchKey } from './search.ts'
+import { TextSelection } from '@tiptap/pm/state'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import {
   Doc,
@@ -66,6 +68,7 @@ const extensions = [
   Proved,
   FoldMarks,
   SentenceKeys,
+  Search,
 ]
 const initialContent = {
   type: 'doc',
@@ -103,18 +106,30 @@ export default function App() {
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const lastDoc = useRef<DocJson | null>(null)
   const diagsRef = useRef<Diagnostic[]>([])
+  /** 検索（⌘F）。null は閉じている。current は今の文の出現の鍵 */
+  const [search, setSearch] = useState<{ query: string; current: string | null } | null>(null)
+  const searchOpenRef = useRef(false)
+  searchOpenRef.current = !!search
+  const searchInput = useRef<HTMLInputElement>(null)
 
   const editor = useEditor({
     extensions,
     content: initialContent,
     onUpdate: ({ editor }) => {
       if (!store.rendering) pullTexts(editor)
+      if (searchOpenRef.current) setTick((t) => t + 1)
     },
     onSelectionUpdate: () => setTick((t) => t + 1),
   })
 
   // 開発時はブラウザから操作して確かめられるように
   if (import.meta.env.DEV && editor) Object.assign(window, { editor, store })
+
+  // 検索の状態をエディタの印に渡す
+  useEffect(() => {
+    if (!editor) return
+    editor.view.dispatch(editor.state.tr.setMeta(searchKey, search ?? { query: '', current: null }))
+  }, [editor, search])
 
   /** Lean の結果を画面に反映する */
   const applyDoc = useCallback(
@@ -209,6 +224,21 @@ export default function App() {
       let m: 'commands' | 'docs' | null = null
       if ((mod && e.shiftKey && e.key.toLowerCase() === 'p') || e.key === 'F1') m = 'commands'
       else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') m = 'docs'
+      else if (mod && !e.altKey && e.key.toLowerCase() === 'f') {
+        // ⌘F：検索を開き、検索語を選ぶ
+        e.preventDefault()
+        e.stopPropagation()
+        if (editor) pullTexts(editor)
+        setSearch((s) => s ?? { query: '', current: null })
+        requestAnimationFrame(() => searchInput.current?.select())
+        return
+      } else if (mod && !e.altKey && e.key.toLowerCase() === 'g' && searchOpenRef.current) {
+        // ⌘G / ⇧⌘G：次・前の文
+        e.preventDefault()
+        e.stopPropagation()
+        searchStep.current(e.shiftKey ? -1 : 1)
+        return
+      }
       else if (e.key === 'Escape') {
         setReport((r) => (r && !r.busy ? null : r))
         setAiPanel(false)
@@ -507,6 +537,44 @@ export default function App() {
   const relValue = cur?.rel.kind === 'root' ? null : cur?.rel.kind
   const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
 
+  // ---- 検索（⌘F）：文ごとに1回、最初の出現で止まる ----
+  const hits = search && editor ? searchHits(editor.state.doc, search.query) : []
+  const hitIndex = hits.findIndex((h) => h.key === search?.current)
+  /** i 番目の文へ（一致した最初の文字を選ぶ。検索欄から離れない） */
+  const goHit = (hs: typeof hits, i: number, query: string) => {
+    const h = hs[i]
+    setSearch({ query, current: h?.key ?? null })
+    if (!h || !editor) return
+    const r = h.ranges[0]
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, r.from, r.to)).scrollIntoView())
+  }
+  /** カーソルの位置から dir の向きで最初の文 */
+  const fromCursor = (hs: typeof hits, dir: 1 | -1) => {
+    const at = editor?.state.selection.from ?? 0
+    if (dir > 0) return Math.max(0, hs.findIndex((h) => h.ranges.at(-1)!.to >= at))
+    const i = hs.filter((h) => h.ranges[0].from < at).length - 1
+    return i < 0 ? hs.length - 1 : i
+  }
+  const stepSearch = (dir: 1 | -1) => {
+    if (!search || !hits.length) return
+    const i = hitIndex < 0 ? fromCursor(hits, dir) : (hitIndex + dir + hits.length) % hits.length
+    goHit(hits, i, search.query)
+  }
+  const searchStep = useRef(stepSearch)
+  searchStep.current = stepSearch
+  const changeQuery = (query: string) => {
+    if (!editor) return
+    const hs = searchHits(editor.state.doc, query)
+    if (!hs.length) return setSearch({ query, current: null })
+    // 今の文がまだ合えばそこに、でなければカーソルから先の最初の文
+    const keep = hs.findIndex((h) => h.key === search?.current)
+    goHit(hs, keep >= 0 ? keep : fromCursor(hs, 1), query)
+  }
+  const closeSearch = () => {
+    setSearch(null)
+    backToEditor()
+  }
+
   return (
     <div className="app">
       {palette && (
@@ -577,8 +645,42 @@ export default function App() {
         <span className="status">{status}</span>
       </header>
       <main>
-        <div className="editor-wrap">
-          <EditorContent editor={editor} className="editor" />
+        <div className="editor-col">
+          {search && (
+            <div className="search-bar">
+              <input
+                ref={searchInput}
+                autoFocus
+                placeholder="文書の中を探す"
+                value={search.query}
+                onChange={(e) => changeQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    stepSearch(e.shiftKey ? -1 : 1)
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeSearch()
+                  }
+                }}
+              />
+              <span className="search-count">
+                {search.query ? (hits.length ? `${hitIndex < 0 ? '?' : hitIndex + 1} / ${hits.length}` : '見つからない') : ''}
+              </span>
+              <button className="link" title="前の文（⇧Enter・⇧⌘G）" disabled={!hits.length} onClick={() => stepSearch(-1)}>
+                ↑
+              </button>
+              <button className="link" title="次の文（Enter・⌘G）" disabled={!hits.length} onClick={() => stepSearch(1)}>
+                ↓
+              </button>
+              <button className="link" title="閉じる（Esc）" onClick={closeSearch}>
+                ×
+              </button>
+            </div>
+          )}
+          <div className="editor-wrap">
+            <EditorContent editor={editor} className="editor" />
+          </div>
         </div>
         <aside>
           <section>
