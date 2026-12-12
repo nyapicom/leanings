@@ -30,6 +30,7 @@ import {
   provedKey,
   pullTexts,
   render,
+  setRelation,
   statusKey,
   targetSentenceIds,
   whenNotComposing,
@@ -512,6 +513,23 @@ export default function App() {
         backToEditor()
       },
     },
+    ...(
+      [
+        ['premise', '前提', '⌥1'],
+        ['+', '裏付け', '⌥2'],
+        ['∋', '例示', '⌥3'],
+        ['•', 'その他', '⌥4'],
+      ] as const
+    ).map(([kind, name, keys]) => ({
+      id: `sentence.rel.${kind}`,
+      title: `親との関係を「${name}」にする（選んだ行すべて）`,
+      keys,
+      disabled: editor ? undefined : '文書がない',
+      run: () => {
+        if (editor) setRelation(editor, kind)
+        backToEditor()
+      },
+    })),
     { id: 'view.lean', title: showLean ? 'Lean のソースを隠す' : 'Lean のソースを見る', run: () => setShowLean((s) => !s) },
   ]
   const docItems = docs.map((d) => {

@@ -7,7 +7,7 @@ import { update } from '../ops.ts'
 import { store } from '../store.ts'
 import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
 import { crossing, selectedTops } from './selection.ts'
-import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, splitStray } from './structure.ts'
+import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray } from './structure.ts'
 import { clip, dropCut, pasteClip } from './clipboard.ts'
 import { afterComposing, compositionEvents } from './compose.ts'
 
@@ -37,6 +37,11 @@ export const SentenceKeys = Extension.create({
       // Workflowy・Logseq と同じく ⌘↓ で開き、⌘↑ で畳む（2回目以降の出現。ほかの行ではいつもの動き）
       'Mod-ArrowDown': () => fold(ed(), true),
       'Mod-ArrowUp': () => fold(ed(), false),
+      // ⌥1〜⌥4 で親との関係を変える（右の欄の並び：前提・裏付け・例示・その他。ADR 0032）
+      'Alt-1': () => setRelation(ed(), 'premise'),
+      'Alt-2': () => setRelation(ed(), '+'),
+      'Alt-3': () => setRelation(ed(), '∋'),
+      'Alt-4': () => setRelation(ed(), '•'),
       'Mod-x': () => clip(ed(), 'move'),
       'Mod-c': () => clip(ed(), 'ref'),
       // ⌘Enter で「主張」を切り替える

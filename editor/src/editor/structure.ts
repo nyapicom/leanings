@@ -2,9 +2,9 @@
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { emptySentence, newId } from '../model.ts'
+import { emptySentence, newId, type ItemKind } from '../model.ts'
 import { childrenOf, relKey, type Rel } from '../layout.ts'
-import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, update } from '../ops.ts'
+import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
@@ -262,6 +262,19 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
     })
   }
   store.commit(o, { hint: selHint(editor) })
+  return true
+}
+
+/**
+ * ⌥1〜⌥4：対象の行（またいで選んでいれば選んだ行の一番上のものすべて）の親との関係を変える（ADR 0032）。
+ * 根の行は変えない
+ */
+export function setRelation(editor: Editor, kind: 'premise' | ItemKind): boolean {
+  pullTexts(editor)
+  const ts = targets(editor)
+  const edges = ts.map((r) => ({ parent: parentOf(r), rel: relOf(r.node.attrs), child: idOf(r) }))
+  const o = setRels(store.outline, edges, kind)
+  if (o !== store.outline) store.commit(o, { hint: selHint(editor) })
   return true
 }
 

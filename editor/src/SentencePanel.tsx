@@ -2,9 +2,8 @@
 import type { Editor } from '@tiptap/react'
 import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
-import type { Rel } from './layout.ts'
 import { store } from './store.ts'
-import { hintHere, labelOf, pullTexts, type Current } from './editor/index.ts'
+import { hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | ItemKind, string> = {
@@ -45,14 +44,8 @@ export function SentencePanel(props: {
     store.commit(f(store.outline), { hint })
   }
 
-  /** 親との関係を変える */
-  const setRel = (kind: 'premise' | ItemKind) => {
-    if (!cur.parent) return
-    const parent = cur.parent
-    const p = get(store.outline, parent)!
-    const rel: Rel = kind === 'premise' ? { kind: 'premise', group: Math.max(p.froms.length - 1, 0) } : { kind }
-    commitRel((o) => addRel(removeRel(o, parent, cur.rel, cur.id), parent, rel, cur.id), { id: cur.id, parent, offset: cur.offset })
-  }
+  /** 親との関係を変える（行をまたいで選んでいれば選んだ行すべて。ADR 0032） */
+  const setRel = (kind: 'premise' | ItemKind) => setRelation(editor, kind)
 
   /** この文が出てくる場所（親と関係）。逆向きにたどる */
   const places: { parent: string; sym: string }[] = []

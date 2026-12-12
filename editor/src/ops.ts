@@ -126,3 +126,36 @@ export function addRel(
     }
   })
 }
+
+/**
+ * 親との関係をまとめて kind に変える（ADR 0032）。edges は上から順。根の行と、すでにその関係の行は変えない。
+ * その他の子どうし（+・∋・•）は並びの場所のまま関係だけ変える。前提にするものは、親ごとに最後の組へ上から順に足す
+ * （単体の切り替えと同じ）。前提から外すものは、その他の子の末尾へ上から順に足す
+ */
+export function setRels(
+  o: Outline,
+  edges: { parent: string | null; rel: Rel; child: string }[],
+  kind: 'premise' | ItemKind,
+): Outline {
+  const todo = edges.filter((e) => e.parent && e.rel.kind !== 'root' && e.rel.kind !== kind)
+  // 外す・その場で変える：前提の組の番号がずれないよう、下から
+  for (const e of [...todo].reverse()) {
+    if (kind !== 'premise' && e.rel.kind !== 'premise') {
+      o = update(o, e.parent!, (p) => {
+        const i = p.items.findIndex((it) => it.kind === e.rel.kind && it.id === e.child)
+        if (i < 0) return
+        if (p.items.some((it) => it.kind === kind && it.id === e.child)) p.items.splice(i, 1)
+        else p.items[i] = { kind, id: e.child }
+      })
+    } else o = removeRel(o, e.parent, e.rel, e.child)
+  }
+  // 足す：上から
+  for (const e of todo) {
+    if (kind === 'premise') {
+      const p = get(o, e.parent!)
+      if (!p) continue
+      o = addRel(o, e.parent, { kind: 'premise', group: Math.max(p.froms.length - 1, 0) }, e.child)
+    } else if (e.rel.kind === 'premise') o = addRel(o, e.parent, { kind }, e.child)
+  }
+  return o
+}
