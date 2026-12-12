@@ -1043,6 +1043,7 @@ type SuggestItem = { id?: string; label: string; create?: string }
 /** `[[` で文の候補を出す。候補になければ、その語句だけの文（根）を作ってリンクする */
 export const LinkSuggest = Extension.create({
   name: 'linkSuggest',
+  priority: 1100, // 候補を出している間の Enter を、SentenceKeys（文を分ける）より先に受ける
   addProseMirrorPlugins() {
     const editor = this.editor
     return [
@@ -1051,6 +1052,7 @@ export const LinkSuggest = Extension.create({
         pluginKey: new PluginKey('linkSuggest'),
         char: '[[',
         allowSpaces: true,
+        allowedPrefixes: null, // 前に空白がなくても（日本語の文中でも）候補を出す
         startOfLine: false,
         items: ({ query }) => {
           const q = query.toLowerCase()
