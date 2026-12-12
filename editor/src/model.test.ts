@@ -163,3 +163,30 @@ sentence s_e "s_e"
 `,
   )
 })
+
+test('証明（ADR 0019）を往復させる', () => {
+  const src = `import Leanings
+
+sentence s_a ≝ 1 = 1
+
+sentence s_a "甲"
+
+sentence s_a := by
+  exact rfl
+`
+  const r = rangeIn(src)
+  const d: DocJson = {
+    sentences: [sj('s_a', '甲', { formal: '1 = 1', proofs: [{ premises: [], text: 'by\n  exact rfl', done: true, derived: true }] }, r('sentence s_a "'))],
+    arrows: [],
+    problems: [],
+    extra: [
+      { id: 's_a', kind: 'formal', range: r('sentence s_a ≝') },
+      { id: 's_a', kind: 'proof', derived: true, premises: [], range: r('sentence s_a :=', 2) },
+    ],
+  }
+  const o = outlineFromLean(src, d)
+  assert.equal(o.sentences[0].proof, 'by\nexact rfl')
+  assert.deepEqual(o.sentences[0].proofs, {})
+  assert.deepEqual(o.rawAfter, {})
+  assert.equal(outlineToLean(o), src)
+})

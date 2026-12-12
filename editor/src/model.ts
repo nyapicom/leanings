@@ -19,7 +19,7 @@ export interface SentenceJson {
   froms: string[][]
   items: { kind: string; id: string }[]
   formal: string | null
-  proofs: { premises: string[]; text: string; done: boolean }[]
+  proofs: { premises: string[]; text: string; done: boolean; derived?: boolean }[]
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 
@@ -35,6 +35,8 @@ export interface ExtraJson {
   id: string
   kind: 'formal' | 'proof'
   premises?: string[]
+  /** 前提を証明から決めた証明（`sentence <ID> := …`。ADR 0019） */
+  derived?: boolean
   range: SentenceJson['range']
 }
 
@@ -59,6 +61,8 @@ export interface Sentence {
   formal: string | null
   /** 前提の組の証明。キーは組の前提の ID を空白でつないだもの（proofKey） */
   proofs: Record<string, string>
+  /** 証明（ADR 0019）。前提は証明が使った文から Lean が決める（正本には書かない）。なければ null */
+  proof: string | null
 }
 
 /**
@@ -72,7 +76,7 @@ export interface Outline {
 }
 
 export function emptySentence(id: string, text = ''): Sentence {
-  return { id, text, claimed: false, froms: [], items: [], formal: null, proofs: {} }
+  return { id, text, claimed: false, froms: [], items: [], formal: null, proofs: {}, proof: null }
 }
 
 /** 前提の組の並び（ADR 0009） */
@@ -93,6 +97,11 @@ export function groupsAdd(groups: Groups, id: string, at?: number): Groups {
   const i = at ?? Math.max(groups.length - 1, 0)
   if (i >= groups.length) return [...groups, [id]]
   return groups.map((g, j) => (j === i && !g.includes(id) ? [...g, id] : g))
+}
+
+/** 同じ前提の組か（並びによらない） */
+export function sameGroup(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((x) => b.includes(x))
 }
 
 /** 組の証明のキー */
@@ -159,7 +168,11 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
           .filter((i) => (itemKinds as string[]).includes(i.kind))
           .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
         formal: s.formal == null ? null : dedent(s.formal),
-        proofs: Object.fromEntries((s.proofs ?? []).map((p) => [proofKey(p.premises), dedent(p.text)])),
+        proofs: Object.fromEntries((s.proofs ?? []).filter((p) => !p.derived).map((p) => [proofKey(p.premises), dedent(p.text)])),
+        proof: (() => {
+          const p = (s.proofs ?? []).find((p) => p.derived)
+          return p ? dedent(p.text) : null
+        })(),
       }),
     )
   return { header, sentences, rawAfter }
@@ -210,6 +223,7 @@ export function outlineToLean(o: Outline): string {
       .filter((g) => s.proofs[proofKey(g)]?.trim())
       .map((g) => `sentence ${s.id} ⇐ ${g.join(' ')} := ${indent(s.proofs[proofKey(g)].trim())}`),
   )
+  for (const s of o.sentences) if (s.proof?.trim()) proofs.push(`sentence ${s.id} := ${indent(s.proof.trim())}`)
   if (proofs.length) out.push('', ...proofs)
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
 }

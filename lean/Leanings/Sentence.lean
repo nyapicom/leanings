@@ -108,6 +108,8 @@ structure ProofEntry where
   premises : Array Name
   thm      : Name
   text     : String
+  /-- 証明だけを書き、前提は証明が使った文から決めた（ADR 0019） -/
+  derived  : Bool := false
   startPos : Nat
   stopPos  : Nat
   deriving Inhabited, Repr
@@ -150,6 +152,72 @@ syntax (name := sentenceProofCmd) "sentence " ident " ⇐" (ppSpace ident)+ " :=
     id := idStx.getId, premises := ps.map (·.getId), thm, text := sourceOf stx[5]
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
   elabCommand (← `(theorem $(mkIdentFrom stx[1] thm) : $ty := $t))
+
+/-!
+## 証明から前提を決める（ADR 0019）
+
+```
+sentence s_p := by
+  exact ⟨‹s_a›, ‹s_b›⟩
+```
+
+文書のすべての文（`s_p` を除く命題）を仮定 `h_<ID>` に置いた文脈で、`s_p` の証明を確かめる。
+仮定は `‹s_a›` や `h_s_a` で使うか、`assumption`・`simp_all` などに探させる。実際に使った仮定が
+前提の組になり、定理 `s_p.«⇐ s_a s_b» : s_a → s_b → s_p` ができる（前提は文書の順）。
+
+- 形式化した文は、仮定でも目標でも中身を開いて置く（`simp` などが定義を開かなくても使えるように）。
+- `‹s_a›` は型が合う仮定を探すので、中身が定義上同じ別の文を選ぶことがある。特定の文を使うなら
+  `h_s_a` と書く。`simp_all` などは、偽の形式化（例：`3 = 4`）からも結論を導く。どちらも論理として
+  誤りではなく、使った前提は組に出る。
+-/
+
+syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
+
+@[command_elab sentenceProveCmd] def elabSentenceProve : CommandElab := fun stx => do
+  let idStx : Ident := ⟨stx[1]⟩
+  let id := idStx.getId
+  let t : Term := ⟨stx[3]⟩
+  let env ← getEnv
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  let record (premises : Array Name) (thm : Name) : CommandElabM Unit := modifyEnv fun env => proofExt.addEntry env {
+    id, premises, thm, text := sourceOf stx[3], derived := true
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  unless env.contains id do
+    record #[] .anonymous
+    throwErrorAt stx[1] "文 {id} がない"
+  let cands := (sentenceExt.getState env).map (·.id) |>.filter fun c => c != id && env.contains c
+  -- 確かめた結果（使った前提と、エラー）。エラーでも前提の記録は残す（エディタが証明の欄を出せるように）
+  let (premises, err) ← runTermElabM fun _ => do
+    -- 形式化した文は中身を開いて置く（`simp` などが定義を開かなくても使えるように）。
+    -- 定理の型は文の定数のまま（矢印や組の表示に使う）
+    let formal : Std.HashSet Name := (formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+    let shown (c : Name) (e : Expr) : MetaM Expr := do
+      if formal.contains c then return (← Meta.unfoldDefinition? e).getD e else return e
+    let mut hyps : Array (Name × Expr) := #[]
+    for c in cands do
+      let e ← mkConstWithLevelParams c
+      if ← Meta.isProp e then hyps := hyps.push (c, e)
+    let targetC ← mkConstWithLevelParams id
+    let target ← shown id targetC
+    let decls ← hyps.mapM fun (c, e) => do
+      let ty ← shown c e
+      return (Name.mkSimple ("h_" ++ c.toString), BinderInfo.default, fun _ => pure ty)
+    Meta.withLocalDecls decls fun fvars => do
+      try
+        let v ← Term.elabTermEnsuringType t target
+        Term.synthesizeSyntheticMVarsNoPostponing
+        let v ← instantiateMVars v
+        let used := (fvars.zip hyps).filter fun (f, _) => v.containsFVar f.fvarId!
+        let premises := used.map (·.2.1)
+        if v.hasMVar then return (premises, some m!"証明が終わっていない")
+        let val ← Meta.mkLambdaFVars (used.map (·.1)) v
+        let ty := used.foldr (fun (_, (_, e)) acc => .forallE `h e acc .default) targetC
+        addDecl (.thmDecl { name := proofName id premises, levelParams := [], type := ty, value := val })
+        return (premises, none)
+      catch e =>
+        return (#[], some e.toMessageData)
+  record premises (if err.isNone then proofName id premises else .anonymous)
+  if let some m := err then logErrorAt stx[3] m
 
 syntax sentenceItem := (" ∋ " <|> " + " <|> " • ") ident
 

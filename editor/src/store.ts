@@ -1,6 +1,6 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
-import { layout, type Layout } from './layout.ts'
+import { layout, type Derived, type Layout } from './layout.ts'
 import type { Outline } from './model.ts'
 
 /** 描き直した後にカーソルを置く場所。to があれば、そこまでを選ぶ */
@@ -19,6 +19,8 @@ class DocStore {
   clip: Clip | null = null
   /** その場で開いた2回目以降の出現の鍵（表示だけの状態。取り消しの単位にしない） */
   open = new Set<string>()
+  /** 証明が使った前提（Lean の結果。ADR 0019）。表示の層のもの */
+  derived: Derived = new Map()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
@@ -36,15 +38,26 @@ class DocStore {
 
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
-    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined, this.open)
+    this.layout = layout(this.outline, this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined, this.open, this.derived)
   }
 
   private notify() {
     this.listeners.forEach((f) => f())
   }
 
-  load(o: Outline) {
+  /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
+  setDerived(d: Derived) {
+    const key = (m: Derived) => JSON.stringify([...m].sort())
+    if (key(d) === key(this.derived)) return
+    this.derived = d
+    this.relayout()
+    this.renderer?.()
+    this.notify()
+  }
+
+  load(o: Outline, derived: Derived = new Map()) {
     this.outline = o
+    this.derived = derived
     this.clip = null
     this.open = new Set()
     this.relayout()

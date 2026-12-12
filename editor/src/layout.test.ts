@@ -120,3 +120,13 @@ test('開いた出現の中の2回目以降の出現は、さらに開くまで�
   const l2 = layout(o, undefined, new Set([k1, k1 + '/∵0:B']))
   assert.deepEqual(show(l2.roots), ['A', '  ∵B', '    ∵A', '      ∵B', '        ∵A…'])
 })
+
+test('証明が使った前提（ADR 0019）は組として出す。書いた組と同じなら足さない', () => {
+  const o = doc(s('結論', { froms: [['甲']], items: [{ kind: '•', id: '補足' }] }), s('甲'), s('乙'), s('丙'), s('補足'))
+  // 乙・丙 は根だったが、証明が使うと結論の下に入る
+  const l = layout(o, undefined, undefined, new Map([['結論', ['乙', '丙']]]))
+  assert.deepEqual(show(l.roots), ['結論', '  ∵甲', '  ∵乙', '  ∵丙', '  •補足'])
+  const ds = flatten(l.roots).filter((x) => x.derived).map((x) => [x.id, x.gstart, x.gend, x.gkey])
+  assert.deepEqual(ds, [['乙', true, false, '結論|乙 丙'], ['丙', false, true, '結論|乙 丙']])
+  assert.deepEqual(show(layout(o, undefined, undefined, new Map([['結論', ['甲']]])).roots), ['結論', '  ∵甲', '  •補足', '乙', '丙'])
+})

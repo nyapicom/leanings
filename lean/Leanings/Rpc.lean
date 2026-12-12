@@ -16,6 +16,8 @@ structure ProofJson where
   premises : Array String
   text     : String
   done     : Bool
+  /-- 前提を証明から決めた（`sentence <ID> := …`。ADR 0019） -/
+  derived  : Bool := false
   deriving ToJson, FromJson
 
 /-- 形式化（`formal`）と証明（`proof`）のコマンドの範囲 -/
@@ -24,6 +26,7 @@ structure ExtraJson where
   kind  : String
   /-- 証明なら組の前提 -/
   premises : Array String := #[]
+  derived  : Bool := false
   range : Lsp.Range
   deriving ToJson, FromJson
 
@@ -121,7 +124,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
     unless ids.contains p.id do problems := problems.push s!"証明した {p.id} の文がない"
   let extra : Array ExtraJson :=
     formals.map (fun f => { id := f.id.toString, kind := "formal", range := rangeOf f.startPos f.stopPos }) ++
-    proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), range := rangeOf p.startPos p.stopPos })
+    proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), derived := p.derived, range := rangeOf p.startPos p.stopPos })
   let done (thm : Name) : Bool := match env.find? thm with
     | some ci => match ci.value? (allowOpaque := true) with
       | some v => !v.hasSorry
@@ -134,7 +137,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
       items := e.items.map fun (k, c) => { kind := k, id := c.toString }
       formal := (formals.find? (·.id == e.id)).map (·.text)
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
-        { premises := p.premises.map (·.toString), text := p.text, done := done p.thm }
+        { premises := p.premises.map (·.toString), text := p.text, done := done p.thm, derived := p.derived }
       range := r : SentenceJson }
   return { sentences, arrows, problems, extra }
 

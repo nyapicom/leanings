@@ -6,7 +6,7 @@
 //   2回目以降の出現も、open に鍵があればその場で1段展開する（中の文はさらに開くまで畳む）。
 // - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
 // - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
-import { proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
 export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind }
 
@@ -30,6 +30,8 @@ export interface Occ {
   gend?: boolean
   /** 前提の組の鍵（`<結論>|<proofKey>`。証明済みの表示に使う） */
   gkey?: string
+  /** 証明が使った前提の組（ADR 0019）。正本の関係ではない */
+  derived?: boolean
 }
 
 export interface Layout {
@@ -43,10 +45,18 @@ export function relKey(r: Rel): string {
   return r.kind === 'premise' ? `∵${r.group}` : r.kind
 }
 
-/** 子の一覧（前提の組の順 → 前提以外の子を書いた順） */
-export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string }[] {
-  const out: { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string }[] = []
-  s.froms.forEach((g, gi) => {
+/** 証明（ADR 0019）が使った前提。結論の ID → 前提の ID（Lean の結果。表示の層） */
+export type Derived = ReadonlyMap<string, string[]>
+
+type Child = { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string; derived?: boolean }
+
+/**
+ * 子の一覧（前提の組の順 → 証明が使った前提の組 → 前提以外の子を書いた順）。
+ * 証明が使った前提が、書いた組と同じなら、組は足さない
+ */
+export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived?: Derived): Child[] {
+  const out: Child[] = []
+  const group = (g: string[], gi: number, d?: boolean) => {
     const members = g.filter(exists)
     members.forEach((p, i) =>
       out.push({
@@ -55,9 +65,13 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: 
         gstart: i === 0,
         gend: i === members.length - 1,
         gkey: `${s.id}|${proofKey(g)}`,
+        ...(d ? { derived: true } : {}),
       }),
     )
-  })
+  }
+  s.froms.forEach((g, gi) => group(g, gi))
+  const d = derived?.get(s.id)
+  if (d?.length && !s.froms.some((g) => sameGroup(g, d))) group(d, s.froms.length, true)
   for (const it of s.items) if (exists(it.id)) out.push({ id: it.id, rel: { kind: it.kind } })
   return out
 }
@@ -66,7 +80,7 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean): { id: 
  * hidden：切り取り中（⌘X）の文。親のなくなったものは根に出さず、その子孫も（ほかで出なければ）出さない
  * open：その場で展開する2回目以降の出現の鍵
  */
-export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: ReadonlySet<string>): Layout {
+export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: ReadonlySet<string>, derived?: Derived): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
   const exists = (id: string) => byId.has(id)
@@ -76,7 +90,11 @@ export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: Readonly
   }
   // → の辺：前提 P → 結論 X
   const up = new Map<string, string[]>() // P → [X]
-  for (const s of o.sentences) for (const g of s.froms) for (const p of g) if (exists(p)) up.set(p, [...(up.get(p) ?? []), s.id])
+  const addUp = (p: string, x: string) => {
+    if (exists(p) && !up.get(p)?.includes(x)) up.set(p, [...(up.get(p) ?? []), x])
+  }
+  for (const s of o.sentences) for (const g of s.froms) for (const p of g) addUp(p, s.id)
+  for (const [x, ps] of derived ?? []) if (exists(x)) for (const p of ps) addUp(p, x)
   const itemChild = new Set<string>()
   for (const s of o.sentences) for (const it of s.items) if (exists(it.id)) itemChild.add(it.id)
 
@@ -136,12 +154,12 @@ export function layout(o: Outline, hidden?: ReadonlySet<string>, open?: Readonly
     parent: string | null,
     rel: Rel,
     prefix: string,
-    extra: { gstart?: boolean; gend?: boolean; gkey?: string } = {},
+    extra: { gstart?: boolean; gend?: boolean; gkey?: string; derived?: boolean } = {},
     mirror = false,
   ): Occ => {
     const key = `${prefix}/${relKey(rel)}:${id}`
     if (!mirror) occurrences.set(id, [...(occurrences.get(id) ?? []), key])
-    const kids = childrenOf(byId.get(id)!, exists)
+    const kids = childrenOf(byId.get(id)!, exists, derived)
     const first = !visited.has(id)
     visited.add(id)
     const opened = !first && kids.length > 0 && !!open?.has(key)

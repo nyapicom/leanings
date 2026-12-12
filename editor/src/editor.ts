@@ -530,7 +530,7 @@ function withDescendants(o: Outline, ids: Iterable<string>): Set<string> {
   const walk = (id: string) => {
     if (out.has(id) || !exists(id)) return
     out.add(id)
-    childrenOf(get(o, id)!, exists).forEach((k) => walk(k.id))
+    childrenOf(get(o, id)!, exists, store.derived).forEach((k) => walk(k.id))
   }
   for (const id of ids) walk(id)
   return out
@@ -801,7 +801,7 @@ function fold(editor: Editor, open: boolean): boolean {
 /** 開いた出現の中身（最初の子）の先頭。子がなければその行の末尾 */
 function insideHint(key: string, id: string): Hint {
   const s = get(store.outline, id)
-  const k = s && childrenOf(s, (x) => !!get(store.outline, x))[0]
+  const k = s && childrenOf(s, (x) => !!get(store.outline, x), store.derived)[0]
   return k ? { key: `${key}/${relKey(k.rel)}:${k.id}`, id: k.id, offset: 0 } : { key, id, end: true }
 }
 

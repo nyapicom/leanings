@@ -4,7 +4,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
-import { outlineFromLean, outlineToLean, proofKey, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
+import { outlineFromLean, outlineToLean, proofKey, sameGroup, type DocJson, type ItemKind, type SentenceJson } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
@@ -117,12 +117,27 @@ export default function App() {
         if (e) {
           // 形式化のエラーは文にも出す。証明のエラーは右の欄の組にだけ出す
           if (e.kind === 'formal') add(errors, e.id, d.message)
-          add(extraErrs, e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
+          add(
+            extraErrs,
+            e.kind === 'formal' ? `formal:${e.id}` : e.derived ? `prove:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`,
+            d.message,
+          )
         }
       }
       setExtraErrors(extraErrs)
-      const done = doc.sentences.flatMap((s) => (s.proofs ?? []).filter((p) => p.done).map((p) => `${s.id}|${proofKey(p.premises)}`))
-      whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done)))
+      // 証明済みの組。証明が使った前提（ADR 0019）が書いた組と同じなら、その組も証明済み
+      const done = doc.sentences.flatMap((s) =>
+        (s.proofs ?? [])
+          .filter((p) => p.done)
+          .flatMap((p) => [
+            `${s.id}|${proofKey(p.premises)}`,
+            ...(p.derived ? s.froms.filter((g) => sameGroup(g, p.premises)).map((g) => `${s.id}|${proofKey(g)}`) : []),
+          ]),
+      )
+      whenNotComposing(editor, () => {
+        store.setDerived(derivedOf(doc))
+        editor.view.dispatch(editor.state.tr.setMeta(statusKey, errors).setMeta(provedKey, done))
+      })
     },
     [editor],
   )
@@ -201,7 +216,7 @@ export default function App() {
         await lean.current.waitDone(v)
         const doc = await lean.current.getDoc()
         if (path.current !== p) return
-        store.load(outlineFromLean(text, doc))
+        store.load(outlineFromLean(text, doc), derivedOf(doc))
         applyDoc(doc, diagsRef.current)
         setStatus(`開いた（${Math.round(performance.now() - t0)} ms）`)
       } catch (e) {
@@ -320,8 +335,15 @@ export default function App() {
   const proofStatus = (id: string, group: string[]) => {
     const key = proofKey(group)
     const err = extraErrors[`proof:${id}|${key}`]
-    const p = lastDoc.current?.sentences.find((s) => s.id === id)?.proofs?.find((p) => proofKey(p.premises) === key)
-    return { err, done: !!p?.done && !err }
+    const ps = lastDoc.current?.sentences.find((s) => s.id === id)?.proofs ?? []
+    const p = ps.find((p) => !p.derived && proofKey(p.premises) === key)
+    const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
+    return { err, done: (!!p?.done && !err) || !!d }
+  }
+  /** 証明（ADR 0019）の状態 */
+  const proveStatus = (id: string) => {
+    const p = lastDoc.current?.sentences.find((s) => s.id === id)?.proofs?.find((p) => p.derived)
+    return { err: extraErrors[`prove:${id}`], done: !!p?.done, premises: p?.premises ?? [] }
   }
 
   const relValue = cur?.rel.kind === 'root' ? null : cur?.rel.kind
@@ -382,6 +404,31 @@ export default function App() {
                     onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
                   />
                   {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
+                </div>
+                <div className="formal">
+                  <div>証明（Lean の項。文書の文を仮定 h_&lt;ID&gt; に置いて確かめ、使った文を前提の組にする）</div>
+                  {sel.formal?.trim() ? (
+                    (() => {
+                      const ps = proveStatus(sel.id)
+                      return (
+                        <>
+                          <textarea
+                            value={sel.proof ?? ''}
+                            placeholder={'例：⟨‹s_a›, h_s_b⟩\nby simp_all'}
+                            onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
+                          />
+                          {ps.err && <div className="error">{ps.err}</div>}
+                          {sel.proof?.trim() && !ps.err && ps.done && (
+                            <div className="proved">
+                              証明済み。{ps.premises.length ? `使った前提：${ps.premises.map(label).join('、')}` : '前提なしで成り立つ'}
+                            </div>
+                          )}
+                        </>
+                      )
+                    })()
+                  ) : (
+                    <div className="muted">文を形式化（✓）すると証明を書ける</div>
+                  )}
                 </div>
                 {cur.parent && relValue && (
                   <div className="froms">
@@ -449,7 +496,7 @@ export default function App() {
                           </div>
                         ))}
                         <code className="prop">{[...g, sel.id].join(' → ')}</code>
-                        {unformal.length === 0 ? (
+                        {!proofText.trim() ? null : unformal.length === 0 ? (
                           <>
                             <textarea
                               value={proofText}
@@ -529,6 +576,16 @@ export default function App() {
       </main>
     </div>
   )
+}
+
+/** 証明が使った前提（ADR 0019）：結論の ID → 前提の ID */
+function derivedOf(doc: DocJson): Map<string, string[]> {
+  const m = new Map<string, string[]>()
+  for (const s of doc.sentences) {
+    const p = (s.proofs ?? []).find((p) => p.derived)
+    if (p?.premises.length) m.set(s.id, p.premises)
+  }
+  return m
 }
 
 function baseName(p: string): string {
