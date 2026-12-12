@@ -26,7 +26,7 @@ npm run tauri dev
 - `[[` で文の候補が出る。選ぶとリンクになる。候補にない語句は「新しい文」を選ぶと、その語句だけの文を作ってリンクする。
 - ⌘Enter で、カーソルのある文を「主張する」に切り替える（右の欄のチェックでもよい）。
 - ⌘F で文書の中を探す。文ごとに1回、最初の出現で止まる（形式化は探さない）。Enter・⌘G で次、⇧Enter・⇧⌘G で前、Esc で閉じる（ADR 0024）。
-- ⌘⇧P（F1）でコマンドパレット、⌘P で文書を開く（`>` を打つとコマンド。ADR 0022）。AI のコマンド（ADR 0026〜0028）：「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」（書き換え案）、「論証を点検する」（報告）を、文書全体・カーソルの文（選んだ文）・カーソルの文とその下（配置の木の子孫。ADR 0029）について、手元の AI の CLI（Claude Code・Codex・Gemini、またはユーザーが足したコマンド）に頼む。書き換え案はエディタが Lean で確かめ（通らなければエラーを渡して2回までやり直させ）、差分で出す。↑↓・Space で選んで ⌘Enter で入れる。ワークスペースの `.leanings/commands/*.md` に自分のコマンドを足せる（設定の「AI のコマンド」で中身を見られ、雛形を作れる。組み込みのものは「写して書き換える」でワークスペースに写すと、そちらが使われる）。使う AI と優先順位は設定（⌘,、上の欄の「設定」、アプリのメニューの「設定…」）の AI の節で決める（ADR 0023・0025）。設定の画面はキーボードだけで操作できる（↑↓ で節、Tab で中へ、AI の行は ⌥↑↓ で順位、Space で使う・使わない）。
+- ⌘⇧P（F1）でコマンドパレット、⌘P で文書を開く（`>` を打つとコマンド。ADR 0022）。AI のコマンド（ADR 0026〜0031）：「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」「行の中身を埋める（たたき台）」「子孫を作る（たたき台）」（書き換え案）、「論証を点検する」（報告）を、文書全体・カーソルの文（選んだ文）・カーソルの文とその下（配置の木の子孫。ADR 0029）について、手元の AI の CLI（Claude Code・Codex・Gemini、またはユーザーが足したコマンド）に頼む。書き換え案はエディタが Lean で確かめ（通らなければエラーを渡して2回までやり直させ）、差分で出す。↑↓・Space で選んで ⌘Enter で入れる。ワークスペースの `.leanings/commands/*.md` に自分のコマンドを足せる（設定の「AI のコマンド」で中身を見られ、雛形を作れる。組み込みのものは「写して書き換える」でワークスペースに写すと、そちらが使われる）。使う AI と優先順位は設定（⌘,、上の欄の「設定」、アプリのメニューの「設定…」）の AI の節で決める（ADR 0023・0025）。設定の画面はキーボードだけで操作できる（↑↓ で節、Tab で中へ、AI の行は ⌥↑↓ で順位、Space で使う・使わない）。
 - 右の欄：
   - 「親との関係」で前提・裏付け・例示・その他を選ぶ。
   - 「この文が出てくる場所」で、文がどの文の子になっているかを見て、そこへ飛ぶ。
@@ -39,19 +39,37 @@ npm run tauri dev
 
 ## 構成
 
-- `src-tauri/src/lib.rs`：`lake serve` の起動と LSP メッセージの中継、ファイルの読み書き、ワークスペースの文書の一覧
-- `src/lsp.ts`：言語サーバーとのやり取り。`Leanings.getDoc`（RPC）で文の木・矢印・問題を受け取る
-- `src/model.ts`：文書のモデル（文と、親の側に書いた関係）と、Lean ソースとの相互変換
-- `src/layout.ts`：関係から配置（表示する木）を作る。警告もここ
-- `src/ops.ts`：文書を変える操作（関係の付け外しなど）
-- `src/store.ts`：文書のモデルと取り消しの履歴を持つ
-- `src/editor.ts`：TipTap の拡張（配置の描画、本文の写し、構造の操作のキー、リンク、`[[` の候補、エラーの表示）
-- `src/App.tsx`：画面、同期
-- `npm test` で、Lean ソースとの往復と配置を確かめる
+Rust（`src-tauri/src/`）：
+
+- `lib.rs`：アプリの起動、メニュー、画面から呼べるコマンドの登録
+- `lsp.rs`：`lake serve` の起動と LSP メッセージの中継
+- `workspace.rs`：文書の一覧と読み書き、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）
+- `lean.rs`：Lake プロジェクトの根を探す、書き換え案を `lake env lean` で確かめる
+- `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す
+
+画面（`src/`）：
+
+- `model.ts`：文書のモデル（文と、親の側に書いた関係）と、Lean ソースとの相互変換
+- `layout.ts`：関係から配置（表示する木）を作る純粋な関数（ADR 0014）。警告もここ
+- `ops.ts`：文書を変える操作（関係の付け外しなど）。`store.ts`：文書のモデルと取り消しの履歴
+- `editor/`：TipTap の拡張（`index.ts` に一覧）。描き直しと本文の写し（`view.ts`）、構造の操作（`structure.ts`・`selection.ts`・`clipboard.ts`）、キー（`keys.ts`）、日本語入力・音声入力（`compose.ts`）、行の印（`decorations.ts`）、`[[` の候補（`suggest.ts`）
+- `lsp.ts`：言語サーバーとのやり取り。`Leanings.getDoc`（RPC）で文・矢印・問題を受け取る。`leanResult.ts`：その結果（エラー・証明済みの組）を画面に出す形にする
+- `commands.ts`：AI のコマンドの読み込みとプロンプト。`edits.ts`：書き換え案（読む・重ねる・Lean のエラーを結びつける）。`runCommand.ts`：コマンドを動かし、案を Lean で確かめ、やり直させる。`builtins.ts`・`commands/*.md`：組み込みのコマンド。`ai.ts`：使う AI の設定
+- `App.tsx`：画面全体と同期。`SentencePanel.tsx`（右の欄）・`SearchBar.tsx`（⌘F）・`Palette.tsx`（⌘⇧P）・`Settings.tsx`（⌘,）・`Result.tsx`（AI の結果）
+- `npm test` で、Lean ソースとの往復・配置・AI のコマンドと書き換え案などを確かめる（`src/*.test.ts`）
+
+## 開発
+
+- Leanings（`lean/`）を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
+- 開発時は `window.editor`・`window.store` で触れる。`npx vite --port 1421` をヘッドレスのブラウザで開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。Lean の文書を入れるには、`Leanings.buildDoc` の JSON を `#eval` で出し、`outlineFromLean` → `store.load`。
+- WKWebView に近い動きは Playwright の WebKit で確かめられる（空の文での上下キーなど、Chrome では再現しないものがある）。
+- Tauri のコマンドを使う画面（AI の結果の欄など）は、`Page.enable` の後に `addScriptToEvaluateOnNewDocument` で `window.__TAURI_INTERNALS__`（`invoke` の差し替え）を置けば、ブラウザで確かめられる。
+- 実際に AI・Lean を呼ぶテスト：`cargo test ai_run_real -- --ignored`・`cargo test lean_check_real -- --ignored`（`src-tauri/`）。
+- WKWebView の日本語入力・音声入力には癖がある（文節を分けた確定で二重に入る、音声入力の return が段落を足す、など）。直し方とその理由は `src/editor/compose.ts`・`keys.ts`・`structure.ts`（`splitStray`）のコメントにある。触るときはアプリで日本語入力と音声入力を確かめる。入力のイベントを記録する道具が要るときは、e89af49 の `src/imelog.ts`。
 
 ## 分かっている制限
 
 - 文の途中で Enter を押して分けると、前側の文が元の ID を引き継ぐ。
-- 複数行にまたがる選択では消せない（構造は関係で決まるので）。ドラッグで動かすこともできない。
+- 行をドラッグで動かすことはできない（⌥↑↓ か ⌘X・⌘V で動かす）。
 - Leanings を `require` していない Lake プロジェクトの文書は、`import Leanings` が通らない。
 - 文以外の Lean のコードは、直前の文の後ろに保存し直すだけで、エディタの中では編集できない。
