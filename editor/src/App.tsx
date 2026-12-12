@@ -9,7 +9,7 @@ import { addRel, get, removeRel, update } from './ops.ts'
 import type { Rel } from './layout.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
-import { AiPanel } from './AiPanel.tsx'
+import { Settings, type SettingsSection } from './Settings.tsx'
 import { Search, searchHits, searchKey } from './search.ts'
 import { TextSelection } from '@tiptap/pm/state'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
@@ -99,7 +99,10 @@ export default function App() {
       return emptyAiSettings
     }
   })
-  const [aiPanel, setAiPanel] = useState(false)
+  /** 設定の画面（ADR 0025）。null は閉じている */
+  const [settings, setSettings] = useState<SettingsSection | null>(null)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
   /** 誤訳の確認の結果（null は閉じている） */
   const [report, setReport] = useState<{ title: string; text: string; busy: boolean } | null>(null)
   /** 形式化（`formal:<ID>`）と証明（`proof:<ID>|<proofKey>`）のエラー */
@@ -241,7 +244,17 @@ export default function App() {
       }
       else if (e.key === 'Escape') {
         setReport((r) => (r && !r.busy ? null : r))
-        setAiPanel(false)
+        // 設定の欄はここで閉じると中のキーの処理まで届かないので、ここでエディタに戻す
+        if (settingsRef.current) editor?.commands.focus()
+        setSettings(null)
+      } else if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+        // ⌘,：設定
+        e.preventDefault()
+        e.stopPropagation()
+        if (editor) pullTexts(editor)
+        setSettings((x) => x ?? 'ai')
+        void detectAiRef.current()
+        return
       }
       if (!m) return
       e.preventDefault()
@@ -450,6 +463,8 @@ export default function App() {
       setAiDetecting(false)
     }
   }
+  const detectAiRef = useRef(detectAi)
+  detectAiRef.current = detectAi
   const ais = aiEntries(aiFound, aiSettings)
 
   /** 誤訳を確かめる（ADR 0017・0023）：AI に /check-formal と同じ手順で確かめさせる。ai を省くと優先順位の最初 */
@@ -458,8 +473,8 @@ export default function App() {
     if (!p) return
     const use = ai ?? firstAi(ais)
     if (!use) {
-      setAiPanel(true)
-      return setStatus('使える AI がない。AI の設定で確かめる')
+      setSettings('ai')
+      return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
     }
     clearTimeout(timer.current)
     await sync() // 書きかけを正本に書いてから
@@ -513,7 +528,16 @@ export default function App() {
       id: 'ai.settings',
       title: 'AI の設定（使う AI と優先順位）…',
       run: () => {
-        setAiPanel(true)
+        setSettings('ai')
+        void detectAi()
+      },
+    },
+    {
+      id: 'settings.open',
+      title: '設定を開く…',
+      keys: '⌘,',
+      run: () => {
+        setSettings('ai')
         void detectAi()
       },
     },
@@ -589,16 +613,20 @@ export default function App() {
           }}
         />
       )}
-      {aiPanel && (
-        <AiPanel
-          entries={ais}
-          settings={aiSettings}
-          detecting={aiDetecting}
-          onChange={setAiSettings}
-          onDetect={() => void detectAi()}
+      {settings && (
+        <Settings
+          section={settings}
+          onSection={setSettings}
           onClose={() => {
-            setAiPanel(false)
+            setSettings(null)
             backToEditor()
+          }}
+          ai={{ entries: ais, settings: aiSettings, detecting: aiDetecting, onChange: setAiSettings, onDetect: () => void detectAi() }}
+          workspace={{
+            path: workspace,
+            docCount: docs.length,
+            onOpen: () => void chooseWorkspace(),
+            onRefresh: () => workspace && void refreshDocs(workspace),
           }}
         />
       )}
