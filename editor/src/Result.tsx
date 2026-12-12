@@ -57,7 +57,7 @@ export function Result(props: {
   }
 
   return (
-    <div className="report-backdrop" onMouseDown={() => !r.busy && props.onClose()}>
+    <div className={r.busy ? 'report-backdrop busy-backdrop' : 'report-backdrop'} onMouseDown={() => !r.busy && props.onClose()}>
       <div
         className="report"
         onMouseDown={(e) => e.stopPropagation()}
