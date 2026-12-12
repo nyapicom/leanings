@@ -4,7 +4,7 @@
 // 本文の入力はモデルへ写し、構造の操作（Enter・Tab・Backspace・切り取りなど）は関係の変更にする（ADR 0010）。
 import { Extension, Node, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core'
 import { ListItem } from '@tiptap/extension-list'
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import Suggestion from '@tiptap/suggestion'
@@ -256,6 +256,38 @@ export function pullTexts(editor: Editor) {
     store.commit(o, { typing: true })
   }
   if (!editor.view.composing) syncOccurrences(editor)
+}
+
+/** 変換を始めたときの、段落の中の変換する範囲（前後に残る長さで持つ） */
+type ComposeStart = { key: string; before: number; after: number }
+let composeStart: ComposeStart | null = null
+
+function composeRange(state: EditorState): ComposeStart | null {
+  const { $from, $to } = state.selection
+  if (!$from.sameParent($to) || $from.parent.type.name !== 'paragraph') return null
+  const item = $from.node($from.depth - 1)
+  if (item?.type.name !== 'listItem') return null
+  return { key: item.attrs.key, before: $from.parentOffset, after: $from.parent.content.size - $to.parentOffset }
+}
+
+/**
+ * 確定した文字が、変換を始めた場所にそのまま入っているかを確かめ、違えば直す。
+ * WKWebView は文節に分けて変換した後の確定で、変換中の範囲を最初の文節だけと取り違え、
+ * 残りの文節を二重に入れることがある（「日本語入力を」→「日本語入力を入力を」）
+ */
+function fixComposed(editor: Editor, start: ComposeStart, data: string) {
+  const row = rows(editor.state.doc).find((r) => r.node.attrs.key === start.key)
+  if (!row) return
+  const para = row.node.firstChild!
+  const from = row.pos + 2 + start.before
+  const to = row.pos + 2 + para.content.size - start.after
+  if (to < from) return
+  const actual = editor.state.doc.textBetween(from, to, '', '￼')
+  if (actual === data || actual.includes('￼')) return
+  imeLog(`fixComposed ${JSON.stringify(actual)} → ${JSON.stringify(data)}`)
+  const tr = editor.state.tr.insertText(data, from, to)
+  tr.setSelection(TextSelection.create(tr.doc, from + data.length))
+  editor.view.dispatch(tr)
 }
 
 /** 変換が終わったら実行する処理（変換中に文書を書き換えると WKWebView で文字が二重に入る） */
@@ -546,10 +578,18 @@ export const SentenceKeys = Extension.create({
           handleDrop: () => true,
           handleDOMEvents: {
             // ProseMirror が変換の結果を読み終えてから、ほかの出現を合わせ、待たせていた処理を行う
-            compositionend: () => {
+            compositionstart: (view) => {
+              composeStart = composeRange(view.state)
+              return false
+            },
+            compositionend: (_view, event) => {
+              const start = composeStart
+              const data = (event as CompositionEvent).data ?? ''
+              composeStart = null
               setTimeout(() => {
                 imeLog(`compositionend+50 composing=${editor.view.composing} waiting=${afterCompose.length}`)
                 if (editor.view.composing) return
+                if (start) fixComposed(editor, start, data)
                 pullTexts(editor)
                 afterCompose.splice(0).forEach((f) => f())
               }, 50)
