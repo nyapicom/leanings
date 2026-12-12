@@ -74,7 +74,9 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 形式化された文（ADR 0011） */
 /* 状態の欄：本文の前に幅を決めて置き、行によって本文の位置がずれないようにする */
 /* 未形式化は薄い ○、形式化済みは ✓（ADR 0011） */
-.editor li > p::before { content: "○"; display: inline-block; width: 1.2em; color: var(--line); font-size: 0.85em; user-select: none; }
+/* 記号は段落の左の余白に絶対位置で置く。行の中（inline-block）に置くと、WKWebView で空の文に上下キーで移れない */
+.editor li > p { position: relative; padding-left: 1.02em; }
+.editor li > p::before { content: "○"; position: absolute; left: 0; top: 0; line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }
 .editor li.has-error > p { text-decoration: underline wavy var(--error); }

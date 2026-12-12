@@ -8,7 +8,8 @@
 - エディタの試作が動く（`editor/README.md`）。ADR 0006〜0011 まで実装した。
 - ADR 0010 で作りを大きく変えた：文は単体、関係は親の側（`⇐`・`∋`・`+`・`•`）、配置は `layout.ts` が関係から作る。ProseMirror は表示だけで、構造の操作は `ops.ts` の関係の変更 → `store.ts` が描き直す。取り消しも `store.ts`。
 - `sentence` の構文から `in` と子の側の印を外した。`lean/Docs/Example.lean` は新しい書き方に移した（ユーザーの文書なのでコミットしていない。移す前のものは会話のスクラッチに控えた）。
-- ✓（形式化済み）・薄い ○（未形式化）を本文の前の決まった幅の欄に出す。
+- ✓（形式化済み）・薄い ○（未形式化）を本文の前の決まった幅の欄に出す（段落の左の余白に絶対位置で。inline-block だと WKWebView で空の文に上下キーで移れなかった）。
+- WebKit での確認：作業用フォルダに Playwright の WebKit を入れれば、ヘッドレスで WKWebView に近い動きを確かめられる（空の文の上下キーはこれで再現した）。
 - 上はヘッドレス Chrome とテストで確かめた（配置、本文の同時更新、Enter・Tab・Shift+Tab・Backspace・⌘X/⌘C/⌘V・⌘Z、書き出した正本が Lean で通る）。アプリ（WKWebView）では未確認。日本語の変換中の同時更新も未確認。
 - 開発時は `window.editor`・`window.store` で触れる。ヘッドレス Chrome（CDP）で `npx vite --port 1421 --bypass-lock` を開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。
 - mac の音声入力：.app に入っていない実行ファイルだと、始まらなかったり数秒固まったりする（Safari と `tauri build` の .app では問題なし）。`tauri dev` は `src-tauri/dev-runner.sh`（build.runner）で `target/debug/Leanings-dev.app` に包んで起動するようにした。アプリでの再確認はまだ。
