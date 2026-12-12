@@ -27,7 +27,6 @@ sentence s_5a4961 "音声入力をしている"
 sentence s_dd60fb "1"
 sentence s_7c7021 "2" • s_60ad30
 sentence s_eb3bfd "3" • s_8d749b • s_393b1c
-sentence s_5b4c2c "テスト[[s_b2ab36]][[s_cf0a69]][[s_4bab60]]"
 sentence s_8d749b "ループを試す A" • s_393b1c
 sentence s_393b1c "ループを試す B" • s_8d749b
 sentence s_b33e34 "4"
