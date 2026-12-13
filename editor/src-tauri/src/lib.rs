@@ -10,6 +10,7 @@ use tauri::Emitter;
 
 mod ai;
 mod env;
+mod i18n;
 mod lean;
 mod lsp;
 mod workspace;
@@ -26,7 +27,7 @@ pub fn run() {
             let menu = tauri::menu::Menu::default(handle)?;
             #[cfg(target_os = "macos")]
             if let Some(tauri::menu::MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
-                let settings = tauri::menu::MenuItem::with_id(handle, "settings", "設定…", true, Some("CmdOrCtrl+,"))?;
+                let settings = tauri::menu::MenuItem::with_id(handle, "settings", i18n::settings_label(), true, Some("CmdOrCtrl+,"))?;
                 app_menu.insert(&settings, 2)?;
                 app_menu.insert(&tauri::menu::PredefinedMenuItem::separator(handle)?, 3)?;
             }
@@ -52,7 +53,8 @@ pub fn run() {
             lean::lean_check,
             workspace::list_commands,
             workspace::create_command,
-            workspace::open_path
+            workspace::open_path,
+            i18n::set_lang
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

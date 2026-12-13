@@ -1,5 +1,6 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
+import { T } from './i18n/index.ts'
 import { ancestry, flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
 import type { Outline } from './model.ts'
 
@@ -277,7 +278,7 @@ class DocStore {
     if (!name) return false
     // 入力の途中で呼ばれることもあるので、描き直しは後で
     queueMicrotask(() => this.renderer?.())
-    this.onRefuse?.(`「${name}」の実行中の範囲なので書き換えられない`)
+    this.onRefuse?.(T.editor.lockedRange(name))
     return true
   }
 

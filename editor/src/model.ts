@@ -3,10 +3,11 @@
 // 文は単体で存在し、関係（前提の組・∋・+・•）はすべて親の側に持つ。配置は layout.ts が関係から作る。
 
 /** 前提以外の子の種類：∋ 例示、+ 裏付け、- 反証、∖ 限定（ADR 0049）、• その他 */
+import { T } from './i18n/index.ts'
 export type ItemKind = '∋' | '+' | '-' | '∖' | '•'
 export const itemKinds: ItemKind[] = ['∋', '+', '-', '∖', '•']
 /** 子の種類の呼び方（ADR 0006・0007） */
-export const itemKindNames: Record<ItemKind, string> = { '∋': '例', '+': '裏付け', '-': '反証', '∖': '限定', '•': 'その他' }
+export const itemKindNames: Record<ItemKind, string> = T.rel
 
 export interface Item {
   kind: ItemKind

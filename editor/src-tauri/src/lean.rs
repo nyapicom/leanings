@@ -1,5 +1,6 @@
 //! Lean と Lake：文書の Lake プロジェクトを探し、書き換え案を `lake env lean` で確かめる（ADR 0026）。
 
+use crate::i18n::tr;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,7 +42,7 @@ pub async fn lean_check(path: String, text: String) -> Result<Vec<LeanMessage>, 
 }
 
 fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, String> {
-    let root = lake_root(Path::new(path)).ok_or("Lake プロジェクトが見つからない")?;
+    let root = lake_root(Path::new(path)).ok_or_else(|| tr("Lake プロジェクトが見つからない", "Lake project not found"))?;
     let tmp = std::env::temp_dir().join(format!(
         "leanings-check-{}-{}.lean",
         std::process::id(),
@@ -52,7 +53,7 @@ fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, Strin
     ));
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     let env_path = full_path();
-    let lake = which("lake", &env_path).ok_or("lake が見つからない")?;
+    let lake = which("lake", &env_path).ok_or_else(|| tr("lake が見つからない", "lake not found"))?;
     let out = Command::new(lake)
         .args(["env", "lean"])
         .arg(&tmp)
@@ -60,7 +61,7 @@ fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, Strin
         .env("PATH", &env_path)
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("lake を起動できない：{e}"));
+        .map_err(|e| tr(&format!("lake を起動できない：{e}"), &format!("Cannot start lake: {e}")));
     let _ = std::fs::remove_file(&tmp);
     let out = out?;
     let all = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);

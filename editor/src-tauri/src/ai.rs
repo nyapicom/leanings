@@ -3,6 +3,7 @@
 //! どの AI でも同じ形で動くよう、文書の中身はプロンプトに入れて渡す（AI にファイルを読ませない）。
 //! AI には読み取り専用で動いてもらう（ファイルを書き換えさせない）。
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
@@ -101,9 +102,9 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
     let file = Path::new(&path);
     let cwd = crate::lean::lake_root(file)
         .or_else(|| file.parent().map(Path::to_path_buf))
-        .ok_or("文書のフォルダが分からない")?;
+        .ok_or_else(|| tr("文書のフォルダが分からない", "Cannot tell the document's folder"))?;
     let env_path = full_path();
-    let bin = |b: &str| which(b, &env_path).ok_or(format!("{b} が見つからない"));
+    let bin = |b: &str| which(b, &env_path).ok_or(tr(&format!("{b} が見つからない"), &format!("{b} not found")));
     let tmp = std::env::temp_dir().join(format!(
         "leanings-ai-{}-{}.md",
         std::process::id(),
@@ -156,7 +157,7 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
             c.args(["-p", &prompt, "--approval-mode", "plan", "-o", "text"]);
             c
         }
-        (id, None) => return Err(format!("知らない AI：{id}")),
+        (id, None) => return Err(tr(&format!("知らない AI：{id}"), &format!("Unknown AI: {id}"))),
     };
     cmd.current_dir(&cwd)
         .env("PATH", &env_path)
@@ -167,7 +168,7 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
     } else {
         Stdio::null()
     });
-    let mut child = cmd.spawn().map_err(|e| format!("起動できない：{e}"))?;
+    let mut child = cmd.spawn().map_err(|e| tr(&format!("起動できない：{e}"), &format!("Cannot start: {e}")))?;
     if stdin_prompt {
         if let Some(mut s) = child.stdin.take() {
             s.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
@@ -177,10 +178,10 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     if !out.status.success() {
-        return Err(format!("失敗した（{}）\n{stderr}{stdout}", out.status));
+        return Err(tr(&format!("失敗した（{}）\n{stderr}{stdout}", out.status), &format!("Failed ({})\n{stderr}{stdout}", out.status)));
     }
     if provider.id == "codex" && provider.command.is_none() {
-        let r = std::fs::read_to_string(&tmp).map_err(|e| format!("答えを読めない：{e}\n{stderr}"));
+        let r = std::fs::read_to_string(&tmp).map_err(|e| tr(&format!("答えを読めない：{e}\n{stderr}"), &format!("Cannot read the answer: {e}\n{stderr}")));
         let _ = std::fs::remove_file(&tmp);
         return r;
     }

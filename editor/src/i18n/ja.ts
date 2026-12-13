@@ -1,0 +1,417 @@
+// 日本語の文言（正）。en.ts は同じ形（型 Dict）で書く。
+// 値は文字列か、埋め込むものを受け取る関数。表示の層の文言と、AI のプロンプトに足す書き方を含む。
+export const ja = {
+  common: {
+    error: (e: string) => `エラー：${e}`,
+    errorPrefix: 'エラー',
+    close: '閉じる（Esc）',
+    empty: '（空の文）',
+    emptyShort: '（空）',
+    none: '（なし）',
+    sep: '、',
+    dot: '・',
+    noCursor: '文にカーソルがない',
+    noDoc: '文書がない',
+    notOpen: '文書を開いていない',
+    quote: (s: string) => `「${s}」`,
+  },
+  /** 子の関係の名前（ADR 0006〜0050） */
+  rel: {
+    premise: '前提',
+    '∋': '例',
+    '+': '裏付け',
+    '-': '反証',
+    '∖': '限定',
+    '•': 'その他',
+  },
+  /** ⌥1〜⌥6 の名前（パレット） */
+  relSet: {
+    premise: '前提',
+    '+': '裏付け',
+    '∋': '例示',
+    '-': '反証',
+    '∖': '限定',
+    '•': 'その他',
+  },
+  targets: {
+    sentence: 'カーソルの文',
+    subtree: 'カーソルの文とその下',
+  },
+  app: {
+    starting: '起動中…',
+    checking: '確かめ中…',
+    noDocsHere: 'このフォルダには Leanings の文書（import Leanings を含む .lean）がない。「新しい文書」で作れる',
+    chooseWorkspace: 'ワークスペース（フォルダ）を選ぶ',
+    newDoc: '新しい文書',
+    sentenceDetail: '文',
+    noWorkspace: 'ワークスペースを開いていない',
+    commandFile: (p: string) => `コマンド：${p}（書き換えたら、設定の「読み直す」かパレットを開き直す）`,
+    noAi: '使える AI がない。設定（⌘,）の AI で確かめる',
+    emptySentence: '空の文',
+    jobTitle: (cmd: string, file: string, target: string, n: number, ai: string) => `${cmd}：${file}（${target}${n ? ` ${n} 文` : ''}・${ai}）`,
+    queued: (name: string) => `「${name}」と範囲が重なるので、終わったら動かす`,
+    targetGone: (name: string) => `「${name}」の対象の文がなくなったので、やめた`,
+    jobDone: (name: string) => `「${name}」が終わった（行末か上の印から結果を開く）`,
+    notifyTitle: (name: string) => `${name}が終わった`,
+    notifyBody: (where: string, file: string, n: number | undefined, error: boolean) =>
+      `${where}（${file}）：${n ? `案 ${n} 件` : error ? 'エラー' : '結果あり'}`,
+    jobWaiting: (name: string) => `⏳ ${name} を待っている`,
+    jobRunning: (name: string) => `⟳ ${name} を実行中`,
+    jobFinished: (name: string, n: number) => `✓ ${name}：${n ? `案 ${n} 件を見る` : '結果を見る'}`,
+    docNotOpen: '頼んだ文書を開いていない',
+    staleEdit: '頼んだ後に文が変わったので入れない',
+    lockedEdit: (name: string) => `「${name}」の実行中の範囲なので入れない`,
+    staleSkipped: (n: number) => `頼んだ後に変わった文への案 ${n} 件は入れなかった`,
+    commandWithTarget: (cmd: string, target: string) => `${cmd}（${target}）`,
+    pickAi: (cmd: string) => `どの AI で：${cmd}`,
+    notFound: '見つからない',
+    workspaceTitle: (ws: string) => `ワークスペース：${ws}（押すと切り替える）`,
+    workspace: 'ワークスペース',
+    docsTitle: '文書（⌘P で探す）',
+    jobChipActive: (title: string, waiting: boolean) => `${title}（${waiting ? '待っている' : '実行中'}。押すと範囲へ）`,
+    jobChipDone: (title: string) => `${title}（押すと結果を開く）`,
+    jobChipEdits: (n: number) => `：案 ${n}`,
+    settings: '設定（⌘,）',
+    settingsLabel: '設定',
+    crumbs: 'ズームしている場所',
+    crumbsRoot: '文書全体（⌘⇧. で1段戻る）',
+    whole: '全体',
+    selected: '選択中の文',
+    putCursor: '文にカーソルを置く',
+    problems: '問題',
+    noProblems: 'なし',
+    line: (n: number, msg: string) => `${n} 行目：${msg}`,
+    leanSource: 'Lean のソース',
+  },
+  cmd: {
+    openDoc: '文書を開く…',
+    newDoc: '新しい文書…',
+    openWorkspace: 'ワークスペース（フォルダ）を開く…',
+    refreshDocs: '文書の一覧を読み直す',
+    reloadLean: 'Lean で確かめ直す（文書を読み直す）',
+    aiSuffix: (title: string) => `${title}（AI）`,
+    runWith: 'AI を選んでコマンドを実行…',
+    pickCommand: 'どのコマンドを',
+    cancel: '実行中・待っている AI のコマンドをやめる…',
+    nothingRunning: '実行中のものがない',
+    pickCancel: 'どれをやめるか（結果を捨て、範囲を書き換えられるようにする）',
+    aiCommands: 'AI のコマンドの設定…',
+    aiSettings: 'AI の設定（使う AI と優先順位）…',
+    settings: '設定を開く…',
+    language: '表示の言語を変える…',
+    pickLanguage: '表示の言語（変えると窓を読み直す）',
+    langAuto: 'OS に合わせる',
+    claim: '主張する',
+    unclaim: '主張をやめる',
+    dropUnused: '証明に不要な前提を組から外す',
+    noUnused: 'カーソルの文（または親）の組に、証明に不要な前提がない',
+    setRel: (name: string) => `親との関係を「${name}」にする（選んだ行すべて）`,
+    showSupports: '前提と裏付けをすべて出す',
+    foldSupports: '前提と裏付けをすべて畳む',
+    zoomIn: 'カーソルの文にズームする',
+    zoomOut: 'ズームを1段戻す',
+    notZoomed: 'ズームしていない',
+    historyBack: '移動の履歴を戻る',
+    historyForward: '移動の履歴を進む',
+    noHistory: '履歴がない',
+    zoomReset: 'ズームをやめる（文書全体を見る）',
+    hideLean: 'Lean のソースを隠す',
+    showLean: 'Lean のソースを見る',
+  },
+  palette: {
+    findCommand: 'コマンドを探す',
+    findDoc: '文書・文を探す（> を打つとコマンド）',
+    noMatch: '合うものがない',
+    noCommand: '合うコマンドがない',
+    noDoc: '合う文書・文がない',
+  },
+  search: {
+    placeholder: '文書の中を探す',
+    notFound: '見つからない',
+    prev: '前の文（⇧Enter・⇧⌘G）',
+    next: '次の文（Enter・⌘G）',
+  },
+  settings: {
+    title: '設定',
+    general: '一般',
+    ai: 'AI',
+    commands: 'AI のコマンド',
+    workspace: 'ワークスペース',
+    language: '表示の言語',
+    languageNote: '変えると窓を読み直す。組み込みの AI のコマンドと、AI に渡す書き方もこの言語になる。',
+    aiHead: '使う AI と優先順位',
+    detecting: '探している…',
+    detectAgain: 'もう一度探す',
+    aiNote: (first: string) => `上から順に、使えて有効な最初の AI を使う。いま使うのは ${first}。行を選んで ⌥↑↓ で動かし、Space で使う・使わないを切り替える。`,
+    up: '上へ（⌥↑）',
+    down: '下へ（⌥↓）',
+    use: '使う（Space）',
+    removeTitle: '消す（Delete）',
+    remove: '消す',
+    addAi: 'ほかの AI を足す：プロンプトを標準入力で受け取り、答えを標準出力に出すコマンド（ログインシェルで動かす。例：',
+    addAiEnd: '）',
+    name: '名前',
+    command: 'コマンド',
+    add: '足す',
+    wsHead: 'ワークスペース（文書を探すフォルダ）',
+    wsNotOpen: '（開いていない）',
+    wsDocs: (n: number) => `文書（import Leanings を含む .lean）：${n} 件`,
+    openFolder: 'フォルダを開く…',
+    noWorkspace: '（ワークスペースを開いていない）',
+    reload: '読み直す',
+    commandsNote1: 'パレット（⌘⇧P）から呼べる。組み込みのものと、ワークスペースの ',
+    commandsNote2: ' に置いた .md ファイル。ファイルの頭の ',
+    commandsNote3:
+      ' の間に title・output（report か edits）・targets（edits なら書き換えてよいもの edits も）を書き、残りに AI への手順を書く。組み込みのものを写して書き換えると、写したものが組み込みに代わる。行を選んで Enter で中身を見る。',
+    scopes: { text: '本文', children: '子', arrange: '子の並び', formal: '形式化', proof: '証明' },
+    outputEdits: (scopes: string) => `書き換え案（${scopes}）`,
+    outputReport: '報告',
+    builtin: '組み込み',
+    copyTitle: 'ワークスペースに写して書き換える',
+    copy: '写して書き換える',
+    openTitle: '既定のアプリで開く',
+    open: '開く',
+    newCommand: '新しいコマンドの雛形を作る',
+  },
+  panel: {
+    relLabels: {
+      premise: '∵ 前提（親を導く）',
+      '+': '+ 裏付け（親を支えるが導かない）',
+      '∋': '∋ 例示（子は親（概念）の一例）',
+      '-': '− 反証（子は親に反する。導かない）',
+      '∖': '∖ 限定（子は親の例外。親は典型的に言える）',
+      '•': '• その他（補足・説明など）',
+    },
+    locked: (name: string) => `「${name}」の実行中なので、この文は書き換えられない`,
+    claim: '主張する',
+    theorem: '定理（前提をたどってすべて証明済み）。主張しなくても ⊢ を緑で出す',
+    formalTitle: 'Lean の項。名詞なら述語でよい',
+    formal: '形式化',
+    formalPlaceholder: '例：∀ x, 食器 x → 耐久財 x',
+    proofTitle: 'Lean の項。文書の文を仮定 h_<ID> に置いて確かめ、使った文を前提の組にする',
+    proof: '証明',
+    proofPlaceholder: '例：⟨‹s_a›, h_s_b⟩\nby simp_all',
+    proved: (used: string | null) => `証明済み。${used ? `使った前提：${used}` : '前提なしで成り立つ'}`,
+    conditional: (xs: string) => `条件付き（前提がまだ定理でない：${xs}）`,
+    formalizeFirst: '文を形式化（✓）すると証明を書ける',
+    parentTitle: (p: string) => `親：${p}`,
+    relation: '親との関係',
+    equivTitle: '前提が1つだけの組でたどって、互いに導ける文。類の中の前提の組は本文の木に描かず、⇔ でまとめる',
+    equiv: '同値（⇔）',
+    equivProved: (allTheorems: boolean) =>
+      `同値は証明済み（⇔ が緑）。${allTheorems ? '類の文はどれも定理' : 'どれかが定理かは別（どれかが定理になれば、ほかも定理になる）'}`,
+    equivWritten: '同値は書いただけ（類の中の前提の組に証明していないものがある）',
+    places: '出てくる場所',
+    root: '根（ほかの文の子ではない）',
+    placeOf: (parent: string, sym: string) => `「${parent}」の ${sym}`,
+    premisesTitle: '組ごとに、組の前提がすべて成り立てばこの文が成り立つ',
+    premises: '前提',
+    group: (n: number) => `組 ${n}`,
+    groupProvedConditional: '証明済み（条件付き）',
+    groupProved: '証明済み',
+    groupDraft: '証明を書きかけ',
+    groupAccepted: '引き受け（⇐）',
+    unused: (xs: string) => `証明はこの前提を使っていない（要らない）：${xs}`,
+    dropUnusedTitle: '組から外し、その他（•）の子にする（ADR 0059）',
+    dropUnused: '組から外す',
+    groupProofPlaceholder: '証明（Lean の項）。例：\nby\nintro h1 h2\nexact …',
+    groupUnformal: (xs: string) => `組の文がすべて形式化（✓）されると証明を書ける。未形式化：${xs}`,
+    addToGroup: 'この組に前提を追加…',
+    addGroup: '別の組（別の導き方）で前提を追加…',
+    addPremise: '前提を追加…',
+    foundation: 'この文が乗っているもの',
+    typical: (xs: string) => `例外なくではなく、典型的に言える（例外：${xs}）`,
+    theoremPlain: '定理（条件なしで言える）',
+    noPremises: '前提がない（この文そのものを引き受けている）',
+    unprovenSelf: 'この文への導きは Lean で確かめていない（⇐ を引き受けている）',
+    assumed: '根拠のない前提（形式化して仮定に置いている）',
+    unformal: '根拠のない前提（未形式化）',
+    unproven: '確かめていない導き（⇐ を引き受けている）',
+    settled: '定理になっている土台',
+    typicalPremises: '例外のある前提（典型的にしか言えない。例外に当たれば上も言えない）',
+    alternatives: '組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない',
+    dependents: 'この文を土台にしているもの',
+    noDependents: 'この文を前提・裏付けにしている文はない',
+    fallen: 'この文が崩れると倒れる',
+    shaken: '前提の組は崩れるが、別の組で残る',
+    lessSupport: '裏付けが減る（導かないので、ここで止まる）',
+  },
+  result: {
+    apply: (n: number) => `選んだ ${n} 件を入れる（⌘Enter）`,
+    discardTitle: '結果を捨てる',
+    discard: 'やめる',
+    hideTitle: '裏で続く。上の印から開き直せる',
+    hide: '隠す（Esc）',
+    applied: '入れた（⌘Z で戻せる）',
+    checking: 'Lean で確かめている…',
+    editsHelp:
+      '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える。新しい文を外すと、その下の新しい文も外れる',
+    before: '前',
+    afterApplied: '後（入れた）',
+    after: '後（選んだ案を入れると）',
+    statusChecking: '確かめ中…',
+    statusOk: 'Lean で通る',
+    statusError: 'Lean のエラー',
+    statusUnknown: '入れられない',
+    combined: '案をすべて入れると、ほかに次のエラーが出る（Lean で確かめた）：',
+  },
+  run: {
+    thinking: (ai: string) => `${ai} が考えている…（1〜数分かかる）`,
+    outside: (xs: string) => `（対象の外の文の子の並びの案を除いた：${xs}）\n\n`,
+    retrying: (ai: string, n: number) => `Lean のエラーを ${ai} に渡して直させている（${n} 回目）…`,
+    retryAnswer: (n: number) => `（Lean のエラーを渡した ${n} 回目の答え）`,
+    cannotCheck: (e: string) => `確かめられない：${e}`,
+  },
+  edits: {
+    newSentence: '新しい文',
+    arrange: '子の並び',
+    text: '本文',
+    addChildren: '子を足す',
+    textAndChildren: '本文と子',
+    formal: '形式化',
+    proof: '証明',
+    groupProof: (g: string) => `組の証明 ⇐ ${g}`,
+    unknownRefs: (xs: string) => `知らない文を指している：${xs}`,
+    orphanNew: 'どの文からも指されていない新しい文',
+    notInDoc: '文書にない文',
+    lost: (xs: string) => `どの文からも指されなくなる：${xs}`,
+    noGroup: 'その前提の組は文書にない',
+    noChildren: '（子なし）',
+    newSentenceParen: '（新しい文）',
+    unformal: '（未形式化）',
+    noProof: '（証明なし）',
+    premiseOf: (x: string) => `${x} の前提`,
+    itemOf: (x: string, kind: string) => `${x} の${kind}`,
+    premiseGroup: (xs: string) => `⇐ 前提の組：${xs}`,
+    claimed: '⊢ 主張',
+    item: (sym: string, kind: string, x: string) => `${sym} ${kind}：${x}`,
+    whereFormal: (id: string) => `${id} の形式化`,
+    whereProof: (id: string) => `${id} の証明`,
+    whereLine: (id: string) => `${id} の本文の行`,
+    whereOutside: (n: number) => `文の外（${n} 行目）`,
+    errorLine: (where: string, msg: string) => `- ${where}：${msg}`,
+  },
+  layout: {
+    cycle: (s: string) => `「${s}」はどの根からもたどれない（関係が循環している）ので、根に出した`,
+    oddItem: (p: string, sym: string, c: string, example: boolean) =>
+      `「${p}」${sym}「${c}」：「${c}」は「${p}」から導かれるので、${example ? '例示' : '裏付け'}としてはおかしい`,
+  },
+  editor: {
+    lockedRange: (name: string) => `「${name}」の実行中の範囲なので書き換えられない`,
+    fold: '畳む（⌘↑）',
+    openHere: 'ここで開く（⌘↓）',
+    showSupports: '前提・裏付けを出す（⌘↓）',
+    foldSupports: '前提・裏付けを畳む（⌘↑）',
+    running: (name: string) => `${name} を実行中（書き換えられない）`,
+    openResult: '結果を開く',
+    newSentence: (q: string) => `新しい文：${q}`,
+    unusedPremise: '証明に不要',
+    refutesTheorem: '定理への反証',
+    typical: '典型的に',
+  },
+  commands: {
+    badOutput: (x: string) => `output は report か edits（${x}）`,
+    badTargets: (xs: string, all: string) => `知らない targets：${xs}（${all}）`,
+    badEdits: (xs: string, all: string) => `知らない edits：${xs}（${all}）`,
+    emptyBody: '手順（本文）が空',
+    errSep: '。',
+    template: `---
+title: 新しいコマンド
+output: report                # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめ、差分を見せる）
+targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
+# edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof
+---
+# AI への手順
+
+ここに、AI にしてほしいことを書く。文書の中身（Lean のソース）、対象の文、今の Lean のエラーはエディタがプロンプトに入れる。
+output が edits なら、Leanings の形式化・証明の書き方と、書き換え案の返し方もエディタが足す。
+`,
+  },
+  lsp: {
+    notInLake: (p: string) => `Lake プロジェクトの中にない（lakefile のあるフォルダの下に置く）：${p}`,
+  },
+  /** AI に渡すプロンプト（commands.ts）。書き方の説明はこの言語で渡す */
+  prompt: {
+    leaningsSpec: `## Leanings の形式化と証明
+
+- 文 \`<ID>\` は同名の定数になる。未形式化の文は中身のない命題（\`Stmt "…"\`）。
+- \`sentence <ID> ≝ <項>\`：文の形式化。命題なら \`Prop\` の項、名詞・概念なら述語（例：\`fun n : Nat => …\`）でよい。項の中でほかの文の ID を定数として使える（名詞・概念の文を述語として形式化し、ほかの文から使うとよい）。
+- \`sentence <ID> := <証明>\`：文の証明（ADR 0019）。文書のほかの文をすべて仮定 \`h_<ID>\`（例：\`h_s_abc\`）に置いた文脈で、文の形式化を証明する。形式化した文の仮定は中身を開いてある。実際に使った仮定が前提の組になり、文書の矢印になる。目標も使う前提も形式化されていないと証明できない。仮定を使わない証明もよい（前提のない事実を示す）。
+- 定理（ADR 0020・0054）：前提のない証明か、前提がすべて定理の証明がある文は定理になる。証明のない形式化した文は仮定のままで、それに支えられた文は条件付き（定理にならない）。
+- \`sentence <ID> ⇐ <前提の ID …> := <証明>\`：文書に書いてある前提の組の証明（\`<前提1> → … → <ID>\` の項）。文書にある組の証明を直すときだけ使う。新しく書くときは \`:=\` の形。
+- 本文の \`[[ID]]\` はリンク先の文を指す（意味はリンク先の本文で読む）。
+- 量化・範囲・条件・否定・主張の強さを本文どおりに写す。「典型的には」「ふつうは」は \`→\` にしない（形式化しないか、\`Typically\` を使う）。限定（\`∖\`）の子を持つ文も典型的に言える文：例外を列挙できるなら条件から除いて形式化し（\`∀ x, 鳥 x → ¬ ペンギン x → 飛ぶ x\`）、例外なく言えるようには形式化しない。経験則・価値判断・曖昧な文は無理に形式化しない。
+- Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。\`sorry\`・\`axiom\` は使わない。
+- 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`,
+    textSpec: `## Leanings の文の本文
+
+- 文書は文の木。1つの文（行）は \`sentence <ID> "<本文>" …\` の1行で、後ろに関係が並ぶ：\`⊢\`（書き手が主張している）、\`⇐ <前提の ID …>\`（前提の組。組どうしは「または」）、\`∋ <ID>\`（例。子は親の概念を満たす）、\`+ <ID>\`（裏付け。帰納で導かない）、\`- <ID>\`（反証。子は親に反する反例・反対の根拠。導かない）、\`∖ <ID>\`（限定。子は親の例外。親は例外なくではなく典型的に言える）、\`• <ID>\`（その他の子）。関係は親の側に書く。
+- 本文は自然言語の1文（短い段落でもよい）。文書の本文と同じ言語で書く。\`[[<ID>]]\` でほかの文を指せる（文書にある ID だけ）。
+- 本文の書き換えでは、関係・形式化・証明は変わらない（変えられない）。`,
+    childrenSpec: `## 子の文を足す
+
+- 文の行の後ろに関係を書くと、その関係を**足す**（今ある関係は書かなくても残り、外せない）。例：\`sentence s_abc "今の本文" + new_1 ∋ new_2\`。
+- 新しい文は、文書にない仮の ID（\`new_1\`・\`new_2\` …。英数字と \`_\`）で同じ形に書く。新しい文にも子を足せる（孫・ひ孫…）。エディタが入れるときに本当の ID に替える。
+- 新しい文は、どれかの文（今ある文か、ほかの新しい文）の関係から指す。どこからも指されない新しい文は入れない。
+- 前提を足すとき：\`⇐ <ID …>\` は新しい組。今ある組に足すなら、今の組の文をすべて含めて書く（\`⇐ s_a s_b new_3\` は組 \`s_a s_b\` を置き換える）。
+- 本文の \`[[new_1]]\` で新しい文を指してもよい。`,
+    arrangeSpec: `## 子の並びを置き換える（再配置）
+
+- 文の行 \`sentence <ID> "<本文>" <関係…>\` を書くと、その文の関係（\`⇐\`・\`∋\`・\`+\`・\`•\`）を**書いた並びに置き換える**（書いた順が表示の順。書かなかった今の関係は外れる。関係を書かなければ子をなくす）。書かなかった文は今のまま。
+- 今ある文の本文と \`⊢\` は変わらない（本文は今のものをそのまま写す。変えても入らない）。
+- 新しい文は、文書にない仮の ID（\`new_1\`・\`new_2\` …。英数字と \`_\`）で同じ形に書き、どれかの文の関係から指す。エディタが入れるときに本当の ID に替える。
+- 文は消えない。今ある文を、どこからも指されなくなるように外してはいけない（必ずどこかの文の子に置き直す）。
+- 対象の文（とその下）の関係だけを書く。対象の外の文の関係は書かない（書いても入らない）。
+- 子を動かす案はまとめて1つの並べ替えとして入る（一部だけは選べない）。子は同じで関係の種類・組・順だけを変える案は、文ごとに選べる。`,
+    formArrange:
+      '`sentence <ID> "<本文>" <関係…>`（その文の関係をこの並びに置き換える。今ある文は今の本文をそのまま写す。新しい文も同じ形。Lean の文字列で、`"` と `\\` は `\\` で逃がす）',
+    exampleArrange: [
+      'sentence s_abc "今の本文" • new_1 • new_2',
+      'sentence new_1 "まとまりの見出し" • s_a • s_b',
+      'sentence new_2 "もう一つのまとまり" ⇐ s_c s_d • s_e',
+      'sentence s_a "今の本文"',
+    ],
+    formChildren:
+      '`sentence <ID> "<本文>" <足す関係…>`（本文と足す関係。今の本文を変えないなら今の本文をそのまま書く。新しい文も同じ形。Lean の文字列で、`"` と `\\` は `\\` で逃がす）',
+    exampleChildren: [
+      'sentence s_abc "自然数に 0 を足しても変わらない" + new_1',
+      'sentence new_1 "0 + 0 = 0 で確かめられる" ∋ new_2',
+      'sentence new_2 "例：3 + 0 = 3"',
+    ],
+    formText: '`sentence <ID> "<新しい本文>"`（本文。Lean の文字列で、`"` と `\\` は `\\` で逃がす。関係は書かない）',
+    exampleText: 'sentence s_abc "自然数に 0 を足しても変わらない"',
+    formFormal: '`sentence <ID> ≝ <項>`（形式化）',
+    formProof: ['`sentence <ID> := <証明>`（証明）', '`sentence <ID> ⇐ <前提の ID …> := <証明>`（組の証明）'],
+    fixedText: '文の本文',
+    fixedArrange: '今ある文の本文と `⊢`',
+    fixedChildren: '今ある関係（外す・並べ替える）',
+    fixedRelations: '前提の組（`⇐` の並び）・文の関係',
+    fixedFormal: '形式化',
+    fixedProof: '証明',
+    listSep: '・',
+    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean) => `## 返し方
+
+書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。形は次のどれか：${forms}。
+
+\`\`\`leanings-edits
+${example}
+\`\`\`
+
+変えないものは書かない。${fixed}は変えられない。${canAdd ? '' : '新しい文は足せない。'}ブロックの外に、何をしたか・できなかったことと理由を短く書く。案がなければ、ブロックは出さずにそれを書く。エディタが案を Lean で確かめ${checked ? '、通らなければエラーを渡してもう一度頼むことがある' : ''}。最後にユーザーが差分を見て選ぶ。`,
+    parentPremise: (p: string) => `${p} の前提`,
+    parentItem: (p: string, kind: string, sym: string) => `${p} の${kind}（${sym}）`,
+    intro: (path: string) =>
+      `次の手順に従って、Leanings の文書 ${path} について答えて。ファイルは書き換えない。文書の中身は下に全部入れてある（ファイルを読まなくてよい）。`,
+    steps: '手順',
+    targetLine: (id: string, root: boolean, text: string, parents: string[], formal: string | null, proof: boolean) =>
+      `- ${id}${root ? '（対象の根）' : ''}：${text || '（空）'}${parents.length ? `（${parents.join('・')}）` : ''}${formal ? `（形式化：${formal}）` : '（未形式化）'}${proof ? '（証明あり）' : ''}`,
+    targets: '対象の文',
+    targetsNote: 'この文だけを扱う（ほかの文は読むだけ。ただし対象の文の形式化・証明に要るなら、ほかの文を形式化してもよい）。',
+    leanErrors: 'Lean のエラー',
+    document: '文書',
+    prevAnswer: '前の答え',
+    newErrorsNote: '前の答えの案をすべて入れて Lean で確かめたら、次のエラーが出た（前からあったエラーは除いてある）。',
+    newErrors: '新しいエラー',
+    retry: 'エラーの出た案を直した案（と、そのために要るほかの案）だけを、同じ形で返して。通った案は返さなくてよい（そのまま使う）。直せないものは、その案を取り下げる理由だけ書く。',
+  },
+}

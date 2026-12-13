@@ -1,6 +1,7 @@
 // コマンドパレット（ADR 0022）。⌘⇧P（と F1）でコマンド、⌘P で文書を開く。
 // ⌘P は文書と、今の文書の文を探す（文を選ぶとそこへ行く。ADR 0038）。
 // ⌘P の欄で先頭に `>` を打つとコマンドに切り替わる（VS Code・Sublime Text・Zed と同じ）。
+import { T } from './i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
 
@@ -75,7 +76,7 @@ export function Palette(props: {
         <input
           ref={input}
           value={query}
-          placeholder={isPick ? props.pick?.placeholder : isCmd ? 'コマンドを探す' : '文書・文を探す（> を打つとコマンド）'}
+          placeholder={isPick ? props.pick?.placeholder : isCmd ? T.palette.findCommand : T.palette.findDoc}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return
@@ -88,7 +89,7 @@ export function Palette(props: {
           }}
         />
         <div className="palette-list" ref={list}>
-          {items.length === 0 && <div className="palette-item muted">{isPick ? '合うものがない' : isCmd ? '合うコマンドがない' : '合う文書・文がない'}</div>}
+          {items.length === 0 && <div className="palette-item muted">{isPick ? T.palette.noMatch : isCmd ? T.palette.noCommand : T.palette.noDoc}</div>}
           {items.map((it, i) => (
             <div
               key={it.key}

@@ -1,4 +1,5 @@
 // Lean の言語サーバー（lake serve）との最小のやり取り。メッセージの中継は Rust 側（src-tauri）が行う。
+import { T } from './i18n/index.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { DocJson } from './model'
@@ -39,7 +40,7 @@ export class LeanClient {
       await listen<string>('lsp-message', (e) => this.onMessage(JSON.parse(e.payload)))
     }
     const root: string | null = await invoke('doc_root', { path: docPath })
-    if (!root) throw `Lake プロジェクトの中にない（lakefile のあるフォルダの下に置く）：${docPath}`
+    if (!root) throw T.lsp.notInLake(docPath)
     clearInterval(this.keepAlive)
     this.sessionId = null
     if (root !== this.root) {

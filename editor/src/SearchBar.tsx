@@ -1,4 +1,5 @@
 // 文書の中の検索（⌘F。ADR 0024）：文ごとに1回、最初の出現で止まる。畳んだ支えの中も探す（ADR 0035）。
+import { T } from './i18n/index.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Editor } from '@tiptap/react'
 import { TextSelection } from '@tiptap/pm/state'
@@ -90,7 +91,7 @@ export function useSearch(editor: Editor | null, backToEditor: () => void) {
       <input
         ref={input}
         autoFocus
-        placeholder="文書の中を探す"
+        placeholder={T.search.placeholder}
         value={search.query}
         onChange={(e) => changeQuery(e.target.value)}
         onKeyDown={(e) => {
@@ -104,15 +105,15 @@ export function useSearch(editor: Editor | null, backToEditor: () => void) {
         }}
       />
       <span className="search-count">
-        {search.query ? (hits.length ? `${index < 0 ? '?' : index + 1} / ${hits.length}` : '見つからない') : ''}
+        {search.query ? (hits.length ? `${index < 0 ? '?' : index + 1} / ${hits.length}` : T.search.notFound) : ''}
       </span>
-      <button className="link" title="前の文（⇧Enter・⇧⌘G）" disabled={!hits.length} onClick={() => step(-1)}>
+      <button className="link" title={T.search.prev} disabled={!hits.length} onClick={() => step(-1)}>
         ↑
       </button>
-      <button className="link" title="次の文（Enter・⌘G）" disabled={!hits.length} onClick={() => step(1)}>
+      <button className="link" title={T.search.next} disabled={!hits.length} onClick={() => step(1)}>
         ↓
       </button>
-      <button className="link" title="閉じる（Esc）" onClick={close}>
+      <button className="link" title={T.common.close} onClick={close}>
         ×
       </button>
     </div>

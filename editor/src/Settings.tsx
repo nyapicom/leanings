@@ -1,15 +1,17 @@
 // 設定の画面（ADR 0025）。節ごとに左に並べ、キーボードだけで操作できる。
 // ⌘, で開く。パレットの「AI の設定…」は AI の節を開く。
+import { langNames, langSetting, setLangSetting, T, type Lang, type LangSetting } from './i18n/index.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
 import { targetLabels, type AiCommand } from './commands.ts'
 
-export type SettingsSection = 'ai' | 'commands' | 'workspace'
+export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace'
 
 const sections: { id: SettingsSection; title: string }[] = [
-  { id: 'ai', title: 'AI' },
-  { id: 'commands', title: 'AI のコマンド' },
-  { id: 'workspace', title: 'ワークスペース' },
+  { id: 'general', title: T.settings.general },
+  { id: 'ai', title: T.settings.ai },
+  { id: 'commands', title: T.settings.commands },
+  { id: 'workspace', title: T.settings.workspace },
 ]
 
 export function Settings(props: {
@@ -32,7 +34,8 @@ export function Settings(props: {
     requestAnimationFrame(() => nav.current?.querySelector<HTMLButtonElement>(`button[data-section="${next}"]`)?.focus())
   }
   let body: ReactNode
-  if (props.section === 'ai') body = <AiSection {...props.ai} />
+  if (props.section === 'general') body = <GeneralSection />
+  else if (props.section === 'ai') body = <AiSection {...props.ai} />
   else if (props.section === 'commands') body = <CommandsSection {...props.commands} />
   else body = <WorkspaceSection {...props.workspace} />
 
@@ -43,9 +46,9 @@ export function Settings(props: {
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="report-head">
-          <strong>設定</strong>
+          <strong>{T.settings.title}</strong>
           <button className="link" onClick={props.onClose}>
-            閉じる（Esc）
+            {T.common.close}
           </button>
         </div>
         <div className="settings-main">
@@ -124,13 +127,13 @@ function AiSection(props: AiSectionProps) {
   return (
     <div className="ai-body">
       <div className="settings-head">
-        <h3>使う AI と優先順位</h3>
+        <h3>{T.settings.aiHead}</h3>
         <button className="link" onClick={props.onDetect} disabled={props.detecting}>
-          {props.detecting ? '探している…' : 'もう一度探す'}
+          {props.detecting ? T.settings.detecting : T.settings.detectAgain}
         </button>
       </div>
       <div className="muted">
-        上から順に、使えて有効な最初の AI を使う。いま使うのは {first ? first.name : '（なし）'}。行を選んで ⌥↑↓ で動かし、Space で使う・使わないを切り替える。
+        {T.settings.aiNote(first ? first.name : T.common.none)}
       </div>
       {entries.map((e, i) => (
         <div
@@ -157,34 +160,57 @@ function AiSection(props: AiSectionProps) {
           }}
         >
           <span className="ai-move">
-            <button className="link" tabIndex={-1} disabled={i === 0} onClick={() => move(i, -1)} title="上へ（⌥↑）">
+            <button className="link" tabIndex={-1} disabled={i === 0} onClick={() => move(i, -1)} title={T.settings.up}>
               ▲
             </button>
-            <button className="link" tabIndex={-1} disabled={i === entries.length - 1} onClick={() => move(i, 1)} title="下へ（⌥↓）">
+            <button className="link" tabIndex={-1} disabled={i === entries.length - 1} onClick={() => move(i, 1)} title={T.settings.down}>
               ▼
             </button>
           </span>
-          <input type="checkbox" tabIndex={-1} checked={e.enabled} onChange={(ev) => toggle(e.id, ev.target.checked)} title="使う（Space）" />
+          <input type="checkbox" tabIndex={-1} checked={e.enabled} onChange={(ev) => toggle(e.id, ev.target.checked)} title={T.settings.use} />
           <span className="ai-name">{e.name}</span>
           <span className="ai-detail">{e.detail}</span>
           {e.command && (
-            <button className="link" tabIndex={-1} onClick={() => remove(e.id)} title="消す（Delete）">
-              消す
+            <button className="link" tabIndex={-1} onClick={() => remove(e.id)} title={T.settings.removeTitle}>
+              {T.settings.remove}
             </button>
           )}
         </div>
       ))}
       <div className="ai-add">
         <div className="muted">
-          ほかの AI を足す：プロンプトを標準入力で受け取り、答えを標準出力に出すコマンド（ログインシェルで動かす。例：<code>ollama run qwen3</code>、
-          <code>llm -m gpt-5</code>）
+          {T.settings.addAi}
+          <code>ollama run qwen3</code>
+          {T.common.sep}
+          <code>llm -m gpt-5</code>
+          {T.settings.addAiEnd}
         </div>
-        <input placeholder="名前" value={name} onChange={(e) => setName(e.target.value)} />
-        <input placeholder="コマンド" value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <input placeholder={T.settings.name} value={name} onChange={(e) => setName(e.target.value)} />
+        <input placeholder={T.settings.command} value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
         <button onClick={add} disabled={!name.trim() || !command.trim()}>
-          足す
+          {T.settings.add}
         </button>
       </div>
+    </div>
+  )
+}
+
+// ---- 一般：表示の言語（ADR 0060） ----
+
+function GeneralSection() {
+  const cur = langSetting()
+  const options: [LangSetting, string][] = [['auto', T.cmd.langAuto], ...(Object.entries(langNames) as [Lang, string][])]
+  return (
+    <div className="ai-body">
+      <h3>{T.settings.language}</h3>
+      <div className="muted">{T.settings.languageNote}</div>
+      <select value={cur} onChange={(e) => setLangSetting(e.target.value as LangSetting)}>
+        {options.map(([v, name]) => (
+          <option key={v} value={v}>
+            {name}
+          </option>
+        ))}
+      </select>
     </div>
   )
 }
@@ -201,13 +227,13 @@ export interface WorkspaceSectionProps {
 function WorkspaceSection(props: WorkspaceSectionProps) {
   return (
     <div className="ai-body">
-      <h3>ワークスペース（文書を探すフォルダ）</h3>
-      <div className="ws-path">{props.path || '（開いていない）'}</div>
-      <div className="muted">文書（import Leanings を含む .lean）：{props.docCount} 件</div>
+      <h3>{T.settings.wsHead}</h3>
+      <div className="ws-path">{props.path || T.settings.wsNotOpen}</div>
+      <div className="muted">{T.settings.wsDocs(props.docCount)}</div>
       <div className="settings-actions">
-        <button onClick={props.onOpen}>フォルダを開く…</button>
+        <button onClick={props.onOpen}>{T.settings.openFolder}</button>
         <button onClick={props.onRefresh} disabled={!props.path}>
-          文書の一覧を読み直す
+          {T.cmd.refreshDocs}
         </button>
       </div>
     </div>
@@ -228,22 +254,24 @@ export interface CommandsSectionProps {
 }
 
 function CommandsSection(props: CommandsSectionProps) {
-  const dir = props.workspace ? `${props.workspace}/.leanings/commands/` : '（ワークスペースを開いていない）'
+  const dir = props.workspace ? `${props.workspace}/.leanings/commands/` : T.settings.noWorkspace
   /** 中身を開いているコマンド */
   const [open, setOpen] = useState<string | null>(null)
   const rows = useRef<(HTMLDivElement | null)[]>([])
   return (
     <div className="ai-body">
       <div className="settings-head">
-        <h3>AI のコマンド</h3>
+        <h3>{T.settings.commands}</h3>
         <button className="link" onClick={props.onReload}>
-          読み直す
+          {T.settings.reload}
         </button>
       </div>
       <div className="muted">
-        パレット（⌘⇧P）から呼べる。組み込みのものと、ワークスペースの <code>{dir}</code> に置いた .md ファイル。ファイルの頭の{' '}
-        <code>---</code> の間に title・output（report か edits）・targets（edits なら書き換えてよいもの edits も）を書き、残りに AI への手順を書く。組み込みのものを写して書き換えると、写したものが組み込みに代わる。行を選んで
-        Enter で中身を見る。
+        {T.settings.commandsNote1}
+        <code>{dir}</code>
+        {T.settings.commandsNote2}
+        <code>---</code>
+        {T.settings.commandsNote3}
       </div>
       {props.commands.map((c, i) => (
         <div
@@ -270,9 +298,11 @@ function CommandsSection(props: CommandsSectionProps) {
                 <span className="error-text">{c.error}</span>
               ) : (
                 <>
-                  {c.output === 'edits' ? `書き換え案（${c.edits.map((x) => ({ text: '本文', children: '子', arrange: '子の並び', formal: '形式化', proof: '証明' })[x]).join('・')}）` : '報告'}・{c.targets.map((t) => targetLabels[t]).join('／')}
+                  {c.output === 'edits' ? T.settings.outputEdits(c.edits.map((x) => T.settings.scopes[x]).join(T.common.dot)) : T.settings.outputReport}
+                  {T.common.dot}
+                  {c.targets.map((t) => targetLabels[t]).join(' / ')}
                   {'　'}
-                  {c.builtin ? '組み込み' : c.id}
+                  {c.builtin ? T.settings.builtin : c.id}
                 </>
               )}
             </span>
@@ -280,24 +310,24 @@ function CommandsSection(props: CommandsSectionProps) {
               <button
                 className="link"
                 disabled={!props.workspace}
-                title="ワークスペースに写して書き換える"
+                title={T.settings.copyTitle}
                 onClick={(e) => {
                   e.stopPropagation()
                   props.onCustomize(c)
                 }}
               >
-                写して書き換える
+                {T.settings.copy}
               </button>
             ) : (
               <button
                 className="link"
-                title="既定のアプリで開く"
+                title={T.settings.openTitle}
                 onClick={(e) => {
                   e.stopPropagation()
                   props.onOpen(c)
                 }}
               >
-                開く
+                {T.settings.open}
               </button>
             )}
           </div>
@@ -306,7 +336,7 @@ function CommandsSection(props: CommandsSectionProps) {
       ))}
       <div className="settings-actions">
         <button onClick={props.onNew} disabled={!props.workspace}>
-          新しいコマンドの雛形を作る
+          {T.settings.newCommand}
         </button>
       </div>
     </div>

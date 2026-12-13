@@ -1,4 +1,5 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
+import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
 import { coversGroup, establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
@@ -9,14 +10,7 @@ import { provedGroups, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
-const relLabels: Record<'premise' | ItemKind, string> = {
-  premise: '∵ 前提（親を導く）',
-  '+': '+ 裏付け（親を支えるが導かない）',
-  '∋': '∋ 例示（子は親（概念）の一例）',
-  '-': '− 反証（子は親に反する。導かない）',
-  '∖': '∖ 限定（子は親の例外。親は典型的に言える）',
-  '•': '• その他（補足・説明など）',
-}
+const relLabels: Record<'premise' | ItemKind, string> = T.panel.relLabels
 
 export function SentencePanel(props: {
   editor: Editor
@@ -85,7 +79,7 @@ export function SentencePanel(props: {
     <>
       <div className="muted">ID: {sel.id}</div>
       {(store.locked.get(sel.id) ?? store.locked.get('*')) && (
-        <div className="error">「{store.locked.get(sel.id) ?? store.locked.get('*')}」の実行中なので、この文は書き換えられない</div>
+        <div className="error">{T.panel.locked(store.locked.get(sel.id) ?? store.locked.get('*')!)}</div>
       )}
       <label>
         <input
@@ -96,46 +90,46 @@ export function SentencePanel(props: {
             backToEditor(e.target)
           }}
         />
-        主張する <kbd>⌘Enter</kbd>
+        {T.panel.claim} <kbd>⌘Enter</kbd>
       </label>
-      {established.has(sel.id) && <div className="proved">定理（前提をたどってすべて証明済み）。主張しなくても ⊢ を緑で出す</div>}
+      {established.has(sel.id) && <div className="proved">{T.panel.theorem}</div>}
       <div className="formal">
-        <div className="sub" title="Lean の項。名詞なら述語でよい">形式化{sel.formal?.trim() ? ' ✓' : ''}</div>
+        <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
         <textarea
           value={sel.formal ?? ''}
-          placeholder="例：∀ x, 食器 x → 耐久財 x"
+          placeholder={T.panel.formalPlaceholder}
           onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
         />
         {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
       </div>
       <div className="formal">
-        <div className="sub" title="Lean の項。文書の文を仮定 h_<ID> に置いて確かめ、使った文を前提の組にする">証明</div>
+        <div className="sub" title={T.panel.proofTitle}>{T.panel.proof}</div>
         {sel.formal?.trim() ? (
           <>
             <textarea
               value={sel.proof ?? ''}
-              placeholder={'例：⟨‹s_a›, h_s_b⟩\nby simp_all'}
+              placeholder={T.panel.proofPlaceholder}
               onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
             />
             {prove.err && <div className="error">{prove.err}</div>}
             {sel.proof?.trim() && !prove.err && prove.done && (
               <>
                 <div className="proved">
-                  証明済み。{prove.premises.length ? `使った前提：${prove.premises.map(label).join('、')}` : '前提なしで成り立つ'}
+                  {T.panel.proved(prove.premises.length ? prove.premises.map(label).join(T.common.sep) : null)}
                 </div>
                 {unestablished(prove.premises).length > 0 && (
-                  <div className="muted">条件付き（前提がまだ定理でない：{unestablished(prove.premises).map(label).join('、')}）</div>
+                  <div className="muted">{T.panel.conditional(unestablished(prove.premises).map(label).join(T.common.sep))}</div>
                 )}
               </>
             )}
           </>
         ) : (
-          <div className="muted">文を形式化（✓）すると証明を書ける</div>
+          <div className="muted">{T.panel.formalizeFirst}</div>
         )}
       </div>
       {cur.parent && relValue && (
         <div className="froms">
-          <div className="sub" title={`親：${label(cur.parent)}`}>親との関係</div>
+          <div className="sub" title={T.panel.parentTitle(label(cur.parent))}>{T.panel.relation}</div>
           <select
             value={relValue}
             onChange={(e) => {
@@ -153,8 +147,8 @@ export function SentencePanel(props: {
       )}
       {equiv.length > 0 && (
         <div className="froms">
-          <div className="sub" title="前提が1つだけの組でたどって、互いに導ける文。類の中の前提の組は本文の木に描かず、⇔ でまとめる">
-            同値（⇔）
+          <div className="sub" title={T.panel.equivTitle}>
+            {T.panel.equiv}
           </div>
           {equiv.map((x) => (
             <button
@@ -170,16 +164,16 @@ export function SentencePanel(props: {
           ))}
           {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
             <div className="proved">
-              同値は証明済み（⇔ が緑）。{established.has(sel.id) ? '類の文はどれも定理' : 'どれかが定理かは別（どれかが定理になれば、ほかも定理になる）'}
+              {T.panel.equivProved(established.has(sel.id))}
             </div>
           ) : (
-            <div className="muted">同値は書いただけ（類の中の前提の組に証明していないものがある）</div>
+            <div className="muted">{T.panel.equivWritten}</div>
           )}
         </div>
       )}
       <div className="froms">
-        <div className="sub">出てくる場所</div>
-        {places.length === 0 && <div className="muted">根（ほかの文の子ではない）</div>}
+        <div className="sub">{T.panel.places}</div>
+        {places.length === 0 && <div className="muted">{T.panel.root}</div>}
         {places.map((pl, i) => (
           <button
             key={i}
@@ -189,12 +183,12 @@ export function SentencePanel(props: {
               editor.commands.focus()
             }}
           >
-            「{label(pl.parent)}」の {pl.sym}
+            {T.panel.placeOf(label(pl.parent), pl.sym)}
           </button>
         ))}
       </div>
       <div className="froms">
-        <div className="sub" title="組ごとに、組の前提がすべて成り立てばこの文が成り立つ">前提</div>
+        <div className="sub" title={T.panel.premisesTitle}>{T.panel.premises}</div>
         {sel.froms.map((g, gi) => {
           const key = proofKey(g)
           const st = groupStatus(g)
@@ -203,29 +197,29 @@ export function SentencePanel(props: {
           return (
             <div key={gi} className="group">
               <div className="group-head">
-                <span>組 {gi + 1}</span>
+                <span>{T.panel.group(gi + 1)}</span>
                 <span className={st.done ? 'proved' : 'muted'}>
                   {st.done
                     ? unestablished(g).length
-                      ? '証明済み（条件付き）'
-                      : '証明済み'
+                      ? T.panel.groupProvedConditional
+                      : T.panel.groupProved
                     : proofText.trim()
-                      ? '証明を書きかけ'
-                      : '引き受け（⇐）'}
+                      ? T.panel.groupDraft
+                      : T.panel.groupAccepted}
                 </span>
               </div>
               {st.unused.length > 0 && (
                 <div className="muted">
-                  証明はこの前提を使っていない（要らない）：{st.unused.map(label).join('、')}{' '}
+                  {T.panel.unused(st.unused.map(label).join(T.common.sep))}{' '}
                   <button
-                    title="組から外し、その他（•）の子にする（ADR 0059）"
+                    title={T.panel.dropUnusedTitle}
                     onClick={(e) => {
                       const used = st.used!
                       commitRel((o) => dropUnusedPremises(o, sel.id, used))
                       backToEditor(e.currentTarget)
                     }}
                   >
-                    組から外す
+                    {T.panel.dropUnused}
                   </button>
                 </div>
               )}
@@ -247,7 +241,7 @@ export function SentencePanel(props: {
                 <>
                   <textarea
                     value={proofText}
-                    placeholder={'証明（Lean の項）。例：\nby\nintro h1 h2\nexact …'}
+                    placeholder={T.panel.groupProofPlaceholder}
                     onChange={(e) =>
                       change(
                         (s) => {
@@ -261,10 +255,10 @@ export function SentencePanel(props: {
                   {st.err && <div className="error">{st.err}</div>}
                 </>
               ) : (
-                <div className="muted">組の文がすべて形式化（✓）されると証明を書ける。未形式化：{unformal.map(label).join('、')}</div>
+                <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
               )}
               <SentenceSelect
-                label="この組に前提を追加…"
+                label={T.panel.addToGroup}
                 options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
                 onPick={(id, el) => {
                   commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: gi }, id))
@@ -275,7 +269,7 @@ export function SentencePanel(props: {
           )
         })}
         <SentenceSelect
-          label={sel.froms.length ? '別の組（別の導き方）で前提を追加…' : '前提を追加…'}
+          label={sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
           options={sentenceOptions.filter((s) => s.id !== sel.id)}
           onPick={(id, el) => {
             commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: sel.froms.length }, id))
@@ -306,30 +300,30 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
         <div className={`muted ${cls}`}>{title}</div>
         {ids.map((x) => (
           <button key={x} className="from place" onClick={() => go(x)}>
-            {label(x) || '（空の文）'}
+            {label(x) || T.common.empty}
           </button>
         ))}
       </>
     )
   const roots = f.assumed.length + f.unformal.length + f.unproven.length
-  const exceptions = (o.sentences.find((s) => s.id === id)?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || '（空の文）')
+  const exceptions = (o.sentences.find((s) => s.id === id)?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || T.common.empty)
   return (
     <div className="froms foundation">
-      <div className="sub">この文が乗っているもの</div>
-      {exceptions.length > 0 && <div className="qualified">例外なくではなく、典型的に言える（例外：{exceptions.join('、')}）</div>}
+      <div className="sub">{T.panel.foundation}</div>
+      {exceptions.length > 0 && <div className="qualified">{T.panel.typical(exceptions.join(T.common.sep))}</div>}
       {f.established ? (
-        <div className="proved">定理（条件なしで言える）</div>
+        <div className="proved">{T.panel.theoremPlain}</div>
       ) : roots === 0 && !f.settled.length ? (
-        <div className="muted">前提がない（この文そのものを引き受けている）</div>
+        <div className="muted">{T.panel.noPremises}</div>
       ) : (
         <>
-          {f.unproven.includes(id) && <div className="muted">この文への導きは Lean で確かめていない（⇐ を引き受けている）</div>}
-          {list('根拠のない前提（形式化して仮定に置いている）', f.assumed)}
-          {list('根拠のない前提（未形式化）', f.unformal)}
-          {list('確かめていない導き（⇐ を引き受けている）', f.unproven.filter((x) => x !== id))}
-          {list('定理になっている土台', f.settled, 'proved')}
-          {list('例外のある前提（典型的にしか言えない。例外に当たれば上も言えない）', f.typical, 'qualified')}
-          {f.alternatives && <div className="muted">組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない</div>}
+          {f.unproven.includes(id) && <div className="muted">{T.panel.unprovenSelf}</div>}
+          {list(T.panel.assumed, f.assumed)}
+          {list(T.panel.unformal, f.unformal)}
+          {list(T.panel.unproven, f.unproven.filter((x) => x !== id))}
+          {list(T.panel.settled, f.settled, 'proved')}
+          {list(T.panel.typicalPremises, f.typical, 'qualified')}
+          {f.alternatives && <div className="muted">{T.panel.alternatives}</div>}
         </>
       )}
     </div>
@@ -357,7 +351,7 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
         {ids.map((x) => (
           <button key={x} className={`from place ${cls}`} onClick={() => go(x)} onMouseEnter={() => mark({ [x]: cls, [id]: 'hl-origin' })} onMouseLeave={() => mark({ ...marksOf(ids, cls), [id]: 'hl-origin' })}>
             {byId.get(x)?.claimed && '⊢ '}
-            {label(x) || '（空の文）'}
+            {label(x) || T.common.empty}
           </button>
         ))}
       </div>
@@ -365,14 +359,14 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
   const none = !d.fallen.length && !d.shaken.length && !d.lessSupport.length
   return (
     <div className="froms dependents" onMouseEnter={() => !none && mark(all)} onMouseLeave={() => mark({})}>
-      <div className="sub">この文を土台にしているもの</div>
+      <div className="sub">{T.panel.dependents}</div>
       {none ? (
-        <div className="muted">この文を前提・裏付けにしている文はない</div>
+        <div className="muted">{T.panel.noDependents}</div>
       ) : (
         <>
-          {list('この文が崩れると倒れる', d.fallen, 'hl-fallen')}
-          {list('前提の組は崩れるが、別の組で残る', d.shaken, 'hl-shaken')}
-          {list('裏付けが減る（導かないので、ここで止まる）', d.lessSupport, 'hl-less')}
+          {list(T.panel.fallen, d.fallen, 'hl-fallen')}
+          {list(T.panel.shaken, d.shaken, 'hl-shaken')}
+          {list(T.panel.lessSupport, d.lessSupport, 'hl-less')}
         </>
       )}
     </div>
@@ -389,7 +383,7 @@ function SentenceSelect(props: {
       <option value="">{props.label}</option>
       {props.options.map((s) => (
         <option key={s.id} value={s.id}>
-          {s.label || '（空の文）'}
+          {s.label || T.common.empty}
         </option>
       ))}
     </select>

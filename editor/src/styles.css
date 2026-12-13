@@ -70,16 +70,16 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
 /* 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない。本文を薄くし、行末に印 */
 .editor li.unused-premise > p { color: var(--muted); }
-.editor li.unused-premise > p::after { content: "証明に不要"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--muted); border: 1px dashed currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
+.editor li.unused-premise > p::after { content: var(--label-unused-premise); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--muted); border: 1px dashed currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾 */
-.editor li.refutes-theorem > p::after { content: "定理への反証"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--refutes); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
+.editor li.refutes-theorem > p::after { content: var(--label-refutes-theorem); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--refutes); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */
 .editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
 .editor li[data-rel="⇔"]::before { content: "⇔"; }
 /* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
 .editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
-.editor li[data-typical="true"] > p::after { content: "典型的に"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
+.editor li[data-typical="true"] > p::after { content: var(--label-typical); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* • その他：主張していれば ⊢、していなければ普通の点 */
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */

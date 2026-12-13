@@ -1,5 +1,6 @@
 // AI の書き換え案（ADR 0026・0027・0030・0031・0034）：答えから案を読み、文書に重ね、Lean のエラーを案に結びつける。
 // 案は本文（と足す関係）・子の並び（関係の置き換え）・形式化（≝）・証明（:=）・組の証明（⇐ … :=）。
+import { T } from './i18n/index.ts'
 import { dedent, displayText, emptySentence, itemKindNames, newId, proofKey, sameGroup, type Item, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { get, update } from './ops.ts'
 
@@ -37,14 +38,14 @@ export function editKey(e: Edit): string {
 
 /** 案の見出し */
 export function editLabel(e: Edit, o?: Outline): string {
-  if (e.kind === 'arrange') return o && !get(o, e.id) ? '新しい文' : '子の並び'
+  if (e.kind === 'arrange') return o && !get(o, e.id) ? T.edits.newSentence : T.edits.arrange
   if (e.kind === 'text') {
     const cur = o && get(o, e.id)
-    if (o && !cur) return '新しい文'
-    if (!hasRelations(e)) return '本文'
-    return cur && cur.text === e.text ? '子を足す' : '本文と子'
+    if (o && !cur) return T.edits.newSentence
+    if (!hasRelations(e)) return T.edits.text
+    return cur && cur.text === e.text ? T.edits.addChildren : T.edits.textAndChildren
   }
-  return e.kind === 'formal' ? '形式化' : e.kind === 'proof' ? '証明' : `組の証明 ⇐ ${e.group.join(' ')}`
+  return e.kind === 'formal' ? T.edits.formal : e.kind === 'proof' ? T.edits.proof : T.edits.groupProof(e.group.join(' '))
 }
 
 /** Lean の文字列リテラルの中身を戻す */
@@ -163,16 +164,16 @@ export function editProblem(o: Outline, e: Edit, all: Edit[] = [e]): string | un
   const fresh = newIds(o, all)
   const known = (id: string) => !!get(o, id) || fresh.has(id)
   const bad = relTargets(e).filter((id) => !known(id) || id === e.id)
-  if (bad.length) return `知らない文を指している：${bad.join(' ')}`
+  if (bad.length) return T.edits.unknownRefs(bad.join(' '))
   if (isLine(e) && fresh.has(e.id)) return undefined
   const s = get(o, e.id)
-  if (!s) return isLine(e) && idRe.test(e.id) ? 'どの文からも指されていない新しい文' : '文書にない文'
+  if (!s) return isLine(e) && idRe.test(e.id) ? T.edits.orphanNew : T.edits.notInDoc
   if (e.kind === 'arrange') {
     const orphans = orphansOf(o, all)
     const lost = childIds(s).filter((id) => orphans.has(id))
-    if (lost.length) return `どの文からも指されなくなる：${[...new Set(lost)].map((id) => quote(o, all, id, 20)).join(' ')}`
+    if (lost.length) return T.edits.lost([...new Set(lost)].map((id) => quote(o, all, id, 20)).join(' '))
   }
-  if (e.kind === 'groupProof' && !s.froms.some((g) => sameGroup(g, e.group))) return 'その前提の組は文書にない'
+  if (e.kind === 'groupProof' && !s.froms.some((g) => sameGroup(g, e.group))) return T.edits.noGroup
   return undefined
 }
 
@@ -362,7 +363,7 @@ export function treeText(o: Outline, roots: string[], max = 60): string {
   const walk = (id: string, mark: string, depth: number) => {
     const s = get(o, id)
     if (!s) return
-    const d = displayText(s.text, (x) => get(o, x)?.text ?? x) || '（空）'
+    const d = displayText(s.text, (x) => get(o, x)?.text ?? x) || T.common.emptyShort
     const again = seen.has(id)
     const kids = childIds(s).length
     out.push(`${'  '.repeat(depth)}${mark}${s.claimed ? '⊢ ' : ''}${d.length > max ? d.slice(0, max) + '…' : d}${again && kids ? ' ⋯' : ''}`)
@@ -377,16 +378,16 @@ export function treeText(o: Outline, roots: string[], max = 60): string {
 
 /** 今がないときの言い方 */
 export function emptyOld(o: Outline, e: Edit): string {
-  if (e.kind === 'arrange') return get(o, e.id) ? relationLines(o, [], get(o, e.id)!).join('\n') || '（子なし）' : '（新しい文）'
-  if (e.kind !== 'text') return e.kind === 'formal' ? '（未形式化）' : '（証明なし）'
-  return !!get(o, e.id) ? '（空）' : '（新しい文）'
+  if (e.kind === 'arrange') return get(o, e.id) ? relationLines(o, [], get(o, e.id)!).join('\n') || T.edits.noChildren : T.edits.newSentenceParen
+  if (e.kind !== 'text') return e.kind === 'formal' ? T.edits.unformal : T.edits.noProof
+  return !!get(o, e.id) ? T.common.emptyShort : T.edits.newSentenceParen
 }
 
 /** 文（今ある文か、案の新しい文）の本文を「」でくくって見せる。max 文字で切る */
 function quote(o: Outline, all: Edit[], id: string, max: number): string {
   const t = get(o, id)?.text ?? all.find((x) => isLine(x) && x.id === id)?.text ?? id
   const d = displayText(t, (x) => get(o, x)?.text ?? x)
-  return `「${d.length > max ? d.slice(0, max) + '…' : d}」`
+  return T.common.quote(d.length > max ? d.slice(0, max) + '…' : d)
 }
 
 /** 新しい文の親（案の中で指している文）を見せる形 */
@@ -394,10 +395,10 @@ export function parentsOfEdit(o: Outline, all: Edit[], id: string): string {
   const out: string[] = []
   for (const e of all) {
     if (!isLine(e)) continue
-    if (e.froms?.some((g) => g.includes(id))) out.push(`${quote(o, all, e.id, 30)} の前提`)
-    for (const i of e.items ?? []) if (i.id === id) out.push(`${quote(o, all, e.id, 30)} の${itemKindNames[i.kind]}`)
+    if (e.froms?.some((g) => g.includes(id))) out.push(T.edits.premiseOf(quote(o, all, e.id, 30)))
+    for (const i of e.items ?? []) if (i.id === id) out.push(T.edits.itemOf(quote(o, all, e.id, 30), itemKindNames[i.kind]))
   }
-  return out.join('・') || id
+  return out.join(T.common.dot) || id
 }
 
 /** 案の新しい中身を見せる形（本文の案は、足す関係も1行ずつ） */
@@ -405,25 +406,25 @@ export function parentsOfEdit(o: Outline, all: Edit[], id: string): string {
 function relationLines(o: Outline, all: Edit[], s: { froms: string[][]; items: Item[] }): string[] {
   const labelOf = (id: string) => quote(o, all, id, 40)
   return [
-    ...s.froms.map((g) => `⇐ 前提の組：${g.map(labelOf).join(' ')}`),
-    ...s.items.map((i) => `${i.kind} ${itemKindNames[i.kind]}：${labelOf(i.id)}`),
+    ...s.froms.map((g) => T.edits.premiseGroup(g.map(labelOf).join(' '))),
+    ...s.items.map((i) => T.edits.item(i.kind, itemKindNames[i.kind], labelOf(i.id))),
   ]
 }
 
 export function editShow(o: Outline, e: Edit, all: Edit[]): string {
   if (e.kind === 'arrange') {
     const rels = relationLines(o, all, e)
-    if (get(o, e.id)) return rels.join('\n') || '（子なし）'
-    return [displayText(e.text, (x) => quote(o, all, x, 40).slice(1, -1)), ...(e.claimed ? ['⊢ 主張'] : []), ...rels].join('\n')
+    if (get(o, e.id)) return rels.join('\n') || T.edits.noChildren
+    return [displayText(e.text, (x) => quote(o, all, x, 40).slice(1, -1)), ...(e.claimed ? [T.edits.claimed] : []), ...rels].join('\n')
   }
   if (e.kind !== 'text') return e.text
   const labelOf = (id: string) => quote(o, all, id, 40)
   const cur = get(o, e.id)
   const lines = [displayText(e.text, (x) => labelOf(x).slice(1, -1))]
-  if (e.claimed && !cur?.claimed) lines.push('⊢ 主張')
-  for (const g of e.froms ?? []) if (!cur?.froms.some((x) => sameGroup(x, g))) lines.push(`⇐ 前提の組：${g.map(labelOf).join(' ')}`)
+  if (e.claimed && !cur?.claimed) lines.push(T.edits.claimed)
+  for (const g of e.froms ?? []) if (!cur?.froms.some((x) => sameGroup(x, g))) lines.push(T.edits.premiseGroup(g.map(labelOf).join(' ')))
   for (const i of e.items ?? [])
-    if (!cur?.items.some((x) => x.kind === i.kind && x.id === i.id)) lines.push(`${i.kind} ${itemKindNames[i.kind]}：${labelOf(i.id)}`)
+    if (!cur?.items.some((x) => x.kind === i.kind && x.id === i.id)) lines.push(T.edits.item(i.kind, itemKindNames[i.kind], labelOf(i.id)))
   return lines.join('\n')
 }
 
@@ -453,8 +454,8 @@ export function describeError(keys: string[], m: { line: number; message: string
   const k = keys[m.line] ?? 'other'
   const [kind, id] = k.split(':')
   const where =
-    kind === 'formal' ? `${id} の形式化` : kind === 'proof' ? `${id} の証明` : kind === 'sentence' ? `${id} の本文の行` : `文の外（${m.line + 1} 行目）`
-  return `- ${where}：${m.message.replace(/\n/g, '\n  ')}`
+    kind === 'formal' ? T.edits.whereFormal(id) : kind === 'proof' ? T.edits.whereProof(id) : kind === 'sentence' ? T.edits.whereLine(id) : T.edits.whereOutside(m.line + 1)
+  return T.edits.errorLine(where, m.message.replace(/\n/g, '\n  '))
 }
 
 /**

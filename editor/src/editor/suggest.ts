@@ -1,4 +1,5 @@
 // `[[` で文の候補を出し、リンクを入れる。
+import { T } from '../i18n/index.ts'
 import { Extension } from '@tiptap/core'
 import { PluginKey } from '@tiptap/pm/state'
 import Suggestion from '@tiptap/suggestion'
@@ -32,7 +33,7 @@ export const LinkSuggest = Extension.create({
             .filter((s) => s.id !== here && (labelOf(store.outline, s.id) ?? '').toLowerCase().includes(q))
             .slice(0, 8)
             .map((s) => ({ id: s.id, label: labelOf(store.outline, s.id) ?? '' }))
-          if (query.trim()) found.push({ label: `新しい文：${query.trim()}`, create: query.trim() })
+          if (query.trim()) found.push({ label: T.editor.newSentence(query.trim()), create: query.trim() })
           return found
         },
         command: ({ editor, range, props }) => {
@@ -54,7 +55,7 @@ export const LinkSuggest = Extension.create({
             items.forEach((it, i) => {
               const b = document.createElement('div')
               b.className = 'suggest-item' + (i === index ? ' active' : '') + (it.create ? ' create' : '')
-              b.textContent = it.label || '（空の文）'
+              b.textContent = it.label || T.common.empty
               b.onmousedown = (e) => {
                 e.preventDefault()
                 run(it)

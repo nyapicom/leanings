@@ -11,6 +11,7 @@
 // - focus を渡せば、その文だけを根にして、その下だけを作る（ズーム。ADR 0038）。
 // - 同値類（前提が1つだけの組でたどって互いに導ける文。ADR 0051）は、類の文の出現の下に ⇔ でほかの文をまとめる。
 //   類の中の1つだけの前提の組は、⇔ に含まれるので描かない。⇔ の行の下には ⇔ を出さない。
+import { T } from './i18n/index.ts'
 import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
 export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' }
@@ -316,7 +317,7 @@ export function layout(
   rootIds.forEach(walk)
   for (const s of zoom ? [] : o.sentences) {
     if (reach.has(s.id) || visited.has(s.id)) continue
-    warnings.push(`「${name(s.id)}」はどの根からもたどれない（関係が循環している）ので、根に出した`)
+    warnings.push(T.layout.cycle(name(s.id)))
     roots.push(build(s.id, null, { kind: 'root' }, ''))
     walk(s.id)
   }
@@ -340,11 +341,7 @@ export function layout(
       // 反証は親から導かれても警告しない（親が自分に反する文を導くなら、それ自体が知らせたいこと）。限定も同じ
       if (it.kind === '•' || it.kind === '-' || it.kind === '∖' || !exists(it.id)) continue
       if (comp.get(s.id) === comp.get(it.id) || reaches(s.id, it.id))
-        warnings.push(
-          `「${name(s.id)}」${it.kind}「${name(it.id)}」：「${name(it.id)}」は「${name(s.id)}」から導かれるので、${
-            it.kind === '∋' ? '例示' : '裏付け'
-          }としてはおかしい`,
-        )
+        warnings.push(T.layout.oddItem(name(s.id), it.kind, name(it.id), it.kind === '∋'))
     }
   return { roots, warnings, occurrences, equiv: eq }
 }

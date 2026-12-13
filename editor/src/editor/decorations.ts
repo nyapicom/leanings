@@ -1,4 +1,5 @@
 // 行に重ねる印：2回目以降の出現の開く・畳む、支えの畳み（ADR 0035）、Lean のエラー、証明の状態（ADR 0011・0016・0020）。
+import { T } from '../i18n/index.ts'
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -62,20 +63,20 @@ export const FoldMarks = Extension.create({
                 decos.push(Decoration.widget(end, f, { side: 1, ignoreSelection: true, key: `${key}|${k}` }))
               if (a.collapsed || a.opened)
                 add(a.opened ? 'opened' : 'collapsed', () =>
-                  mark(editor, a.opened ? 'opened' : '', a.opened ? ' ▴' : ' ⋯', a.opened ? '畳む（⌘↑）' : 'ここで開く（⌘↓）', () =>
+                  mark(editor, a.opened ? 'opened' : '', a.opened ? ' ▴' : ' ⋯', a.opened ? T.editor.fold : T.editor.openHere, () =>
                     store.toggleOpen(key, !a.opened, a.opened ? here : insideHint(key, id)),
                   ),
                 )
               if (a.folded)
                 add(`folded:${a.folded}`, () =>
                   supportsMark(
-                    mark(editor, 'supports', ' ', '前提・裏付けを出す（⌘↓）', () => store.toggleSupports(key, true, here)),
+                    mark(editor, 'supports', ' ', T.editor.showSupports, () => store.toggleSupports(key, true, here)),
                     a.folded,
                   ),
                 )
               if (a.supportsShown)
                 add('shown', () =>
-                  mark(editor, 'supports-shown', ' ▴', '前提・裏付けを畳む（⌘↑）', () => store.toggleSupports(key, false, here)),
+                  mark(editor, 'supports-shown', ' ▴', T.editor.foldSupports, () => store.toggleSupports(key, false, here)),
                 )
               return true
             })
@@ -221,7 +222,7 @@ export const Running = Extension.create({
           })
           if (hit) {
             const name = Object.values(runningKey.getState(state)!.lines)[0]
-            store.onRefuse?.(`「${name}」の実行中の範囲なので書き換えられない`)
+            store.onRefuse?.(T.editor.lockedRange(name))
           }
           return !hit
         },
@@ -237,7 +238,7 @@ export const Running = Extension.create({
               const t = run.lines[id] ?? run.lines['*']
               const end = pos + 1 + n.firstChild!.nodeSize
               if (t !== undefined) {
-                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: `${t} を実行中（書き換えられない）` }))
+                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: T.editor.running(t) }))
                 decos.push(Decoration.node(pos + 1, end, { contenteditable: 'false' }))
               }
               for (const l of run.labels)
@@ -252,7 +253,7 @@ export const Running = Extension.create({
                         b.textContent = l.text
                         b.contentEditable = 'false'
                         if (!l.busy) {
-                          b.title = '結果を開く'
+                          b.title = T.editor.openResult
                           b.onmousedown = (e) => {
                             e.preventDefault()
                             runningActions.open(l.job)

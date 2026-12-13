@@ -1,0 +1,420 @@
+// English strings. Same shape as ja.ts (the source of truth).
+import type { ja } from './ja.ts'
+
+export const en: typeof ja = {
+  common: {
+    error: (e: string) => `Error: ${e}`,
+    errorPrefix: 'Error',
+    close: 'Close (Esc)',
+    empty: '(empty sentence)',
+    emptyShort: '(empty)',
+    none: '(none)',
+    sep: ', ',
+    dot: ' · ',
+    noCursor: 'No sentence at the cursor',
+    noDoc: 'No document',
+    notOpen: 'No document is open',
+    quote: (s: string) => `“${s}”`,
+  },
+  rel: {
+    premise: 'premise',
+    '∋': 'example',
+    '+': 'support',
+    '-': 'counterexample',
+    '∖': 'exception',
+    '•': 'other',
+  },
+  relSet: {
+    premise: 'Premise',
+    '+': 'Support',
+    '∋': 'Example',
+    '-': 'Counterexample',
+    '∖': 'Exception',
+    '•': 'Other',
+  },
+  targets: {
+    sentence: 'sentence at cursor',
+    subtree: 'sentence at cursor and below',
+  },
+  app: {
+    starting: 'Starting…',
+    checking: 'Checking…',
+    noDocsHere: 'This folder has no Leanings documents (.lean files containing import Leanings). Create one with “New document”.',
+    chooseWorkspace: 'Choose a workspace (folder)',
+    newDoc: 'New document',
+    sentenceDetail: 'sentence',
+    noWorkspace: 'No workspace is open',
+    commandFile: (p: string) => `Command: ${p} (after editing, press “Reload” in Settings or reopen the palette)`,
+    noAi: 'No AI is available. Check the AI section of Settings (⌘,).',
+    emptySentence: 'empty sentence',
+    jobTitle: (cmd: string, file: string, target: string, n: number, ai: string) =>
+      `${cmd}: ${file} (${target}${n ? `, ${n} sentence${n === 1 ? '' : 's'}` : ''} · ${ai})`,
+    queued: (name: string) => `Overlaps with “${name}”; will run when it finishes`,
+    targetGone: (name: string) => `Cancelled “${name}”: its target sentences are gone`,
+    jobDone: (name: string) => `“${name}” finished (open the result from the end of the line or the chip above)`,
+    notifyTitle: (name: string) => `${name} finished`,
+    notifyBody: (where: string, file: string, n: number | undefined, error: boolean) =>
+      `${where} (${file}): ${n ? `${n} suggestion${n === 1 ? '' : 's'}` : error ? 'error' : 'result ready'}`,
+    jobWaiting: (name: string) => `⏳ waiting: ${name}`,
+    jobRunning: (name: string) => `⟳ running: ${name}`,
+    jobFinished: (name: string, n: number) => `✓ ${name}: ${n ? `view ${n} suggestion${n === 1 ? '' : 's'}` : 'view result'}`,
+    docNotOpen: 'The document this was run on is not open',
+    staleEdit: 'The sentence changed after the request; not applied',
+    lockedEdit: (name: string) => `In the range of running “${name}”; not applied`,
+    staleSkipped: (n: number) => `Skipped ${n} suggestion${n === 1 ? '' : 's'} for sentences changed after the request`,
+    commandWithTarget: (cmd: string, target: string) => `${cmd} (${target})`,
+    pickAi: (cmd: string) => `Which AI: ${cmd}`,
+    notFound: 'Not found',
+    workspaceTitle: (ws: string) => `Workspace: ${ws} (click to switch)`,
+    workspace: 'Workspace',
+    docsTitle: 'Documents (⌘P to search)',
+    jobChipActive: (title: string, waiting: boolean) => `${title} (${waiting ? 'waiting' : 'running'}; click to go to the range)`,
+    jobChipDone: (title: string) => `${title} (click to open the result)`,
+    jobChipEdits: (n: number) => `: ${n}`,
+    settings: 'Settings (⌘,)',
+    settingsLabel: 'Settings',
+    crumbs: 'Zoomed location',
+    crumbsRoot: 'Whole document (⌘⇧. to go back one level)',
+    whole: 'Whole',
+    selected: 'Selected sentence',
+    putCursor: 'Put the cursor on a sentence',
+    problems: 'Problems',
+    noProblems: 'None',
+    line: (n: number, msg: string) => `Line ${n}: ${msg}`,
+    leanSource: 'Lean source',
+  },
+  cmd: {
+    openDoc: 'Open document…',
+    newDoc: 'New document…',
+    openWorkspace: 'Open workspace (folder)…',
+    refreshDocs: 'Reload the document list',
+    reloadLean: 'Check again with Lean (reload the document)',
+    aiSuffix: (title: string) => `${title} (AI)`,
+    runWith: 'Run a command with a chosen AI…',
+    pickCommand: 'Which command',
+    cancel: 'Cancel running or waiting AI commands…',
+    nothingRunning: 'Nothing is running',
+    pickCancel: 'Which to cancel (discards the result and unlocks the range)',
+    aiCommands: 'AI command settings…',
+    aiSettings: 'AI settings (which AI to use, in what order)…',
+    settings: 'Open settings…',
+    language: 'Change display language…',
+    pickLanguage: 'Display language (the window reloads)',
+    langAuto: 'Follow the OS',
+    claim: 'Claim',
+    unclaim: 'Stop claiming',
+    dropUnused: 'Remove premises the proof does not need',
+    noUnused: 'The groups of the sentence at the cursor (or its parent) have no premises the proof does not need',
+    setRel: (name: string) => `Set relation to parent: ${name} (all selected rows)`,
+    showSupports: 'Show all premises and supports',
+    foldSupports: 'Fold all premises and supports',
+    zoomIn: 'Zoom into the sentence at the cursor',
+    zoomOut: 'Zoom out one level',
+    notZoomed: 'Not zoomed',
+    historyBack: 'Go back in navigation history',
+    historyForward: 'Go forward in navigation history',
+    noHistory: 'No history',
+    zoomReset: 'Stop zooming (show the whole document)',
+    hideLean: 'Hide Lean source',
+    showLean: 'Show Lean source',
+  },
+  palette: {
+    findCommand: 'Search commands',
+    findDoc: 'Search documents and sentences (type > for commands)',
+    noMatch: 'No matches',
+    noCommand: 'No matching commands',
+    noDoc: 'No matching documents or sentences',
+  },
+  search: {
+    placeholder: 'Find in document',
+    notFound: 'Not found',
+    prev: 'Previous sentence (⇧Enter, ⇧⌘G)',
+    next: 'Next sentence (Enter, ⌘G)',
+  },
+  settings: {
+    title: 'Settings',
+    general: 'General',
+    ai: 'AI',
+    commands: 'AI commands',
+    workspace: 'Workspace',
+    language: 'Display language',
+    languageNote: 'Changing it reloads the window. Built-in AI commands and the instructions given to the AI follow this language too.',
+    aiHead: 'AI to use, in order of priority',
+    detecting: 'Searching…',
+    detectAgain: 'Search again',
+    aiNote: (first: string) =>
+      `The first available and enabled AI from the top is used. Currently: ${first}. Select a row and move it with ⌥↑↓; Space toggles it on or off.`,
+    up: 'Up (⌥↑)',
+    down: 'Down (⌥↓)',
+    use: 'Use (Space)',
+    removeTitle: 'Remove (Delete)',
+    remove: 'Remove',
+    addAi: 'Add another AI: a command that reads the prompt from standard input and writes the answer to standard output (run in a login shell; e.g. ',
+    addAiEnd: ')',
+    name: 'Name',
+    command: 'Command',
+    add: 'Add',
+    wsHead: 'Workspace (folder to look for documents in)',
+    wsNotOpen: '(not open)',
+    wsDocs: (n: number) => `Documents (.lean files containing import Leanings): ${n}`,
+    openFolder: 'Open folder…',
+    noWorkspace: '(no workspace open)',
+    reload: 'Reload',
+    commandsNote1: 'Run them from the palette (⌘⇧P). Built-in commands, plus .md files placed in the workspace’s ',
+    commandsNote2: '. Between the ',
+    commandsNote3:
+      ' lines at the top of the file, write title, output (report or edits) and targets (and, for edits, what may be rewritten: edits); the rest is the instructions for the AI. Copying a built-in command and editing it replaces the built-in one. Select a row and press Enter to view it.',
+    scopes: { text: 'text', children: 'children', arrange: 'child order', formal: 'formalization', proof: 'proof' },
+    outputEdits: (scopes: string) => `Suggestions (${scopes})`,
+    outputReport: 'Report',
+    builtin: 'Built-in',
+    copyTitle: 'Copy into the workspace to edit',
+    copy: 'Copy and edit',
+    openTitle: 'Open in the default app',
+    open: 'Open',
+    newCommand: 'Create a new command from a template',
+  },
+  panel: {
+    relLabels: {
+      premise: '∵ Premise (derives the parent)',
+      '+': '+ Support (backs the parent without deriving it)',
+      '∋': '∋ Example (the child is an instance of the parent concept)',
+      '-': '− Counterexample (the child goes against the parent; derives nothing)',
+      '∖': '∖ Exception (the child is an exception; the parent holds typically)',
+      '•': '• Other (notes, explanations, …)',
+    },
+    locked: (name: string) => `“${name}” is running, so this sentence cannot be edited`,
+    claim: 'Claim',
+    theorem: 'Theorem (all premises proved, all the way down). Shown with a green ⊢ even when not claimed',
+    formalTitle: 'A Lean term. For a noun, a predicate is fine',
+    formal: 'Formalization',
+    formalPlaceholder: 'e.g. ∀ x, Dish x → Durable x',
+    proofTitle: 'A Lean term. Checked with the document’s sentences as hypotheses h_<ID>; the sentences used become the premise group',
+    proof: 'Proof',
+    proofPlaceholder: 'e.g. ⟨‹s_a›, h_s_b⟩\nby simp_all',
+    proved: (used: string | null) => `Proved. ${used ? `Premises used: ${used}` : 'Holds without premises'}`,
+    conditional: (xs: string) => `Conditional (premises not yet theorems: ${xs})`,
+    formalizeFirst: 'Formalize the sentence (✓) to write a proof',
+    parentTitle: (p: string) => `Parent: ${p}`,
+    relation: 'Relation to parent',
+    equivTitle:
+      'Sentences that derive each other through single-premise groups. Groups inside the class are not drawn in the tree; they are gathered under ⇔',
+    equiv: 'Equivalent (⇔)',
+    equivProved: (allTheorems: boolean) =>
+      `Equivalence proved (green ⇔). ${allTheorems ? 'Every sentence in the class is a theorem' : 'Whether they are theorems is separate (if one becomes a theorem, so do the others)'}`,
+    equivWritten: 'Equivalence only written (some premise groups in the class are unproved)',
+    places: 'Appears in',
+    root: 'Root (not a child of any sentence)',
+    placeOf: (parent: string, sym: string) => `${sym} of “${parent}”`,
+    premisesTitle: 'For each group: if all its premises hold, this sentence holds',
+    premises: 'Premises',
+    group: (n: number) => `Group ${n}`,
+    groupProvedConditional: 'Proved (conditional)',
+    groupProved: 'Proved',
+    groupDraft: 'Proof in progress',
+    groupAccepted: 'Accepted (⇐)',
+    unused: (xs: string) => `The proof does not use these premises (not needed): ${xs}`,
+    dropUnusedTitle: 'Remove them from the group and make them “other” (•) children (ADR 0059)',
+    dropUnused: 'Remove from group',
+    groupProofPlaceholder: 'Proof (a Lean term). e.g.\nby\nintro h1 h2\nexact …',
+    groupUnformal: (xs: string) => `A proof can be written once every sentence in the group is formalized (✓). Not formalized: ${xs}`,
+    addToGroup: 'Add a premise to this group…',
+    addGroup: 'Add a premise in another group (another derivation)…',
+    addPremise: 'Add a premise…',
+    foundation: 'What this sentence rests on',
+    typical: (xs: string) => `Holds typically, not without exception (exceptions: ${xs})`,
+    theoremPlain: 'Theorem (holds unconditionally)',
+    noPremises: 'No premises (the sentence itself is accepted)',
+    unprovenSelf: 'The derivation of this sentence is not checked by Lean (⇐ is accepted)',
+    assumed: 'Unfounded premises (formalized and assumed)',
+    unformal: 'Unfounded premises (not formalized)',
+    unproven: 'Unchecked derivations (⇐ accepted)',
+    settled: 'Foundations that are theorems',
+    typicalPremises: 'Premises with exceptions (hold only typically; if an exception applies, what is above fails too)',
+    alternatives: 'Some sentences have several groups and need only one of them, so not all of these are necessarily required',
+    dependents: 'What rests on this sentence',
+    noDependents: 'No sentence uses this one as a premise or support',
+    fallen: 'Falls if this sentence fails',
+    shaken: 'A premise group fails, but another group remains',
+    lessSupport: 'Loses support (supports derive nothing, so it stops here)',
+  },
+  result: {
+    apply: (n: number) => `Apply ${n} selected (⌘Enter)`,
+    discardTitle: 'Discard the result',
+    discard: 'Discard',
+    hideTitle: 'Keeps running in the background; reopen it from the chip above',
+    hide: 'Hide (Esc)',
+    applied: 'Applied (⌘Z to undo)',
+    checking: 'Checking with Lean…',
+    editsHelp:
+      'Suggestions (checked with Lean; only newly introduced errors are shown). Move with ↑↓; Space toggles whether to apply. Deselecting a new sentence also deselects the new sentences under it',
+    before: 'Before',
+    afterApplied: 'After (applied)',
+    after: 'After (with the selected suggestions)',
+    statusChecking: 'Checking…',
+    statusOk: 'Passes Lean',
+    statusError: 'Lean error',
+    statusUnknown: 'Cannot apply',
+    combined: 'Applying all suggestions also causes these errors (checked with Lean):',
+  },
+  run: {
+    thinking: (ai: string) => `${ai} is thinking… (takes one to a few minutes)`,
+    outside: (xs: string) => `(Dropped child-order suggestions for sentences outside the target: ${xs})\n\n`,
+    retrying: (ai: string, n: number) => `Passing the Lean errors to ${ai} for a fix (round ${n})…`,
+    retryAnswer: (n: number) => `(Answer to the Lean errors, round ${n})`,
+    cannotCheck: (e: string) => `Could not check: ${e}`,
+  },
+  edits: {
+    newSentence: 'New sentence',
+    arrange: 'Child order',
+    text: 'Text',
+    addChildren: 'Add children',
+    textAndChildren: 'Text and children',
+    formal: 'Formalization',
+    proof: 'Proof',
+    groupProof: (g: string) => `Group proof ⇐ ${g}`,
+    unknownRefs: (xs: string) => `Refers to unknown sentences: ${xs}`,
+    orphanNew: 'A new sentence no sentence points to',
+    notInDoc: 'Sentence not in the document',
+    lost: (xs: string) => `No longer pointed to by any sentence: ${xs}`,
+    noGroup: 'That premise group is not in the document',
+    noChildren: '(no children)',
+    newSentenceParen: '(new sentence)',
+    unformal: '(not formalized)',
+    noProof: '(no proof)',
+    premiseOf: (x: string) => `premise of ${x}`,
+    itemOf: (x: string, kind: string) => `${kind} of ${x}`,
+    premiseGroup: (xs: string) => `⇐ premise group: ${xs}`,
+    claimed: '⊢ claimed',
+    item: (sym: string, kind: string, x: string) => `${sym} ${kind}: ${x}`,
+    whereFormal: (id: string) => `formalization of ${id}`,
+    whereProof: (id: string) => `proof of ${id}`,
+    whereLine: (id: string) => `line of ${id}`,
+    whereOutside: (n: number) => `outside sentences (line ${n})`,
+    errorLine: (where: string, msg: string) => `- ${where}: ${msg}`,
+  },
+  layout: {
+    cycle: (s: string) => `“${s}” is not reachable from any root (the relations form a cycle), so it is shown as a root`,
+    oddItem: (p: string, sym: string, c: string, example: boolean) =>
+      `“${p}” ${sym} “${c}”: “${c}” is derived from “${p}”, so it makes no sense as ${example ? 'an example' : 'a support'}`,
+  },
+  editor: {
+    lockedRange: (name: string) => `In the range of running “${name}”; cannot be edited`,
+    fold: 'Fold (⌘↑)',
+    openHere: 'Open here (⌘↓)',
+    showSupports: 'Show premises and supports (⌘↓)',
+    foldSupports: 'Fold premises and supports (⌘↑)',
+    running: (name: string) => `Running ${name} (cannot be edited)`,
+    openResult: 'Open the result',
+    newSentence: (q: string) => `New sentence: ${q}`,
+    unusedPremise: 'not needed by proof',
+    refutesTheorem: 'against a theorem',
+    typical: 'typically',
+  },
+  commands: {
+    badOutput: (x: string) => `output must be report or edits (${x})`,
+    badTargets: (xs: string, all: string) => `Unknown targets: ${xs} (${all})`,
+    badEdits: (xs: string, all: string) => `Unknown edits: ${xs} (${all})`,
+    emptyBody: 'The instructions (body) are empty',
+    errSep: '. ',
+    template: `---
+title: New command
+output: report                # report (show a report) or edits (suggested rewrites; the editor checks them with Lean and shows a diff)
+targets: sentence, subtree    # sentence (the sentence at the cursor, or the selected rows) · subtree (the sentence at the cursor and below)
+# edits: formal, proof        # when output is edits, what may be rewritten: text · children (add child sentences) · arrange (replace the order of children; existing text is kept) · formal · proof. Default: formal, proof
+---
+# Instructions for the AI
+
+Write here what you want the AI to do. The editor adds the document (Lean source), the target sentences and the current Lean errors to the prompt.
+If output is edits, the editor also adds how Leanings formalizations and proofs are written and how to return suggestions.
+`,
+  },
+  lsp: {
+    notInLake: (p: string) => `Not inside a Lake project (put it under a folder with a lakefile): ${p}`,
+  },
+  prompt: {
+    leaningsSpec: `## Formalizations and proofs in Leanings
+
+- Sentence \`<ID>\` becomes a constant of the same name. An unformalized sentence is an opaque proposition (\`Stmt "…"\`).
+- \`sentence <ID> ≝ <term>\`: formalizes the sentence. A \`Prop\` for a proposition; for a noun or concept, a predicate (e.g. \`fun n : Nat => …\`) is fine. The term may use other sentences' IDs as constants (formalize noun/concept sentences as predicates and use them from other sentences).
+- \`sentence <ID> := <proof>\`: proves the sentence (ADR 0019). The formalization is proved in a context where every other sentence of the document is a hypothesis \`h_<ID>\` (e.g. \`h_s_abc\`). Hypotheses of formalized sentences are unfolded. The hypotheses actually used become the premise group and the document's arrows. Neither the goal nor the premises used can be proved unless formalized. A proof using no hypotheses is fine (it shows a fact without premises).
+- Theorems (ADR 0020, 0054): a sentence with a proof that uses no premises, or whose premises are all theorems, is a theorem. A formalized sentence without a proof stays an assumption; sentences resting on it are conditional (not theorems).
+- \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.
+- \`[[ID]]\` in a sentence's text refers to that sentence (read its meaning from that sentence's text).
+- Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\` (leave it unformalized, or use \`Typically\`). A sentence with exception (\`∖\`) children also holds only typically: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); never formalize it as holding without exception. Do not force formalizations of rules of thumb, value judgments or vague sentences.
+- Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available). Do not use \`sorry\` or \`axiom\`.
+- Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
+    textSpec: `## Sentence text in Leanings
+
+- A document is a tree of sentences. Each sentence (row) is one line \`sentence <ID> "<text>" …\` followed by its relations: \`⊢\` (the writer claims it), \`⇐ <premise IDs …>\` (a premise group; groups are alternatives), \`∋ <ID>\` (example; the child satisfies the parent concept), \`+ <ID>\` (support; inductive, does not derive), \`- <ID>\` (counterexample; the child is a counterexample or a reason against the parent; does not derive), \`∖ <ID>\` (exception; the child is an exception, so the parent holds typically rather than without exception), \`• <ID>\` (other child). Relations are written on the parent.
+- The text is one natural-language sentence (a short paragraph is fine). Write it in the same language as the document's text. \`[[<ID>]]\` refers to another sentence (only IDs in the document).
+- Rewriting the text does not change (and cannot change) relations, formalizations or proofs.`,
+    childrenSpec: `## Adding child sentences
+
+- Relations written after a sentence's line are **added** (existing relations stay even if not written, and cannot be removed). e.g. \`sentence s_abc "current text" + new_1 ∋ new_2\`.
+- Write new sentences in the same form with a temporary ID not in the document (\`new_1\`, \`new_2\`, …; letters, digits and \`_\`). New sentences may get children too (grandchildren, …). The editor replaces them with real IDs when applying.
+- A new sentence must be pointed to by a relation of some sentence (existing or new). New sentences nothing points to are not applied.
+- Adding premises: \`⇐ <IDs …>\` is a new group. To add to an existing group, write all of that group's sentences too (\`⇐ s_a s_b new_3\` replaces the group \`s_a s_b\`).
+- \`[[new_1]]\` in a text may refer to a new sentence.`,
+    arrangeSpec: `## Replacing the order of children (rearranging)
+
+- Writing a sentence's line \`sentence <ID> "<text>" <relations…>\` **replaces** its relations (\`⇐\`, \`∋\`, \`+\`, \`•\`) **with the ones written, in that order** (the written order is the display order; current relations not written are removed; writing no relations removes all children). Sentences not written stay as they are.
+- Existing sentences keep their text and \`⊢\` (copy the current text as is; changes are not applied).
+- Write new sentences in the same form with a temporary ID not in the document (\`new_1\`, \`new_2\`, …; letters, digits and \`_\`), pointed to by some sentence's relation. The editor replaces them with real IDs when applying.
+- Sentences never disappear. Do not detach an existing sentence so that nothing points to it (always put it back as a child of some sentence).
+- Write relations only for the target sentences (and those below). Do not write relations of sentences outside the target (they are not applied).
+- Suggestions that move children are applied together as one rearrangement (cannot be partially chosen). Suggestions that keep the same children and only change relation kinds, groups or order can be chosen per sentence.`,
+    formArrange:
+      '`sentence <ID> "<text>" <relations…>` (replaces that sentence\'s relations with these. For existing sentences copy the current text as is. New sentences use the same form. A Lean string: escape `"` and `\\` with `\\`)',
+    exampleArrange: [
+      'sentence s_abc "current text" • new_1 • new_2',
+      'sentence new_1 "heading of a cluster" • s_a • s_b',
+      'sentence new_2 "another cluster" ⇐ s_c s_d • s_e',
+      'sentence s_a "current text"',
+    ],
+    formChildren:
+      '`sentence <ID> "<text>" <relations to add…>` (text and relations to add. If the text is unchanged, write the current text as is. New sentences use the same form. A Lean string: escape `"` and `\\` with `\\`)',
+    exampleChildren: [
+      'sentence s_abc "Adding 0 to a natural number does not change it" + new_1',
+      'sentence new_1 "It can be checked with 0 + 0 = 0" ∋ new_2',
+      'sentence new_2 "Example: 3 + 0 = 3"',
+    ],
+    formText: '`sentence <ID> "<new text>"` (text. A Lean string: escape `"` and `\\` with `\\`. No relations)',
+    exampleText: 'sentence s_abc "Adding 0 to a natural number does not change it"',
+    formFormal: '`sentence <ID> ≝ <term>` (formalization)',
+    formProof: ['`sentence <ID> := <proof>` (proof)', '`sentence <ID> ⇐ <premise IDs …> := <proof>` (group proof)'],
+    fixedText: 'sentence text',
+    fixedArrange: 'the text and `⊢` of existing sentences',
+    fixedChildren: 'existing relations (removing or reordering them)',
+    fixedRelations: 'premise groups (`⇐` lists) and relations',
+    fixedFormal: 'formalizations',
+    fixedProof: 'proofs',
+    listSep: ', ',
+    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean) => `## How to answer
+
+Put the suggested rewrites in code blocks of the following form (any number of blocks). One suggestion runs from a line starting with \`sentence\` up to the next \`sentence\` line (several lines are fine). Each is one of: ${forms}.
+
+\`\`\`leanings-edits
+${example}
+\`\`\`
+
+Do not write what you do not change. You cannot change ${fixed}.${canAdd ? '' : ' You cannot add new sentences.'} Outside the blocks, briefly say what you did, what you could not do and why. If you have no suggestions, output no block and say so. The editor checks the suggestions with Lean${checked ? ' and may ask again with the errors if they do not pass' : ''}. Finally the user reviews the diff and chooses.`,
+    parentPremise: (p: string) => `premise of ${p}`,
+    parentItem: (p: string, kind: string, sym: string) => `${kind} (${sym}) of ${p}`,
+    intro: (path: string) =>
+      `Follow the instructions below and answer about the Leanings document ${path}. Do not modify files. The whole document is included below (no need to read the file).`,
+    steps: 'instructions',
+    targetLine: (id: string, root: boolean, text: string, parents: string[], formal: string | null, proof: boolean) =>
+      `- ${id}${root ? ' (target root)' : ''}: ${text || '(empty)'}${parents.length ? ` (${parents.join('; ')})` : ''}${formal ? ` (formalization: ${formal})` : ' (not formalized)'}${proof ? ' (has proof)' : ''}`,
+    targets: 'target-sentences',
+    targetsNote:
+      'Work only on these sentences (only read the others; but you may formalize other sentences if the targets’ formalizations or proofs need them).',
+    leanErrors: 'lean-errors',
+    document: 'document',
+    prevAnswer: 'previous-answer',
+    newErrorsNote: 'Applying all suggestions from the previous answer and checking with Lean gave these errors (errors that existed before are excluded).',
+    newErrors: 'new-errors',
+    retry:
+      'Return, in the same form, only fixed versions of the suggestions that caused errors (and any other suggestions needed for that). No need to return suggestions that passed (they are kept). For those you cannot fix, just give the reason for withdrawing them.',
+  },
+}

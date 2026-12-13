@@ -1,5 +1,6 @@
 //! ワークスペース（ADR 0018）：文書の一覧と読み書き、ワークスペースの AI のコマンド（ADR 0026）。
 
+use crate::i18n::tr;
 use std::path::Path;
 use std::process::Command;
 
@@ -40,7 +41,7 @@ pub fn list_docs(dir: String) -> Result<Vec<String>, String> {
     }
     let d = Path::new(&dir);
     if !d.is_dir() {
-        return Err(format!("フォルダがない: {dir}"));
+        return Err(tr(&format!("フォルダがない：{dir}"), &format!("No such folder: {dir}")));
     }
     let mut out = Vec::new();
     walk(d, &mut out, 0);
@@ -53,7 +54,8 @@ pub fn list_docs(dir: String) -> Result<Vec<String>, String> {
 pub fn create_doc(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if p.exists() {
-        return Err(format!("もうある: {path}"));
+        // 画面はこの印で見分ける（あれば開く）
+        return Err(format!("EEXIST: {path}"));
     }
     std::fs::write(p, "import Leanings\n").map_err(|e| e.to_string())
 }
@@ -103,5 +105,5 @@ pub fn open_path(path: String) -> Result<(), String> {
         .arg(&path)
         .status()
         .map_err(|e| e.to_string())
-        .and_then(|s| if s.success() { Ok(()) } else { Err(format!("開けない：{path}")) })
+        .and_then(|s| if s.success() { Ok(()) } else { Err(tr(&format!("開けない：{path}"), &format!("Cannot open: {path}"))) })
 }

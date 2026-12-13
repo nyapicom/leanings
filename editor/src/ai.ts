@@ -1,5 +1,7 @@
 // AI に頼む処理の設定（ADR 0023）。どの AI を使えるか（Rust の ai_detect）と、ユーザーが決めた優先順位・有効無効。
 
+import { T } from './i18n/index.ts'
+
 /** Rust の ai_detect が返す、知っている AI の CLI */
 export interface FoundAi {
   id: string
@@ -45,7 +47,7 @@ export function aiEntries(found: FoundAi[], s: AiSettings): AiEntry[] {
       id: f.id,
       name: f.name,
       available: !!f.path,
-      detail: f.path ? [f.version, f.path].filter(Boolean).join('　') : '見つからない',
+      detail: f.path ? [f.version, f.path].filter(Boolean).join('　') : T.app.notFound,
       enabled: !s.disabled.includes(f.id),
     })),
     ...s.custom.map((c) => ({ id: c.id, name: c.name, available: true, detail: c.command, enabled: !s.disabled.includes(c.id), command: c.command })),

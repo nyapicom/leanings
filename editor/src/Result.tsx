@@ -1,4 +1,5 @@
 // AI のコマンドの結果（ADR 0026）。報告と、書き換え案（Lean で確かめた結果つき）を出し、選んだ案を入れる
+import { T } from './i18n/index.ts'
 import { useEffect, useRef } from 'react'
 import type { Edit } from './edits.ts'
 import { toggleRows } from './runCommand.ts'
@@ -80,16 +81,16 @@ export function Result(props: {
           <span style={{ display: 'flex', gap: 16 }}>
             {hasEdits && !r.applied && (
               <button className="link" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
-                選んだ {chosen.length} 件を入れる（⌘Enter）
+                {T.result.apply(chosen.length)}
               </button>
             )}
             {r.busy && (
-              <button className="link" onClick={props.onCancel} title="結果を捨てる">
-                やめる
+              <button className="link" onClick={props.onCancel} title={T.result.discardTitle}>
+                {T.result.discard}
               </button>
             )}
-            <button className="link" onClick={props.onClose} title={r.busy ? '裏で続く。上の印から開き直せる' : undefined}>
-              {r.busy ? '隠す（Esc）' : '閉じる（Esc）'}
+            <button className="link" onClick={props.onClose} title={r.busy ? T.result.hideTitle : undefined}>
+              {r.busy ? T.result.hide : T.common.close}
             </button>
           </span>
         </div>
@@ -98,21 +99,21 @@ export function Result(props: {
             <div className="edits">
               <div className="muted">
                 {r.applied
-                  ? '入れた（⌘Z で戻せる）'
+                  ? T.result.applied
                   : r.note
                     ? r.note
                     : checking
-                    ? 'Lean で確かめている…'
-                    : '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える。新しい文を外すと、その下の新しい文も外れる'}
+                    ? T.result.checking
+                    : T.result.editsHelp}
               </div>
               {cmp && cmp.before !== cmp.after && (
                 <div className="edit-compare">
                   <div>
-                    <div className="muted">前</div>
+                    <div className="muted">{T.result.before}</div>
                     <pre>{cmp.before}</pre>
                   </div>
                   <div>
-                    <div className="muted">{r.applied ? '後（入れた）' : '後（選んだ案を入れると）'}</div>
+                    <div className="muted">{r.applied ? T.result.afterApplied : T.result.after}</div>
                     <pre>{cmp.after}</pre>
                   </div>
                 </div>
@@ -138,7 +139,7 @@ export function Result(props: {
                     <span className="edit-kind">{e.label}</span>
                     <span className="edit-text">{e.text}</span>
                     <span className="edit-status">
-                      {e.status === 'checking' ? '確かめ中…' : e.status === 'ok' ? 'Lean で通る' : e.status === 'error' ? 'Lean のエラー' : '入れられない'}
+                      {e.status === 'checking' ? T.result.statusChecking : e.status === 'ok' ? T.result.statusOk : e.status === 'error' ? T.result.statusError : T.result.statusUnknown}
                     </span>
                   </div>
                   <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
@@ -148,7 +149,7 @@ export function Result(props: {
               ))}
               {!!r.broken?.length && (
                 <div className="edit-broken">
-                  <div>案をすべて入れると、ほかに次のエラーが出る（Lean で確かめた）：</div>
+                  <div>{T.result.combined}</div>
                   {r.broken.map((b, i) => (
                     <pre key={i}>{b}</pre>
                   ))}

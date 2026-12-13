@@ -1,4 +1,5 @@
 // 画面全体：上の欄、エディタ、右の欄と、正本（Lean ファイル）・Lean の言語サーバー・AI とのやり取り。
+import { langNames, langSetting, setLangSetting, T, type LangSetting } from './i18n/index.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
@@ -74,7 +75,7 @@ export default function App() {
   const lastText = useRef('')
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
-  const [status, setStatus] = useState('起動中…')
+  const [status, setStatus] = useState(T.app.starting)
   const [problems, setProblems] = useState<string[]>([])
   const [diags, setDiags] = useState<Diagnostic[]>([])
   const [, setTick] = useState(0)
@@ -168,16 +169,16 @@ export default function App() {
     for (const j of jobs) {
       if (j.path !== path.current) continue
       const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : '*'
-      if (j.waiting) st.labels.push({ id: root, job: j.id, busy: true, text: `⏳ ${j.name} を待っている` })
+      if (j.waiting) st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobWaiting(j.name) })
       else if (j.result.busy) {
         for (const id of j.range ?? ['*']) {
           st.lines[id] ??= j.name
           if (!store.locked.has(id)) store.locked.set(id, j.name)
         }
-        st.labels.push({ id: root, job: j.id, busy: true, text: `⟳ ${j.name} を実行中` })
+        st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobRunning(j.name) })
       } else if (!j.result.applied) {
         const n = j.result.edits?.length
-        st.labels.push({ id: root, job: j.id, busy: false, text: `✓ ${j.name}：${n ? `案 ${n} 件を見る` : '結果を見る'}` })
+        st.labels.push({ id: root, job: j.id, busy: false, text: T.app.jobFinished(j.name, n ?? 0) })
       }
     }
     store.onRefuse = setStatus
@@ -216,7 +217,7 @@ export default function App() {
     lastText.current = text
     const v = ++version.current
     const t0 = performance.now()
-    setStatus('確かめ中…')
+    setStatus(T.app.checking)
     await invoke('write_file', { path: path.current, content: text })
     lean.current.change(text, v)
     await lean.current.waitDone(v)
@@ -308,7 +309,7 @@ export default function App() {
       setDocs(await invoke('list_docs', { dir }))
     } catch (e) {
       setDocs([])
-      setStatus(`エラー：${String(e)}`)
+      setStatus(T.common.error(String(e)))
     }
   }, [])
 
@@ -336,7 +337,7 @@ export default function App() {
         setProblems([])
         setExtraErrors({})
         const t0 = performance.now()
-        setStatus('確かめ中…')
+        setStatus(T.app.checking)
         const v = ++version.current
         await lean.current.openDoc(p, text, v)
         await lean.current.waitDone(v)
@@ -346,7 +347,7 @@ export default function App() {
         applyDoc(doc, diagsRef.current)
         setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
-        setStatus(`エラー：${typeof e === 'string' ? e : JSON.stringify(e)}`)
+        setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
       }
     },
     [applyDoc, sync],
@@ -361,12 +362,12 @@ export default function App() {
       try {
         list = await invoke('list_docs', { dir })
       } catch (e) {
-        setStatus(`エラー：${String(e)}`)
+        setStatus(T.common.error(String(e)))
       }
       setDocs(list)
       const target = doc && list.includes(doc) ? doc : list[0]
       if (target) await openDoc(target)
-      else setStatus('このフォルダには Leanings の文書（import Leanings を含む .lean）がない。「新しい文書」で作れる')
+      else setStatus(T.app.noDocsHere)
     },
     [openDoc],
   )
@@ -403,7 +404,7 @@ export default function App() {
   }, [editor, openWorkspace])
 
   const chooseWorkspace = async () => {
-    const dir = await openDialog({ directory: true, defaultPath: workspace || undefined, title: 'ワークスペース（フォルダ）を選ぶ' })
+    const dir = await openDialog({ directory: true, defaultPath: workspace || undefined, title: T.app.chooseWorkspace })
     if (typeof dir === 'string') await openWorkspace(dir)
   }
 
@@ -411,7 +412,7 @@ export default function App() {
     let p = await saveDialog({
       defaultPath: workspace ? `${workspace}/Untitled.lean` : undefined,
       filters: [{ name: 'Lean', extensions: ['lean'] }],
-      title: '新しい文書',
+      title: T.app.newDoc,
     })
     if (!p) return
     if (!p.endsWith('.lean')) p += '.lean'
@@ -419,7 +420,7 @@ export default function App() {
       await invoke('create_doc', { path: p })
     } catch (e) {
       // もうあれば、それを開く
-      if (!String(e).startsWith('もうある')) return setStatus(`エラー：${String(e)}`)
+      if (!String(e).startsWith('EEXIST')) return setStatus(T.common.error(String(e)))
     }
     await refreshDocs(workspace)
     await openDoc(p)
@@ -465,7 +466,7 @@ export default function App() {
           key: `sentence:${s.id}`,
           title: t,
           match: t,
-          detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : '文',
+          detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : T.app.sentenceDetail,
           run: () => store.jump({ id: s.id, end: true }),
         }
       })
@@ -488,7 +489,7 @@ export default function App() {
     try {
       setAiFound(await invoke('ai_detect'))
     } catch (e) {
-      setStatus(`エラー：${String(e)}`)
+      setStatus(T.common.error(String(e)))
     } finally {
       setAiDetecting(false)
     }
@@ -519,14 +520,14 @@ export default function App() {
 
   /** ワークスペースにコマンドのファイルを作り（あれば作らない）、既定のアプリで開く */
   const writeCommand = async (name: string, text: string) => {
-    if (!workspace) return setStatus('ワークスペースを開いていない')
+    if (!workspace) return setStatus(T.app.noWorkspace)
     try {
       const p: string = await invoke('create_command', { dir: workspace, name, text })
       await loadCommands(workspace)
       await invoke('open_path', { path: p })
-      setStatus(`コマンド：${p}（書き換えたら、設定の「読み直す」かパレットを開き直す）`)
+      setStatus(T.app.commandFile(p))
     } catch (e) {
-      setStatus(`エラー：${String(e)}`)
+      setStatus(T.common.error(String(e)))
     }
   }
 
@@ -537,22 +538,22 @@ export default function App() {
     const use = ai ?? firstAi(ais)
     if (!use) {
       setSettings('ai')
-      return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
+      return setStatus(T.app.noAi)
     }
     const cursor = targetSentenceIds(editor)
     const ids = targetIds(target, cursor, store.outline, store.derived)
-    if (!ids.length) return setStatus('文にカーソルがない')
+    if (!ids.length) return setStatus(T.common.noCursor)
     const range = ids
     const id = ++jobSeq.current
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
-    const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || '空の文'
-    const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
+    const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || T.app.emptySentence
+    const title = T.app.jobTitle(cmd.title, baseName(p), targetLabels[target], ids.length, use.name)
     // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
     const clash = jobsRef.current.find((j) => j.path === p && active(j) && rangesOverlap(j.range, range))
     const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor } }
     jobsRef.current = [...jobsRef.current, job]
     setJobs((js) => [...js, job])
-    setStatus(clash ? `「${clash.name}」と範囲が重なるので、終わったら動かす` : '')
+    setStatus(clash ? T.app.queued(clash.name) : '')
   }
 
   /** 待っているコマンドを動かす。対象は動き出すときの文書で決め直す */
@@ -565,7 +566,7 @@ export default function App() {
     const ids = targetIds(target, cursor.filter((id) => o.sentences.some((s) => s.id === id)), o, store.derived)
     if (!ids.length) {
       setJobs((js) => js.filter((j) => j.id !== job.id))
-      return setStatus(`「${cmd.title}」の対象の文がなくなったので、やめた`)
+      return setStatus(T.app.targetGone(cmd.title))
     }
     const range = ids
     const source = outlineToLean(o)
@@ -589,10 +590,10 @@ export default function App() {
     await new Promise((r) => setTimeout(r, 0))
     const done = jobsRef.current.find((j) => j.id === id)
     if (!done) return
-    if (openJobRef.current !== id) setStatus(`「${cmd.title}」が終わった（行末か上の印から結果を開く）`)
+    if (openJobRef.current !== id) setStatus(T.app.jobDone(cmd.title))
     // アプリを見ていなければ OS の通知で知らせる（ADR 0044）
     const n = done.result.edits?.length
-    void notifyAway(`${cmd.title}が終わった`, `${job.where}（${baseName(p)}）：${n ? `案 ${n} 件` : done.result.text.startsWith('エラー') ? 'エラー' : '結果あり'}`)
+    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, baseName(p), n, done.result.text.startsWith(T.common.errorPrefix)))
   }
   const startJobRef = useRef(startJob)
   startJobRef.current = startJob
@@ -613,29 +614,29 @@ export default function App() {
   const applyChosen = () => {
     const job = jobs.find((j) => j.id === openJob)
     if (!job?.result.edits || !editor) return
-    if (job.path !== path.current) return setStatus('頼んだ文書を開いていない')
+    if (job.path !== path.current) return setStatus(T.app.docNotOpen)
     const o = store.outline
     // 頼んだ後に変わった文への案は入れない（ADR 0041）。ほかのコマンドの実行中の範囲の文への案も入れない（ADR 0042）
     const stale = staleKeys(job.snapshot, o, job.result.edits.filter((e) => e.accept).map((e) => e.edit))
     const busyIn = (id: string) => store.locked.has(id) || store.locked.has('*')
     const rows = job.result.edits.map((e) =>
       stale.has(e.key)
-        ? { ...e, status: 'unknown' as const, accept: false, errors: '頼んだ後に文が変わったので入れない' }
+        ? { ...e, status: 'unknown' as const, accept: false, errors: T.app.staleEdit }
         : e.accept && busyIn(e.edit.id)
-          ? { ...e, status: 'unknown' as const, accept: false, errors: `「${store.locked.get(e.edit.id) ?? store.locked.get('*')}」の実行中の範囲なので入れない` }
+          ? { ...e, status: 'unknown' as const, accept: false, errors: T.app.lockedEdit(store.locked.get(e.edit.id) ?? store.locked.get('*')!) }
           : e,
     )
     const chosen = rows.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
     // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
     const done = chosen.length > 0 && store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
     updateJob(job.id, (r) => ({ ...r, edits: rows, applied: done || r.applied }))
-    if (stale.size) setStatus(`頼んだ後に変わった文への案 ${stale.size} 件は入れなかった`)
+    if (stale.size) setStatus(T.app.staleSkipped(stale.size))
   }
 
   // ---- コマンドパレット（ADR 0022） ----
 
   /** コマンドの題（対象が複数ならパレットに対象ごとに出す） */
-  const commandTitle = (c: AiCommand, t: CommandTarget) => (c.targets.length > 1 ? `${c.title}（${targetLabels[t]}）` : c.title)
+  const commandTitle = (c: AiCommand, t: CommandTarget) => (c.targets.length > 1 ? T.app.commandWithTarget(c.title, targetLabels[t]) : c.title)
   const commandEntries = aiCommands.flatMap((c) => c.targets.map((t) => ({ c, t })))
   const showPick = (placeholder: string, items: PaletteItem[]) => {
     setPick({ placeholder, items })
@@ -643,37 +644,37 @@ export default function App() {
   }
   const pickAi = (c: AiCommand, t: CommandTarget) =>
     showPick(
-      `どの AI で：${commandTitle(c, t)}`,
+      T.app.pickAi(commandTitle(c, t)),
       ais.map((a) => ({
         key: a.id,
         title: a.name,
         detail: a.detail,
-        disabled: a.available ? undefined : '見つからない',
+        disabled: a.available ? undefined : T.app.notFound,
         run: () => void runCommand(c, t, a),
       })),
     )
-  const noDoc = path.current ? undefined : '文書を開いていない'
+  const noDoc = path.current ? undefined : T.common.notOpen
 
   const commands: Command[] = [
-    { id: 'docs.open', title: '文書を開く…', keys: '⌘P', run: () => setPalette('docs') },
-    { id: 'docs.new', title: '新しい文書…', run: () => void newDoc() },
-    { id: 'workspace.open', title: 'ワークスペース（フォルダ）を開く…', run: () => void chooseWorkspace() },
-    { id: 'docs.refresh', title: '文書の一覧を読み直す', run: () => workspace && void refreshDocs(workspace) },
-    { id: 'lean.reload', title: 'Lean で確かめ直す（文書を読み直す）', disabled: noDoc, run: () => void openDoc(path.current) },
+    { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
+    { id: 'docs.new', title: T.cmd.newDoc, run: () => void newDoc() },
+    { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
+    { id: 'docs.refresh', title: T.cmd.refreshDocs, run: () => workspace && void refreshDocs(workspace) },
+    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openDoc(path.current) },
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
-      title: `${commandTitle(c, t)}（AI）`,
+      title: T.cmd.aiSuffix(commandTitle(c, t)),
       detail: [firstAi(ais)?.name, c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
       disabled: c.error ?? noDoc,
       run: () => void runCommand(c, t),
     })),
     {
       id: 'ai.runWith',
-      title: 'AI を選んでコマンドを実行…',
+      title: T.cmd.runWith,
       disabled: noDoc,
       run: () =>
         showPick(
-          'どのコマンドを',
+          T.cmd.pickCommand,
           commandEntries.map(({ c, t }) => ({
             key: `${c.id}:${t}`,
             title: commandTitle(c, t),
@@ -684,31 +685,45 @@ export default function App() {
     },
     {
       id: 'ai.cancel',
-      title: '実行中・待っている AI のコマンドをやめる…',
-      disabled: jobs.some(active) ? undefined : '実行中のものがない',
+      title: T.cmd.cancel,
+      disabled: jobs.some(active) ? undefined : T.cmd.nothingRunning,
       run: () =>
         showPick(
-          'どれをやめるか（結果を捨て、範囲を書き換えられるようにする）',
+          T.cmd.pickCancel,
           jobs
             .filter(active)
-            .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}・${j.where}`, detail: baseName(j.path), run: () => cancelJob(j.id) })),
+            .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}${T.common.dot}${j.where}`, detail: baseName(j.path), run: () => cancelJob(j.id) })),
         ),
     },
-    { id: 'ai.commands', title: 'AI のコマンドの設定…', run: () => openSettings('commands') },
+    { id: 'ai.commands', title: T.cmd.aiCommands, run: () => openSettings('commands') },
     {
       id: 'ai.settings',
-      title: 'AI の設定（使う AI と優先順位）…',
+      title: T.cmd.aiSettings,
       run: () => {
         setSettings('ai')
         void detectAi()
       },
     },
-    { id: 'settings.open', title: '設定を開く…', keys: '⌘,', run: () => openSettings() },
+    { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
+    {
+      id: 'settings.language',
+      title: T.cmd.language,
+      run: () =>
+        showPick(
+          T.cmd.pickLanguage,
+          (['auto', ...Object.keys(langNames)] as LangSetting[]).map((v) => ({
+            key: v,
+            title: v === 'auto' ? T.cmd.langAuto : langNames[v],
+            detail: v === langSetting() ? '✓' : undefined,
+            run: () => setLangSetting(v),
+          })),
+        ),
+    },
     {
       id: 'sentence.claim',
-      title: sel?.claimed ? '主張をやめる' : '主張する',
+      title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
       keys: '⌘Enter',
-      disabled: sel ? undefined : '文にカーソルがない',
+      disabled: sel ? undefined : T.common.noCursor,
       run: () => {
         toggleClaim()
         backToEditor()
@@ -724,8 +739,8 @@ export default function App() {
       })
       return {
         id: 'sentence.dropUnused',
-        title: '証明に不要な前提を組から外す',
-        disabled: target ? undefined : 'カーソルの文（または親）の組に、証明に不要な前提がない',
+        title: T.cmd.dropUnused,
+        disabled: target ? undefined : T.cmd.noUnused,
         run: () => {
           if (!editor || !target) return
           pullTexts(editor)
@@ -736,18 +751,18 @@ export default function App() {
     })(),
     ...(
       [
-        ['premise', '前提', '⌥1'],
-        ['+', '裏付け', '⌥2'],
-        ['∋', '例示', '⌥3'],
-        ['-', '反証', '⌥4'],
-        ['∖', '限定', '⌥5'],
-        ['•', 'その他', '⌥6'],
+        ['premise', T.relSet.premise, '⌥1'],
+        ['+', T.relSet['+'], '⌥2'],
+        ['∋', T.relSet['∋'], '⌥3'],
+        ['-', T.relSet['-'], '⌥4'],
+        ['∖', T.relSet['∖'], '⌥5'],
+        ['•', T.relSet['•'], '⌥6'],
       ] as const
     ).map(([kind, name, keys]) => ({
       id: `sentence.rel.${kind}`,
-      title: `親との関係を「${name}」にする（選んだ行すべて）`,
+      title: T.cmd.setRel(name),
       keys,
-      disabled: editor ? undefined : '文書がない',
+      disabled: editor ? undefined : T.common.noDoc,
       run: () => {
         if (editor) setRelation(editor, kind)
         backToEditor()
@@ -755,8 +770,8 @@ export default function App() {
     })),
     ...([true, false] as const).map((show) => ({
       id: `view.supports.${show ? 'show' : 'fold'}`,
-      title: show ? '前提と裏付けをすべて出す' : '前提と裏付けをすべて畳む',
-      disabled: editor ? undefined : '文書がない',
+      title: show ? T.cmd.showSupports : T.cmd.foldSupports,
+      disabled: editor ? undefined : T.common.noDoc,
       run: () => {
         if (editor) {
           pullTexts(editor)
@@ -767,9 +782,9 @@ export default function App() {
     })),
     {
       id: 'view.zoomIn',
-      title: 'カーソルの文にズームする',
+      title: T.cmd.zoomIn,
       keys: '⌘.',
-      disabled: cur ? undefined : '文にカーソルがない',
+      disabled: cur ? undefined : T.common.noCursor,
       run: () => {
         if (editor) zoomIn(editor)
         backToEditor()
@@ -777,9 +792,9 @@ export default function App() {
     },
     {
       id: 'view.zoomOut',
-      title: 'ズームを1段戻す',
+      title: T.cmd.zoomOut,
       keys: '⌘⇧.',
-      disabled: store.focus ? undefined : 'ズームしていない',
+      disabled: store.focus ? undefined : T.cmd.notZoomed,
       run: () => {
         zoomOut(editor ?? undefined)
         backToEditor()
@@ -787,9 +802,9 @@ export default function App() {
     },
     ...([-1, 1] as const).map((dir) => ({
       id: dir < 0 ? 'nav.back' : 'nav.forward',
-      title: dir < 0 ? '移動の履歴を戻る' : '移動の履歴を進む',
+      title: dir < 0 ? T.cmd.historyBack : T.cmd.historyForward,
       keys: dir < 0 ? '⌃-' : '⌃⇧-',
-      disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : '履歴がない',
+      disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : T.cmd.noHistory,
       run: () => {
         if (editor) pullTexts(editor)
         store.travel(dir)
@@ -798,14 +813,14 @@ export default function App() {
     })),
     {
       id: 'view.zoomTop',
-      title: 'ズームをやめる（文書全体を見る）',
-      disabled: store.focus ? undefined : 'ズームしていない',
+      title: T.cmd.zoomReset,
+      disabled: store.focus ? undefined : T.cmd.notZoomed,
       run: () => {
         zoomTo(null)
         backToEditor()
       },
     },
-    { id: 'view.lean', title: showLean ? 'Lean のソースを隠す' : 'Lean のソースを見る', run: () => setShowLean((s) => !s) },
+    { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
   ]
   const docItems: PaletteItem[] = docs.map((d) => {
     const rel = relativeTo(workspace, d)
@@ -850,7 +865,7 @@ export default function App() {
             workspace,
             onNew: () => void writeCommand('new-command', commandTemplate),
             onCustomize: (c) => void writeCommand(c.name, c.source),
-            onOpen: (c) => void invoke('open_path', { path: c.id }).catch((e) => setStatus(`エラー：${String(e)}`)),
+            onOpen: (c) => void invoke('open_path', { path: c.id }).catch((e) => setStatus(T.common.error(String(e)))),
             onReload: () => void loadCommands(workspace),
           }}
         />
@@ -871,13 +886,13 @@ export default function App() {
         />
       )}
       <header>
-        <button className="ws" onClick={chooseWorkspace} title={`ワークスペース：${workspace}（押すと切り替える）`}>
-          {baseName(workspace) || 'ワークスペース'} ▾
+        <button className="ws" onClick={chooseWorkspace} title={T.app.workspaceTitle(workspace)}>
+          {baseName(workspace) || T.app.workspace} ▾
         </button>
         <select
           className="docs"
           value={path.current}
-          title="文書（⌘P で探す）"
+          title={T.app.docsTitle}
           onFocus={() => workspace && refreshDocs(workspace)}
           onChange={(e) => openDoc(e.target.value)}
         >
@@ -888,7 +903,7 @@ export default function App() {
             </option>
           ))}
         </select>
-        <button className="ws icon" onClick={newDoc} title="新しい文書" aria-label="新しい文書">
+        <button className="ws icon" onClick={newDoc} title={T.app.newDoc} aria-label={T.app.newDoc}>
           ＋
         </button>
         <span className="spacer" />
@@ -902,17 +917,19 @@ export default function App() {
               const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : null
               if (root && j.path === path.current) store.jump({ id: root, end: true })
             }}
-            title={active(j) ? `${j.result.title}（${j.waiting ? '待っている' : '実行中'}。押すと範囲へ）` : `${j.result.title}（押すと結果を開く）`}
+            title={active(j) ? T.app.jobChipActive(j.result.title, !!j.waiting) : T.app.jobChipDone(j.result.title)}
           >
             {j.waiting ? '⏳ ' : j.result.busy ? '⟳ ' : '✓ '}
-            {j.name.replace(/（.*?）$/, '')}・{j.where}
-            {!j.result.busy && j.result.edits?.length && !j.result.applied ? `：案 ${j.result.edits.length}` : ''}
+            {j.name.replace(/\s*[（(][^（(]*[）)]$/, '')}
+            {T.common.dot}
+            {j.where}
+            {!j.result.busy && j.result.edits?.length && !j.result.applied ? T.app.jobChipEdits(j.result.edits.length) : ''}
           </button>
         ))}
         <span className="status" title={status}>
           {status}
         </span>
-        <button className="ws icon" onClick={() => openSettings()} title="設定（⌘,）" aria-label="設定">
+        <button className="ws icon" onClick={() => openSettings()} title={T.app.settings} aria-label={T.app.settingsLabel}>
           ⚙
         </button>
       </header>
@@ -920,9 +937,9 @@ export default function App() {
         <div className="editor-col">
           {search.bar}
           {store.focus && (
-            <nav className="crumbs" aria-label="ズームしている場所">
-              <button className="link" {...pressNow(() => zoomTo(null))} title="文書全体（⌘⇧. で1段戻る）">
-                {baseName(path.current) || '全体'}
+            <nav className="crumbs" aria-label={T.app.crumbs}>
+              <button className="link" {...pressNow(() => zoomTo(null))} title={T.app.crumbsRoot}>
+                {baseName(path.current) || T.app.whole}
               </button>
               {store.trail.map((a) => (
                 <span key={a}>
@@ -942,7 +959,7 @@ export default function App() {
         </div>
         <aside>
           <section>
-            <h3>選択中の文</h3>
+            <h3>{T.app.selected}</h3>
             {editor && cur && sel ? (
               <SentencePanel
                 editor={editor}
@@ -954,13 +971,13 @@ export default function App() {
                 backToEditor={backToEditor}
               />
             ) : (
-              <div className="muted">文にカーソルを置く</div>
+              <div className="muted">{T.app.putCursor}</div>
             )}
           </section>
           <section>
-            <h3>問題</h3>
+            <h3>{T.app.problems}</h3>
             {problems.length === 0 && otherDiags.length === 0 && store.layout.warnings.length === 0 && (
-              <div className="muted">なし</div>
+              <div className="muted">{T.app.noProblems}</div>
             )}
             {store.layout.warnings.map((w, i) => (
               <div key={`w${i}`} className="problem warning">
@@ -974,14 +991,14 @@ export default function App() {
             ))}
             {otherDiags.map((d, i) => (
               <div key={i} className="problem">
-                {d.range.start.line + 1} 行目：{d.message}
+                {T.app.line(d.range.start.line + 1, d.message)}
               </div>
             ))}
           </section>
           <section>
             <h3>
               <button className="link" onClick={() => setShowLean((s) => !s)}>
-                {showLean ? '▾' : '▸'} Lean のソース
+                {showLean ? '▾' : '▸'} {T.app.leanSource}
               </button>
             </h3>
             {showLean && <pre className="lean">{lastText.current}</pre>}

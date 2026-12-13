@@ -1,6 +1,7 @@
 // AI のコマンドを動かす（ADR 0026・0028）。output が edits なら、書き換え案を Lean で確かめ、
 // 通らない案はエラーを渡して AI にやり直させ（RETRIES 回まで）、結果の欄に差分を出す。
 // 画面や Tauri には触らない：AI・Lean・結果の欄は deps で受け取る。
+import { T } from './i18n/index.ts'
 import { displayText, outlineToLean, type Outline } from './model.ts'
 import { get } from './ops.ts'
 import { retryPrompt, type AiCommand } from './commands.ts'
@@ -60,12 +61,12 @@ export async function runAiCommand(
   ids: string[] = [],
 ) {
   const { ask, leanCheck, show, patch } = deps
-  show({ title, text: `${aiName} が考えている…（1〜数分かかる）`, busy: true })
+  show({ title, text: T.run.thinking(aiName), busy: true })
   let text: string
   try {
     text = await ask(prompt)
   } catch (e) {
-    return show({ title, text: `エラー：${String(e)}`, busy: false })
+    return show({ title, text: T.common.error(String(e)), busy: false })
   }
   if (cmd.output !== 'edits') return show({ title, text, busy: false })
 
@@ -82,7 +83,7 @@ export async function runAiCommand(
   const rowOf = (e: Edit): EditRow => rowOfEdit(o, e, edits, deps.label)
   const head = () =>
     outside.length
-      ? `（対象の外の文の子の並びの案を除いた：${outside.map((id) => `「${displayText(get(o, id)?.text ?? id, deps.label).slice(0, 30)}」`).join(' ')}）\n\n`
+      ? T.run.outside(outside.map((id) => T.common.quote(displayText(get(o, id)?.text ?? id, deps.label).slice(0, 30))).join(' '))
       : ''
   let answers = text
   // 子を足す・並べ替える案は、対象の下の前後を並べて見せる（ADR 0040）
@@ -124,12 +125,12 @@ export async function runAiCommand(
         edits: rows,
         broken: broken.map((m) => describeError(keys, m).slice(2)),
         busy: !done,
-        note: done ? undefined : `Lean のエラーを ${aiName} に渡して直させている（${round + 1} 回目）…`,
+        note: done ? undefined : T.run.retrying(aiName, round + 1),
       }))
       if (done) return
       // 通らなかった案を、エラーを添えてやり直させる。返ってきた案で置き換える
       const again = await ask(retryPrompt(prompt, answers, fresh.map((m) => describeError(keys, m))))
-      answers += `\n\n---\n（Lean のエラーを渡した ${round + 1} 回目の答え）\n\n${again}`
+      answers += `\n\n---\n${T.run.retryAnswer(round + 1)}\n\n${again}`
       const byKey = new Map(edits.map((e) => [editKey(e), e]))
       for (const e of changed(parseEdits(again, cmd.edits))) byKey.set(editKey(e), e)
       // 取り下げた案（エラーが出たのに直されなかったもの）は残す（エラーのまま示す）
@@ -140,7 +141,7 @@ export async function runAiCommand(
       ...r,
       busy: false,
       note: undefined,
-      edits: r.edits?.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: `確かめられない：${String(e)}` } : x)),
+      edits: r.edits?.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: T.run.cannotCheck(String(e)) } : x)),
     }))
   }
 }

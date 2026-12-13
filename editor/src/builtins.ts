@@ -1,34 +1,17 @@
-// 組み込みの AI のコマンド（ADR 0026）。ユーザーのコマンドと同じ形の .md をアプリに埋め込む
-import formalizeProve from './commands/formalize-prove.md?raw'
-import fixFormal from './commands/fix-formal.md?raw'
-import fixErrors from './commands/fix-errors.md?raw'
-import reviewArgument from './commands/review-argument.md?raw'
-import fillRows from './commands/fill-rows.md?raw'
-import buildTree from './commands/build-tree.md?raw'
-import arrange from './commands/arrange.md?raw'
-import reviewRelations from './commands/review-relations.md?raw'
+// 組み込みの AI のコマンド（ADR 0026）。ユーザーのコマンドと同じ形の .md をアプリに埋め込む。
+// 表示の言語ごとに用意する（ADR 0060）。英語は commands/en/
 import { parseCommand, type AiCommand } from './commands.ts'
+import { lang, T } from './i18n/index.ts'
 
-export const builtinCommands: AiCommand[] = [
-  parseCommand('builtin:formalize-prove', 'formalize-prove', formalizeProve, true),
-  parseCommand('builtin:fix-formal', 'fix-formal', fixFormal, true),
-  parseCommand('builtin:fix-errors', 'fix-errors', fixErrors, true),
-  parseCommand('builtin:review-argument', 'review-argument', reviewArgument, true),
-  parseCommand('builtin:review-relations', 'review-relations', reviewRelations, true),
-  parseCommand('builtin:fill-rows', 'fill-rows', fillRows, true),
-  parseCommand('builtin:build-tree', 'build-tree', buildTree, true),
-  parseCommand('builtin:arrange', 'arrange', arrange, true),
-]
+const ja = import.meta.glob('./commands/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+const en = import.meta.glob('./commands/en/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+
+/** パレットに出す順 */
+const names = ['formalize-prove', 'fix-formal', 'fix-errors', 'review-argument', 'review-relations', 'fill-rows', 'build-tree', 'arrange']
+
+export const builtinCommands: AiCommand[] = names.map((n) =>
+  parseCommand(`builtin:${n}`, n, (lang === 'en' ? en[`./commands/en/${n}.md`] : undefined) ?? ja[`./commands/${n}.md`], true),
+)
 
 /** 新しいコマンドの雛形 */
-export const commandTemplate = `---
-title: 新しいコマンド
-output: report                # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめ、差分を見せる）
-targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
-# edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof
----
-# AI への手順
-
-ここに、AI にしてほしいことを書く。文書の中身（Lean のソース）、対象の文、今の Lean のエラーはエディタがプロンプトに入れる。
-output が edits なら、Leanings の形式化・証明の書き方と、書き換え案の返し方もエディタが足す。
-`
+export const commandTemplate = T.commands.template
