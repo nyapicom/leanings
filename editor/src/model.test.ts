@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   establishedOf,
+  isUnusedPremise,
   groupOf,
   groupsAdd,
   groupsRemove,
@@ -213,4 +214,14 @@ test('establishedOf：前提がすべて確立した証明だけが確立させ�
 
 test('establishedOf：循環だけでは確立しない', () => {
   assert.equal(establishedOf({ sentences: [pj('x', [['y'], true]), pj('y', [['x'], true])] }).size, 0)
+})
+
+test('余計な前提（ADR 0058）：済んだ証明が使った前提が組に含まれ、その前提を使っていない', () => {
+  assert.equal(isUnusedPremise(['a'], ['a', 'b'], 'b'), true)
+  assert.equal(isUnusedPremise(['a'], ['a', 'b'], 'a'), false)
+  assert.equal(isUnusedPremise([], ['a'], 'a'), true)
+  // 使った前提が組の外にもあるなら、この組についての証明ではない
+  assert.equal(isUnusedPremise(['a', 'c'], ['a', 'b'], 'b'), false)
+  // 証明がなければ言えない
+  assert.equal(isUnusedPremise(undefined, ['a', 'b'], 'b'), false)
 })

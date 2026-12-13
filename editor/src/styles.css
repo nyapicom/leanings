@@ -68,6 +68,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∋"]::before { content: "∋"; color: var(--derives); }
 /* − 反証（ADR 0046）：親に反する。支えとも派生とも違うので赤系 */
 .editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
+/* 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない。本文を薄くし、行末に印 */
+.editor li.unused-premise > p { color: var(--muted); }
+.editor li.unused-premise > p::after { content: "証明に不要"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--muted); border: 1px dashed currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾 */
 .editor li.refutes-theorem > p::after { content: "定理への反証"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--refutes); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */

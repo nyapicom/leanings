@@ -18,7 +18,7 @@ import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
 import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
-import { derivedOf, errorsOf, provedGroups } from './leanResult.ts'
+import { derivedOf, errorsOf, provedGroups, usedOf } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
 import {
@@ -199,7 +199,7 @@ export default function App() {
         editor.view.dispatch(
           editor.state.tr
             .setMeta(statusKey, errors.sentences)
-            .setMeta(provedKey, { done: provedGroups(doc), established: [...establishedOf(doc)] }),
+            .setMeta(provedKey, { done: provedGroups(doc), established: [...establishedOf(doc)], used: Object.fromEntries(usedOf(doc)) }),
         )
       })
     },

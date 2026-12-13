@@ -113,6 +113,14 @@ export function coversGroup(used: string[], group: string[]): boolean {
   return used.every((x) => group.includes(x))
 }
 
+/**
+ * 余計な前提（ADR 0058）：済んだ証明が使った前提 used が書いた組 group に含まれ、p はそこにない。
+ * その組から p を外しても証明は通る。証明がなければ（used が undefined）言えない
+ */
+export function isUnusedPremise(used: string[] | undefined, group: string[], p: string): boolean {
+  return !!used && coversGroup(used, group) && !used.includes(p)
+}
+
 /** 組の証明のキー */
 export function proofKey(group: string[]): string {
   return group.join(' ')
