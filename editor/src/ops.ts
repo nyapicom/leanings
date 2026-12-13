@@ -1,6 +1,6 @@
 // 文書（Outline）を変える操作。どれも新しい Outline を返す（元は変えない）。
 // エディタの構造の操作（Enter・Tab・貼り付けなど）は、すべてここの関係の変更になる（ADR 0010）。
-import { groupsRemove, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { coversGroup, groupsRemove, proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { equivClasses, type Rel } from './layout.ts'
 
 export function clone(o: Outline): Outline {
@@ -175,4 +175,35 @@ export function setRels(
     } else if (e.rel.kind === 'premise' || e.rel.kind === '⇔') o = addRel(o, e.parent, { kind }, e.child)
   }
   return o
+}
+
+/**
+ * 証明に不要な前提を組から外す（ADR 0059）。used は文 id の済んだ証明が使った前提。used を含む書いた組から、
+ * 使っていない前提を外し、その他（•）の子にする（木から消さない。同じ親の子にすでにあれば足さない）。
+ * 組が空になれば組を消す。組の証明（ADR 0011）は残った組へ移す
+ */
+export function dropUnusedPremises(o: Outline, id: string, used: string[]): Outline {
+  return update(o, id, (s) => {
+    const extras: string[] = []
+    const froms: string[][] = []
+    for (const g of s.froms) {
+      const drop = coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : []
+      const ng = g.filter((x) => !drop.includes(x))
+      if (drop.length && ng.length && s.proofs[proofKey(g)] != null && s.proofs[proofKey(ng)] == null) {
+        s.proofs[proofKey(ng)] = s.proofs[proofKey(g)]
+        delete s.proofs[proofKey(g)]
+      }
+      extras.push(...drop)
+      if (ng.length) froms.push(ng)
+    }
+    s.froms = froms
+    for (const x of extras)
+      if (!froms.some((g) => g.includes(x)) && !s.items.some((it) => it.id === x)) s.items.push({ kind: '•', id: x })
+  })
+}
+
+/** 文 s の書いた組のうち、済んだ証明（使った前提 used）に要らない前提（ADR 0058） */
+export function unusedPremises(s: Sentence, used: string[] | undefined): string[] {
+  if (!used) return []
+  return [...new Set(s.froms.flatMap((g) => (coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : [])))]
 }

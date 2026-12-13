@@ -6,7 +6,7 @@ import { listen } from '@tauri-apps/api/event'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineFromLean, outlineToLean, type DocJson, type Outline } from './model.ts'
-import { get, update } from './ops.ts'
+import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
@@ -714,6 +714,26 @@ export default function App() {
         backToEditor()
       },
     },
+    (() => {
+      // カーソルの文の組、またはカーソルの行が証明に不要な前提ならその親の組から外す（ADR 0059）
+      const used = usedOf(lastDoc.current)
+      const target = [cur?.id, cur?.parent].find((x) => {
+        const s = x ? get(o, x) : undefined
+        const u = s ? unusedPremises(s, used.get(s.id)) : []
+        return x === cur?.id ? u.length > 0 : u.includes(cur?.id ?? '')
+      })
+      return {
+        id: 'sentence.dropUnused',
+        title: '証明に不要な前提を組から外す',
+        disabled: target ? undefined : 'カーソルの文（または親）の組に、証明に不要な前提がない',
+        run: () => {
+          if (!editor || !target) return
+          pullTexts(editor)
+          store.commit(dropUnusedPremises(store.outline, target, used.get(target)!), { hint: hintHere(editor) })
+          backToEditor()
+        },
+      }
+    })(),
     ...(
       [
         ['premise', '前提', '⌥1'],

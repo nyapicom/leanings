@@ -1,7 +1,7 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import type { Editor } from '@tiptap/react'
 import { coversGroup, establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
-import { addRel, get, removeRel, update } from './ops.ts'
+import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
@@ -69,7 +69,7 @@ export function SentencePanel(props: {
     // 証明が組の一部しか使わないなら、残りはその証明に要らない前提（ADR 0056）
     const u = ps.find((p) => p.derived && p.done && coversGroup(p.premises, group))
     const unused = u ? group.filter((x) => !u.premises.includes(x)) : []
-    return { err, done: (!!p?.done && !err) || !!d, unused }
+    return { err, done: (!!p?.done && !err) || !!d, unused, used: u?.premises }
   }
   /** 証明（ADR 0019）の状態 */
   const prove = (() => {
@@ -215,7 +215,19 @@ export function SentencePanel(props: {
                 </span>
               </div>
               {st.unused.length > 0 && (
-                <div className="muted">証明はこの前提を使っていない（要らない）：{st.unused.map(label).join('、')}</div>
+                <div className="muted">
+                  証明はこの前提を使っていない（要らない）：{st.unused.map(label).join('、')}{' '}
+                  <button
+                    title="組から外し、その他（•）の子にする（ADR 0059）"
+                    onClick={(e) => {
+                      const used = st.used!
+                      commitRel((o) => dropUnusedPremises(o, sel.id, used))
+                      backToEditor(e.currentTarget)
+                    }}
+                  >
+                    組から外す
+                  </button>
+                </div>
               )}
               {g.map((f) => (
                 <div key={f} className="from">
