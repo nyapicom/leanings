@@ -1,6 +1,7 @@
 // AI のコマンドの結果（ADR 0026）。報告と、書き換え案（Lean で確かめた結果つき）を出し、選んだ案を入れる
 import { useEffect, useRef } from 'react'
 import type { Edit } from './edits.ts'
+import { toggleRows } from './runCommand.ts'
 
 export interface EditRow {
   key: string
@@ -15,8 +16,12 @@ export interface EditRow {
   oldEmpty: string
   /** 新しい中身（見せる形） */
   next: string
-  /** 一緒に入れる案のまとまり（新しい文と、それを指す案。ADR 0031） */
+  /** 一緒に入れる案のまとまり（子を動かす子の並びの案と、その新しい文。ADR 0034） */
   group?: string
+  /** 新しい文を関係で指す案の鍵（どれか1つを選ばないと入れられない。ADR 0040） */
+  parents?: string[]
+  /** 本文のリンクで指す新しい文の案の鍵（すべて選ばないと入れられない） */
+  requires?: string[]
   status: 'checking' | 'ok' | 'error' | 'unknown'
   errors: string
   accept: boolean
@@ -33,6 +38,8 @@ export interface ResultState {
   applied?: boolean
   /** 進み具合（やり直し中など） */
   note?: string
+  /** 選んだ案を入れる前と後の、対象の下の木（子を足す・並べ替える案。ADR 0040） */
+  compare?: (chosen: Edit[]) => { before: string; after: string }
 }
 
 export function Result(props: {
@@ -50,11 +57,9 @@ export function Result(props: {
   useEffect(() => {
     if (hasEdits && !r.busy) rows.current[0]?.focus()
   }, [hasEdits, r.busy])
-  const toggle = (i: number) => {
-    const t = r.edits![i]
-    const on = !t.accept
-    props.onChange({ ...r, edits: r.edits!.map((e, j) => (j === i || (t.group && e.group === t.group) ? { ...e, accept: on } : e)) })
-  }
+  const toggle = (i: number) => props.onChange({ ...r, edits: toggleRows(r.edits!, i) })
+  const usable = chosen.filter((e) => e.status !== 'unknown').map((e) => e.edit)
+  const cmp = hasEdits && r.compare && !checking ? r.compare(usable) : null
 
   return (
     <div className={r.busy ? 'report-backdrop busy-backdrop' : 'report-backdrop'} onMouseDown={() => !r.busy && props.onClose()}>
@@ -91,8 +96,20 @@ export function Result(props: {
                     ? r.note
                     : checking
                     ? 'Lean で確かめている…'
-                    : '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える'}
+                    : '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える。新しい文を外すと、その下の新しい文も外れる'}
               </div>
+              {cmp && cmp.before !== cmp.after && (
+                <div className="edit-compare">
+                  <div>
+                    <div className="muted">前</div>
+                    <pre>{cmp.before}</pre>
+                  </div>
+                  <div>
+                    <div className="muted">{r.applied ? '後（入れた）' : '後（選んだ案を入れると）'}</div>
+                    <pre>{cmp.after}</pre>
+                  </div>
+                </div>
+              )}
               {r.edits!.map((e, i) => (
                 <div
                   key={e.key}

@@ -12,12 +12,15 @@ import {
   editKey,
   editLabel,
   editLineKeys,
+  editNeeds,
   editProblem,
   editShow,
   emptyOld,
   linkedGroups,
   parentsOfEdit,
   parseEdits,
+  pruneEdits,
+  treeText,
   unchanged,
   type Edit,
 } from './edits.ts'
@@ -45,7 +48,17 @@ export interface RunDeps {
 /**
  * コマンドを動かす。o・source は頼んだときの文書と正本、prompt は最初のプロンプト、aiName は欄に出す AI の名前
  */
-export async function runAiCommand(cmd: AiCommand, o: Outline, source: string, prompt: string, title: string, aiName: string, deps: RunDeps) {
+export async function runAiCommand(
+  cmd: AiCommand,
+  o: Outline,
+  source: string,
+  prompt: string,
+  title: string,
+  aiName: string,
+  deps: RunDeps,
+  /** 対象の文（空なら文書全体） */
+  ids: string[] = [],
+) {
   const { ask, leanCheck, show, patch } = deps
   show({ title, text: `${aiName} が考えている…（1〜数分かかる）`, busy: true })
   let text: string
@@ -56,12 +69,29 @@ export async function runAiCommand(cmd: AiCommand, o: Outline, source: string, p
   }
   if (cmd.output !== 'edits') return show({ title, text, busy: false })
 
+  /** 対象の外の文の子の並びの案（ADR 0040。除いて、報告の頭に書く） */
+  const outside: string[] = []
+  const inTarget = (e: Edit) => {
+    const ok = !ids.length || e.kind !== 'arrange' || !get(o, e.id) || ids.includes(e.id)
+    if (!ok && !outside.includes(e.id)) outside.push(e.id)
+    return ok
+  }
   /** 今と同じ案は出さない */
-  const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e))
+  const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e) && inTarget(e))
   let edits = changed(parseEdits(text, cmd.edits))
   const rowOf = (e: Edit): EditRow => rowOfEdit(o, e, edits, deps.label)
+  const head = () =>
+    outside.length
+      ? `（対象の外の文の子の並びの案を除いた：${outside.map((id) => `「${displayText(get(o, id)?.text ?? id, deps.label).slice(0, 30)}」`).join(' ')}）\n\n`
+      : ''
   let answers = text
-  show({ title, text: answers, busy: false, edits: edits.map(rowOf) })
+  // 子を足す・並べ替える案は、対象の下の前後を並べて見せる（ADR 0040）
+  const roots = rootsOf(o, ids)
+  const compare =
+    roots.length && cmd.edits.some((x) => x === 'children' || x === 'arrange')
+      ? (chosen: Edit[]) => ({ before: treeText(o, roots), after: treeText(applyEdits(o, pruneEdits(o, chosen)), roots) })
+      : undefined
+  show({ title, text: head() + answers, busy: false, edits: edits.map(rowOf), compare })
   if (!edits.length) return
   const srcKeys = commandKeys(source)
   try {
@@ -86,13 +116,11 @@ export async function runAiCommand(cmd: AiCommand, o: Outline, source: string, p
         const errs = errsOf(e)
         return { ...r, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
       })
-      // 新しい文とそれを指す案は一緒に入れる：まとまりの中に通らない案があれば、どれも選ばない
-      const badGroups = new Set(rows0.filter((r) => r.status !== 'ok').map((r) => r.group))
-      const rows = rows0.map((r) => (badGroups.has(r.group) ? { ...r, accept: false } : r))
+      const rows = settleRows(rows0)
       const done = !fresh.length || round >= RETRIES
       patch((r) => ({
         ...r,
-        text: answers,
+        text: head() + answers,
         edits: rows,
         broken: broken.map((m) => describeError(keys, m).slice(2)),
         busy: !done,
@@ -117,6 +145,69 @@ export async function runAiCommand(cmd: AiCommand, o: Outline, source: string, p
   }
 }
 
+/** 対象の文のうち、親が対象の中にないもの（循環ですべて親を持つなら最初の文） */
+function rootsOf(o: Outline, ids: string[]): string[] {
+  const kids = new Set(ids.flatMap((id) => {
+    const s = get(o, id)
+    return s ? [...s.froms.flat(), ...s.items.map((i) => i.id)].filter((c) => c !== id) : []
+  }))
+  const roots = ids.filter((id) => !kids.has(id))
+  return roots.length ? roots : ids.slice(0, 1)
+}
+
+/** 行の選び方の決まりを満たすか：新しい文は指す案のどれかが、リンク先の新しい文はすべてが選ばれている */
+function satisfied(r: EditRow, on: Set<string>): boolean {
+  return (!r.parents?.length || r.parents.some((k) => on.has(k))) && (r.requires ?? []).every((k) => on.has(k))
+}
+
+/** 選んだ鍵から、決まりを満たさない行を外していく（外すとそれに頼る行も外れる） */
+function dropUnsatisfied(rows: EditRow[], on: Set<string>): Set<string> {
+  for (let again = true; again; ) {
+    again = false
+    for (const r of rows)
+      if (on.has(r.key) && !satisfied(r, on)) {
+        for (const x of rows) if (x.key === r.key || (r.group && x.group === r.group)) on.delete(x.key)
+        again = true
+      }
+  }
+  return on
+}
+
+/**
+ * Lean で確かめた後の初めの選び方：通った案を選ぶ。子の並びのまとまりに通らない案があれば、まとまりごと選ばない。
+ * 通らない新しい文は外し、その下の新しい文も外す（親の文の案は残る。ADR 0040）
+ */
+export function settleRows(rows: EditRow[]): EditRow[] {
+  const bad = new Set(rows.filter((r) => r.status !== 'ok' && r.group && rows.some((x) => x !== r && x.group === r.group)).map((r) => r.group))
+  const on = dropUnsatisfied(rows, new Set(rows.filter((r) => r.accept && !bad.has(r.group)).map((r) => r.key)))
+  return rows.map((r) => ({ ...r, accept: on.has(r.key) }))
+}
+
+/**
+ * i 番目の行を切り替える（ADR 0040）。入れるときは、それが頼る行（新しい文の親の案・リンク先の新しい文）も入れる。
+ * 外すときは、それに頼る行（その下の新しい文・それをリンクで指す案）も外す。子の並びのまとまりは一緒に切り替わる
+ */
+export function toggleRows(rows: EditRow[], i: number): EditRow[] {
+  const t = rows[i]
+  const on = new Set(rows.filter((r) => r.accept).map((r) => r.key))
+  const byKey = new Map(rows.map((r) => [r.key, r]))
+  const add = (r: EditRow) => {
+    if (on.has(r.key) || r.status === 'unknown') return
+    for (const x of rows) if (x.key === r.key || (r.group && x.group === r.group)) on.add(x.key)
+    for (const x of rows) if (on.has(x.key) && x.key !== r.key && x.group === r.group) need(x)
+    need(r)
+  }
+  const need = (r: EditRow) => {
+    if (r.parents?.length && !r.parents.some((k) => on.has(k))) r.parents.forEach((k) => byKey.get(k) && add(byKey.get(k)!))
+    for (const k of r.requires ?? []) if (byKey.get(k)) add(byKey.get(k)!)
+  }
+  if (t.accept) {
+    for (const x of rows) if (x.key === t.key || (t.group && x.group === t.group)) on.delete(x.key)
+    dropUnsatisfied(rows, on)
+  } else add(t)
+  return rows.map((r) => ({ ...r, accept: on.has(r.key) }))
+}
+
 /** 案を結果の欄の1行にする（Lean で確かめる前） */
 export function rowOfEdit(o: Outline, e: Edit, all: Edit[], label: (id: string) => string): EditRow {
   const s = get(o, e.id)
@@ -130,6 +221,7 @@ export function rowOfEdit(o: Outline, e: Edit, all: Edit[], label: (id: string) 
     oldEmpty: emptyOld(o, e),
     next: editShow(o, e, all),
     group: linkedGroups(o, all).get(editKey(e)),
+    ...editNeeds(o, all).get(editKey(e)),
     status: problem ? 'unknown' : 'checking',
     errors: problem ?? '',
     accept: false,

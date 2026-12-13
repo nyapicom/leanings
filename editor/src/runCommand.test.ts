@@ -52,3 +52,28 @@ test('AI のエラーは結果の欄に出す', async () => {
   })
   assert.deepEqual(ui.get(), { title: '題', text: 'エラー：CLI がない', busy: false })
 })
+
+test('整理（ADR 0040）：対象の外の文の子の並びの案を除き、前後の木を出す', async () => {
+  const o: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_r', '題'), items: [{ kind: '•', id: 's_a' }, { kind: '•', id: 's_b' }] },
+      emptySentence('s_a', 'あ'),
+      emptySentence('s_b', 'い'),
+      { ...emptySentence('s_x', '外'), items: [{ kind: '•', id: 's_y' }] },
+      emptySentence('s_y', 'え'),
+    ],
+  }
+  const arrange = parseCommand('builtin:arrange', 'arrange', '---\noutput: edits\nedits: arrange\ntargets: subtree\n---\n整理する')
+  const ui = panel()
+  const answer = '```leanings-edits\nsentence s_r "題" • new_1\nsentence new_1 "あい" • s_a • s_b\nsentence s_x "外" + s_y\n```'
+  await runAiCommand(arrange, o, outlineToLean(o), '最初', '題', 'AI', { ...ui.deps, ask: async () => answer, leanCheck: async () => [] }, ['s_r', 's_a', 's_b'])
+  const r = ui.get()
+  assert.deepEqual(r.edits!.map((e) => e.key), ['arrange:s_r', 'arrange:new_1'])
+  assert.match(r.text, /^（対象の外の文の子の並びの案を除いた：「外」）/)
+  assert.ok(r.edits!.every((e) => e.accept))
+  const cmp = r.compare!(r.edits!.map((e) => e.edit))
+  assert.equal(cmp.before, '題\n  • あ\n  • い')
+  assert.equal(cmp.after, '題\n  • あい\n    • あ\n    • い')
+})

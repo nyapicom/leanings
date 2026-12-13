@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
-import { applyEdits, commandKeys, currentOf, describeError, editProblem, linkedGroups, newIds, parseEdits, realizeIds, unchanged } from './edits.ts'
+import { applyEdits, commandKeys, currentOf, describeError, editNeeds, editProblem, linkedGroups, newIds, parseEdits, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
+import { rowOfEdit, settleRows, toggleRows } from './runCommand.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 test('parseCommand：設定と手順を読み、誤りを示す', () => {
@@ -148,11 +149,27 @@ test('子の文を足す（ADR 0031）：関係の読み取り・新しい文・
   assert.deepEqual([...newIds(o, es)], ['new_1', 'new_2', 'new_3'])
   assert.equal(editProblem(o, es[4], es), 'どの文からも指されていない新しい文')
   assert.equal(editProblem(o, { kind: 'text', id: 's_a', text: 'x', items: [{ kind: '•', id: 's_zz' }] }), '知らない文を指している：s_zz')
+  // 子を足す案はまとめず、依存でつなぐ（ADR 0040）
   const g = linkedGroups(o, es)
-  assert.equal(new Set(es.slice(0, 4).map((e) => g.get(`text:${e.id}`))).size, 1)
-  // 本文のリンクで新しい文を指す案も同じまとまり
-  const es2 = [...es, { kind: 'text' as const, id: 's_b', text: '補足 [[new_3]]' }]
-  assert.equal(linkedGroups(o, es2).get('text:s_b'), linkedGroups(o, es2).get('text:new_3'))
+  assert.equal(new Set(es.slice(0, 4).map((e) => g.get(`text:${e.id}`))).size, 4)
+  const nd = editNeeds(o, es)
+  assert.deepEqual(nd.get('text:new_3'), { parents: ['text:new_1'], requires: [] })
+  assert.deepEqual(nd.get('text:new_1'), { parents: ['text:s_c'], requires: ['text:new_2'] })
+  // 行の切り替え：新しい文を外すと、その下の新しい文と、それをリンクで指す案も外れる。入れると親も入る
+  const rows = settleRows(es.slice(0, 4).map((e) => ({ ...rowOfEdit(o, e, es, (x) => x), status: 'ok' as const, accept: true })))
+  const keysOn = (rs: typeof rows) => rs.filter((r) => r.accept).map((r) => r.key)
+  const off2 = toggleRows(rows, 3)
+  assert.deepEqual(keysOn(off2), ['text:s_c', 'text:new_1', 'text:new_2'])
+  const off = toggleRows(rows, 2)
+  assert.deepEqual(keysOn(off), ['text:s_c'])
+  assert.deepEqual(keysOn(toggleRows(off, 3)), ['text:s_c', 'text:new_1', 'text:new_2', 'text:new_3'])
+  assert.deepEqual(keysOn(toggleRows(rows, 0)), [])
+  // 初めの選び方：通らない新しい文はその下ごと外し、親の案は残す
+  assert.deepEqual(keysOn(settleRows(rows.map((r, i) => (i === 1 ? { ...r, status: 'error', accept: false } : r)))), ['text:s_c', 'text:new_2'])
+  // 選ばなかった新しい文を指す関係は外して入れる
+  const pr = pruneEdits(o, [es[0], es[2]])
+  assert.deepEqual(pr[0], { kind: 'text', id: 's_c', text: 'もう一つ', claimed: false, froms: [['new_2']], items: [] })
+  assert.match(treeText(applyEdits(o, pr), ['s_c']), /^⊢ もう一つ\n  ∵ 前提$/)
   assert.ok(!unchanged(o, es[0]))
   assert.ok(unchanged(o, { kind: 'text', id: 's_b', text: '補足', items: [] }))
   let n = 0

@@ -206,6 +206,10 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .edit-row pre { margin: 4px 0 0; padding: 2px 6px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; border-radius: 3px; }
 .edit-old { background: rgba(220, 38, 38, 0.1); text-decoration: line-through; color: var(--muted); }
 .edit-new { background: rgba(22, 163, 74, 0.12); }
+.edit-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.edit-compare > div { min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
+.edit-compare pre { padding: 4px 0; max-height: 40vh; overflow: auto; white-space: pre; font-size: 12px; }
+@media (max-width: 640px) { .edit-compare { grid-template-columns: 1fr; } }
 .edit-errors, .edit-broken pre { color: var(--error); }
 .edit-broken { font-size: 12px; }
 .error-text { color: var(--error); }

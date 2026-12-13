@@ -15,7 +15,7 @@ import { SentencePanel } from './SentencePanel.tsx'
 import { useSearch } from './SearchBar.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
 import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
-import { applyEdits, commandKeys, describeError, realizeIds } from './edits.ts'
+import { applyEdits, commandKeys, describeError, pruneEdits, realizeIds } from './edits.ts'
 import { runAiCommand, type LeanMsg } from './runCommand.ts'
 import { derivedOf, errorsOf, provedGroups } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
@@ -483,7 +483,7 @@ export default function App() {
       show: setReport,
       patch: (f) => setReport((r) => (r?.title === title ? f(r) : r)),
       label: (id) => labelOf(o, id) || id,
-    })
+    }, ids)
   }
 
   /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
@@ -491,8 +491,9 @@ export default function App() {
     if (!report?.edits || !editor) return
     const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
     if (!chosen.length) return
-    // 新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
-    store.commit(applyEdits(store.outline, realizeIds(store.outline, chosen)), { hint: hintHere(editor) })
+    // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
+    const o = store.outline
+    store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
     setReport({ ...report, applied: true })
   }
 

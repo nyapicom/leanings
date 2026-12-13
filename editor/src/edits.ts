@@ -309,12 +309,70 @@ export function linkedGroups(o: Outline, edits: Edit[]): Map<string, string> {
   // 子は同じで関係の種類・組・順だけを変える案は、それだけで入れられる（ADR 0037）
   const arr = edits.filter((e) => e.kind === 'arrange' && !keepsChildren(o, e)).map(editKey)
   for (const k of arr.slice(1)) parent.set(find(k), find(arr[0]))
+  // 子を足す案（本文の案）と新しい文は、まとめずに依存でつなぐ（editNeeds。ADR 0040）。子の並びの案だけまとめる
   for (const e of edits)
     for (const t of [...relTargets(e), ...links(e)]) {
       const k = byNew.get(t)
-      if (k) parent.set(find(k), find(editKey(e)))
+      if (k && (e.kind === 'arrange' || k.startsWith('arrange:'))) parent.set(find(k), find(editKey(e)))
     }
   return new Map(edits.map((e) => [editKey(e), find(editKey(e))]))
+}
+
+/**
+ * 子を足す案の依存（ADR 0040）。案の鍵 → parents（新しい文を関係で指す本文の案。どれか1つが要る）と
+ * requires（本文のリンクで指す新しい文の案。すべて要る）。子の並びの案は linkedGroups でまとめるので含めない
+ */
+export function editNeeds(o: Outline, edits: Edit[]): Map<string, { parents: string[]; requires: string[] }> {
+  const fresh = newIds(o, edits)
+  const lineKey = new Map(edits.filter((e) => e.kind === 'text' && fresh.has(e.id)).map((e) => [e.id, editKey(e)]))
+  const out = new Map<string, { parents: string[]; requires: string[] }>()
+  for (const e of edits) {
+    const parents =
+      e.kind === 'text' && fresh.has(e.id) ? edits.filter((p) => p.kind === 'text' && relTargets(p).includes(e.id)).map(editKey) : []
+    const requires = isLine(e)
+      ? [...new Set([...e.text.matchAll(/\[\[([^\]|]+)/g)].map((m) => lineKey.get(m[1])).filter((k): k is string => !!k && k !== editKey(e)))]
+      : []
+    out.set(editKey(e), { parents, requires })
+  }
+  return out
+}
+
+/**
+ * 選んだ案から、選ばなかった新しい文を指す関係を外す（ADR 0040）。新しい文を外しても、親の文の本文や
+ * ほかの子は入れられるように
+ */
+export function pruneEdits(o: Outline, chosen: Edit[]): Edit[] {
+  const lines = new Set(chosen.filter(isLine).map((e) => e.id))
+  const keep = (id: string) => !!get(o, id) || lines.has(id)
+  return chosen.map((e) => {
+    if (e.kind !== 'text' && e.kind !== 'arrange') return e
+    const froms = e.froms?.map((g) => g.filter(keep)).filter((g) => g.length)
+    const items = e.items?.filter((i) => keep(i.id))
+    return { ...e, ...(froms && { froms }), ...(items && { items }) } as Edit
+  })
+}
+
+/**
+ * 文たちの下を、関係の記号つきの字下げで1行ずつ書く（整理の前後を並べて見せる。ADR 0040）。
+ * 2回目以降に出た文は子を書かず `⋯` を付ける
+ */
+export function treeText(o: Outline, roots: string[], max = 60): string {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const walk = (id: string, mark: string, depth: number) => {
+    const s = get(o, id)
+    if (!s) return
+    const d = displayText(s.text, (x) => get(o, x)?.text ?? x) || '（空）'
+    const again = seen.has(id)
+    const kids = childIds(s).length
+    out.push(`${'  '.repeat(depth)}${mark}${s.claimed ? '⊢ ' : ''}${d.length > max ? d.slice(0, max) + '…' : d}${again && kids ? ' ⋯' : ''}`)
+    if (again) return
+    seen.add(id)
+    s.froms.forEach((g, gi) => g.forEach((c) => walk(c, s.froms.length > 1 ? `∵${gi + 1} ` : '∵ ', depth + 1)))
+    for (const i of s.items) walk(i.id, `${i.kind} `, depth + 1)
+  }
+  for (const r of roots) walk(r, '', 0)
+  return out.join('\n')
 }
 
 /** 今がないときの言い方 */
