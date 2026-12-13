@@ -11,9 +11,9 @@ const relLabels: Record<'premise' | ItemKind, string> = {
   premise: '∵ 前提（親を導く）',
   '+': '+ 裏付け（親を支えるが導かない）',
   '∋': '∋ 例示（子は親（概念）の一例）',
-  '•': '• その他（補足・説明など）',
   '-': '− 反証（子は親に反する。導かない）',
   '∖': '∖ 限定（子は親の例外。親は典型的に言える）',
+  '•': '• その他（補足・説明など）',
 }
 
 export function SentencePanel(props: {

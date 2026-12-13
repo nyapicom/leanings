@@ -29,7 +29,12 @@ sentence s_9e0bf4 "Leanings考え書き出し" • s_838839 • s_d53328 • s_5
 sentence s_3245e8 "真偽を自動で高速・低コストで判定できる分野は、AIによって加速する" + s_c0a522 + s_2299df + s_1ebe5f + s_8ed4cd + s_42551c + s_383acf • s_fef08b • s_bb8072
 sentence s_0d2e98 "AIにエディタ上で依頼するテスト" • s_e04f74
 sentence s_b91d75 "間違ったらすぐ謝って直せる人の方が偉いに決まってるのに、間違えを認めないことを一貫性だと勘違いしている人や組織がある" + s_eccd42 + s_6cb8e2
-sentence s_c88a40 "a"
+sentence s_c88a40 "abbbaaa" ⇐ s_32e410 + s_dd4213 ∋ s_6ad2d9 • s_653660 - s_94bb26
+sentence s_32e410 "1"
+sentence s_dd4213 "2"
+sentence s_6ad2d9 "3"
+sentence s_653660 "4"
+sentence s_94bb26 "5"
 sentence s_eccd42 "厳密さを重んじる科学ですら「間違えないこと」は要求していない" + s_0bb602 • s_9fb110
 sentence s_0bb602 "ごく一部の分野を除き、ほぼ何も言えなくなるので"
 sentence s_9fb110 "代わりに「反証可能なこと」を要求している"

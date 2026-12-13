@@ -295,7 +295,7 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
 }
 
 /**
- * ⌥1〜⌥4：対象の行（またいで選んでいれば選んだ行の一番上のものすべて）の親との関係を変える（ADR 0032）。
+ * ⌥1〜⌥6：対象の行（またいで選んでいれば選んだ行の一番上のものすべて）の親との関係を変える（ADR 0032・0050）。
  * 根の行は変えない
  */
 export function setRelation(editor: Editor, kind: 'premise' | ItemKind): boolean {
