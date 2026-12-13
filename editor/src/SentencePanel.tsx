@@ -88,11 +88,11 @@ export function SentencePanel(props: {
             backToEditor(e.target)
           }}
         />
-        主張する（⌘Enter）
+        主張する <kbd>⌘Enter</kbd>
       </label>
       {established.has(sel.id) && <div className="proved">確立している（定理）。主張しなくても ⊢ を緑で出す</div>}
       <div className="formal">
-        <div>形式化（Lean の項。名詞なら述語でよい）{sel.formal?.trim() ? ' ✓' : ''}</div>
+        <div className="sub" title="Lean の項。名詞なら述語でよい">形式化{sel.formal?.trim() ? ' ✓' : ''}</div>
         <textarea
           value={sel.formal ?? ''}
           placeholder="例：∀ x, 食器 x → 耐久財 x"
@@ -101,7 +101,7 @@ export function SentencePanel(props: {
         {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
       </div>
       <div className="formal">
-        <div>証明（Lean の項。文書の文を仮定 h_&lt;ID&gt; に置いて確かめ、使った文を前提の組にする）</div>
+        <div className="sub" title="Lean の項。文書の文を仮定 h_<ID> に置いて確かめ、使った文を前提の組にする">証明</div>
         {sel.formal?.trim() ? (
           <>
             <textarea
@@ -127,7 +127,7 @@ export function SentencePanel(props: {
       </div>
       {cur.parent && relValue && (
         <div className="froms">
-          <div>親「{label(cur.parent)}」との関係</div>
+          <div className="sub" title={`親：${label(cur.parent)}`}>親との関係</div>
           <select
             value={relValue}
             onChange={(e) => {
@@ -144,7 +144,7 @@ export function SentencePanel(props: {
         </div>
       )}
       <div className="froms">
-        <div>この文が出てくる場所</div>
+        <div className="sub">出てくる場所</div>
         {places.length === 0 && <div className="muted">根（ほかの文の子ではない）</div>}
         {places.map((pl, i) => (
           <button
@@ -160,7 +160,7 @@ export function SentencePanel(props: {
         ))}
       </div>
       <div className="froms">
-        <div>この文の前提（組ごとに、組の前提がすべて成り立てばこの文が成り立つ）</div>
+        <div className="sub" title="組ごとに、組の前提がすべて成り立てばこの文が成り立つ">前提</div>
         {sel.froms.map((g, gi) => {
           const key = proofKey(g)
           const st = groupStatus(g)
@@ -263,7 +263,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
   const roots = f.assumed.length + f.unformal.length + f.unproven.length
   return (
     <div className="froms foundation">
-      <div>この文が乗っているもの</div>
+      <div className="sub">この文が乗っているもの</div>
       {f.established ? (
         <div className="proved">確立している（条件なしで言える）</div>
       ) : roots === 0 && !f.settled.length ? (

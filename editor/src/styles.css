@@ -33,10 +33,11 @@
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font-family: -apple-system, "Hiragino Sans", sans-serif; font-size: 15px; }
 .app { display: flex; flex-direction: column; height: 100%; }
-header { display: flex; gap: 16px; align-items: baseline; padding: 8px 16px; border-bottom: 1px solid var(--line); }
-header .path { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-header .status { color: var(--muted); font-size: 12px; }
-header .clip { color: var(--derives); font-size: 12px; }
+/* 上の帯：狭くても1行。はみ出す分は省いて（…）見せ、全文は title に */
+header { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; min-width: 0; }
+header > * { flex: none; }
+header .spacer { flex: 1 1 0; min-width: 0; }
+header .status { flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .problem.warning { color: var(--derives); }
 button.place { text-align: left; cursor: pointer; font: inherit; color: inherit; }
 main { flex: 1; display: flex; min-height: 0; }
@@ -113,7 +114,12 @@ main { flex: 1; display: flex; min-height: 0; }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
 .lean-link::before { content: "[["; opacity: .4; }
 .lean-link::after { content: "]]"; opacity: .4; }
-aside { width: 320px; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 16px; overflow: auto; font-size: 13px; }
+aside { width: clamp(240px, 30vw, 340px); flex: none; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px; overflow: auto; font-size: 13px; }
+aside .sub { font-size: 12px; font-weight: 600; color: var(--muted); }
+aside .sub[title] { cursor: help; }
+aside label kbd { color: var(--muted); font: 11px -apple-system, sans-serif; }
+/* 出てくる場所などの文は長いので2行まで（全文はエディタで読める） */
+aside .from.place { text-align: left; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 aside h3 { font-size: 12px; color: var(--muted); margin: 16px 0 6px; }
 aside section:first-child h3 { margin-top: 0; }
 aside label { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
@@ -136,8 +142,9 @@ pre.lean { font-size: 11px; white-space: pre-wrap; background: var(--bg); border
 .suggest-item { padding: 4px 8px; border-radius: 4px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .suggest-item.active { background: color-mix(in srgb, var(--link) 18%, transparent); }
 .suggest-item.create { color: var(--muted); }
-header .ws { font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: inherit; cursor: pointer; }
-header .docs { font: inherit; font-size: 12px; max-width: 320px; }
+header .ws { font: inherit; font-size: 12px; line-height: 1.5; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: inherit; cursor: pointer; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+header .ws.icon { flex: none; padding: 0 6px; min-width: 24px; font-size: 14px; }
+header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex: 0 1 auto; min-width: 80px; }
 /* コマンドパレット（ADR 0022） */
 .palette-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 72px; background: rgba(0, 0, 0, 0.12); }
 .palette { width: min(600px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2); overflow: hidden; }
@@ -218,7 +225,7 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .command-source { margin: 6px 0 0; padding: 8px; background: var(--panel); border-radius: 4px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; cursor: text; user-select: text; max-height: 40vh; overflow: auto; }
 
 /* AI のコマンドの実行（ADR 0041）：上の印と、実行中の範囲の行 */
-header .job { font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--muted); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+header .job { flex: 0 1 auto; min-width: 48px; font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--muted); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 header .job.busy { color: var(--follows); border-color: var(--follows); }
 .editor li.running > p { background: linear-gradient(90deg, rgba(37, 99, 235, 0.14), rgba(37, 99, 235, 0.04)); background-size: 200% 100%; animation: running 1.6s ease-in-out infinite alternate; border-radius: 3px; }
 @keyframes running { from { background-position: 0 0; } to { background-position: 100% 0; } }

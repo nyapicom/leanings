@@ -224,7 +224,7 @@ export default function App() {
     const doc = await lean.current.getDoc()
     if (v !== version.current) return
     applyDoc(doc, diagsRef.current)
-    setStatus(`確かめ終わり（${Math.round(performance.now() - t0)} ms）`)
+    setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
   }, [applyDoc])
 
   // 文書が変わったら、画面を更新し、少し待って Lean に確かめさせる
@@ -336,7 +336,7 @@ export default function App() {
         setProblems([])
         setExtraErrors({})
         const t0 = performance.now()
-        setStatus('Lean で確かめ中…')
+        setStatus('確かめ中…')
         const v = ++version.current
         await lean.current.openDoc(p, text, v)
         await lean.current.waitDone(v)
@@ -344,7 +344,7 @@ export default function App() {
         if (path.current !== p) return
         store.load(outlineFromLean(text, doc), derivedOf(doc))
         applyDoc(doc, diagsRef.current)
-        setStatus(`開いた（${Math.round(performance.now() - t0)} ms）`)
+        setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(`エラー：${typeof e === 'string' ? e : JSON.stringify(e)}`)
       }
@@ -849,13 +849,13 @@ export default function App() {
         />
       )}
       <header>
-        <strong>Leanings</strong>
-        <button className="ws" onClick={chooseWorkspace} title={workspace}>
+        <button className="ws" onClick={chooseWorkspace} title={`ワークスペース：${workspace}（押すと切り替える）`}>
           {baseName(workspace) || 'ワークスペース'} ▾
         </button>
         <select
           className="docs"
           value={path.current}
+          title="文書（⌘P で探す）"
           onFocus={() => workspace && refreshDocs(workspace)}
           onChange={(e) => openDoc(e.target.value)}
         >
@@ -866,16 +866,10 @@ export default function App() {
             </option>
           ))}
         </select>
-        <button className="ws" onClick={newDoc}>
-          ＋ 新しい文書
+        <button className="ws icon" onClick={newDoc} title="新しい文書" aria-label="新しい文書">
+          ＋
         </button>
-        <span className="path" />
-        {store.clip && (
-          <span className="clip">
-            {store.clip.mode === 'move' ? '切り取り中' : '写し中'}：{label(store.clip.ids[0])}
-            {store.clip.ids.length > 1 ? ` ほか${store.clip.ids.length - 1}文` : ''}（⌘V で置く）
-          </span>
-        )}
+        <span className="spacer" />
         {jobs.map((j) => (
           <button
             key={j.id}
@@ -893,9 +887,11 @@ export default function App() {
             {!j.result.busy && j.result.edits?.length && !j.result.applied ? `：案 ${j.result.edits.length}` : ''}
           </button>
         ))}
-        <span className="status">{status}</span>
-        <button className="ws" onClick={() => openSettings()} title="設定（⌘,）">
-          設定
+        <span className="status" title={status}>
+          {status}
+        </span>
+        <button className="ws icon" onClick={() => openSettings()} title="設定（⌘,）" aria-label="設定">
+          ⚙
         </button>
       </header>
       <main>
