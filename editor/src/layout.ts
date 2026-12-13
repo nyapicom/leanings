@@ -145,6 +145,31 @@ export function equivClasses(o: Outline, derived?: Derived): Map<string, string[
 }
 
 /**
+ * 同値が証明済みの文（ADR 0053）：類の中の前提1つの組のうち証明済みのもの（done の鍵 `<結論>|<前提>`）だけで、
+ * 類がつながっている（互いにたどれる）。正しい（確立。ADR 0020）かとは別
+ */
+export function provedEquiv(classes: ReadonlyMap<string, string[]>, done: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>()
+  for (const cls of new Set(classes.values())) {
+    const reach = (fwd: boolean) => {
+      const seen = new Set([cls[0]])
+      const st = [cls[0]]
+      while (st.length) {
+        const v = st.pop()!
+        for (const w of cls)
+          if (!seen.has(w) && done.has(fwd ? `${w}|${proofKey([v])}` : `${v}|${proofKey([w])}`)) {
+            seen.add(w)
+            st.push(w)
+          }
+      }
+      return seen.size === cls.length
+    }
+    if (reach(true) && reach(false)) cls.forEach((id) => out.add(id))
+  }
+  return out
+}
+
+/**
  * hidden：切り取り中（⌘X）の文。親のなくなったものは根に出さず、その子孫も（ほかで出なければ）出さない
  * open：その場で展開する2回目以降の出現の鍵
  * shown：支え（∵・+）を出す出現の鍵。渡さなければ支えをすべて出す。渡せば、ほかの出現の支えは畳む（ADR 0035）。

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ancestry, equivClasses, layout, flatten, type Occ } from './layout.ts'
-import { emptySentence, type Outline, type Sentence } from './model.ts'
+import { ancestry, equivClasses, layout, flatten, provedEquiv, type Occ } from './layout.ts'
+import { emptySentence, establishedOf, type Outline, type Sentence } from './model.ts'
 import { addRel, detachEquiv, removeRel, setRels } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
@@ -92,6 +92,19 @@ test('同値類のどれかが • の子なら、類のほかの文を根にし
   const l = layout(o)
   assert.deepEqual(show(l.roots), ['見出し', '  •A', '    ⇔B', '    ⇔C'])
   assert.deepEqual(l.warnings, [])
+})
+
+test('同値が証明済み（ADR 0053）：証明済みの前提1つの組だけで類がつながる。確立とは別', () => {
+  const o = doc(s('1', { froms: [['2']] }), s('2', { froms: [['3']] }), s('3', { froms: [['1']] }), s('4'))
+  const cls = equivClasses(o)
+  assert.deepEqual([...provedEquiv(cls, new Set(['1|2', '2|3']))], [])
+  assert.deepEqual([...provedEquiv(cls, new Set(['1|2', '2|3', '3|1']))], ['1', '2', '3'])
+  // 証明済みでも、循環だけでは確立しない。外から1つが確立すれば、ほかも確立する
+  const proofs = (id: string, p: string) => ({ id, proofs: [{ premises: [p], done: true, derived: false }] })
+  const sents = [proofs('1', '2'), proofs('2', '3'), proofs('3', '1')]
+  assert.deepEqual([...establishedOf({ sentences: sents as never })], [])
+  const withBase = [...sents, { id: '4', proofs: [{ premises: [], done: true, derived: false }] }, proofs('3', '4')]
+  assert.deepEqual([...establishedOf({ sentences: withBase as never })].sort(), ['1', '2', '3', '4'])
 })
 
 test('同値類は証明が使った前提1つの組でも作る', () => {

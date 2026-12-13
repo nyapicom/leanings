@@ -4,6 +4,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
+import { provedEquiv } from '../layout.ts'
 import { pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
@@ -121,6 +122,7 @@ export const Status = Extension.create({
 /**
  * 証明の状態（ADR 0011・0020）。done：証明済みの組（`<結論>|<proofKey>`）、established：確立した文の ID。
  * 証明済みの組は括弧を緑に、前提に確立していない文があれば括弧を点線に（条件付き）。確立した文は ✓ を緑に。
+ * 同値が証明済みの類（ADR 0053）は ⇔ を緑に。
  */
 export type ProvedState = { done: string[]; established: string[] }
 export const provedKey = new PluginKey<ProvedState>('proved')
@@ -140,6 +142,7 @@ export const Proved = Extension.create({
             const st = provedKey.getState(state)
             const done = new Set(st?.done ?? [])
             const est = new Set(st?.established ?? [])
+            const equiv = provedEquiv(store.layout.equiv, done)
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
@@ -151,6 +154,7 @@ export const Proved = Extension.create({
                 if (!premises.every((p) => est.has(p))) cls.push('conditional')
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
+              if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
               if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
               return true
             })

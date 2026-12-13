@@ -72,6 +72,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
 .editor li[data-rel="⇔"]::before { content: "⇔"; }
+/* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
+.editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
 .editor li[data-typical="true"] > p::after { content: "典型的に"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* • その他：主張していれば ⊢、していなければ普通の点 */
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }

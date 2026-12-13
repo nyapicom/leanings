@@ -4,6 +4,8 @@ import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type O
 import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
+import { provedEquiv } from './layout.ts'
+import { provedGroups } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -163,7 +165,13 @@ export function SentencePanel(props: {
               {label(x)}
             </button>
           ))}
-          {cur.rel.kind === '⇔' && <div className="muted">⇔ の行の関係は変えられない。類を作っている前提の組（下）を直す。空の行の Backspace で類から外す</div>}
+          {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
+            <div className="proved">
+              同値は証明済み（⇔ が緑）。{established.has(sel.id) ? '類の文はどれも確立している' : 'どれが正しいかは別（どれかが確立すれば、ほかも確立する）'}
+            </div>
+          ) : (
+            <div className="muted">同値は書いただけ（類の中の前提の組に証明していないものがある）</div>
+          )}
         </div>
       )}
       <div className="froms">
