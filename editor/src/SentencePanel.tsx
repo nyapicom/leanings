@@ -72,7 +72,8 @@ export function SentencePanel(props: {
     return { err: extraErrors[`prove:${sel.id}`], done: !!p?.done, premises: p?.premises ?? [] }
   })()
 
-  const relValue = cur.rel.kind === 'root' ? null : cur.rel.kind
+  const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' ? null : cur.rel.kind
+  const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
   const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
 
   return (
@@ -143,6 +144,26 @@ export function SentencePanel(props: {
               </option>
             ))}
           </select>
+        </div>
+      )}
+      {equiv.length > 0 && (
+        <div className="froms">
+          <div className="sub" title="前提が1つだけの組でたどって、互いに導ける文。類の中の前提の組は本文の木に描かず、⇔ でまとめる">
+            同値（⇔）
+          </div>
+          {equiv.map((x) => (
+            <button
+              key={x}
+              className="from place"
+              onClick={() => {
+                store.jump({ id: x, offset: 0 })
+                editor.commands.focus()
+              }}
+            >
+              {label(x)}
+            </button>
+          ))}
+          {cur.rel.kind === '⇔' && <div className="muted">⇔ の行の関係は変えられない。類を作っている前提の組（下）を直す。空の行の Backspace で類から外す</div>}
         </div>
       )}
       <div className="froms">

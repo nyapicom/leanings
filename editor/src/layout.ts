@@ -9,9 +9,11 @@
 // - どの根からもたどれない文（関係が循環している）は根に出し、警告する。
 // - ∋・+ の親が子から（→ で）導かれるなら、論理的におかしいので警告する（同値類の中を含む）。
 // - focus を渡せば、その文だけを根にして、その下だけを作る（ズーム。ADR 0038）。
+// - 同値類（前提が1つだけの組でたどって互いに導ける文。ADR 0051）は、類の文の出現の下に ⇔ でほかの文をまとめる。
+//   類の中の1つだけの前提の組は、⇔ に含まれるので描かない。⇔ の行の下には ⇔ を出さない。
 import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
-export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind }
+export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' }
 
 export interface Occ {
   /** 出現を区別する鍵（根からの道） */
@@ -46,6 +48,8 @@ export interface Layout {
   warnings: string[]
   /** 文ごとの出現の鍵（表示の順。開いた出現の中の写しは数えない） */
   occurrences: Map<string, string[]>
+  /** 同値類（ADR 0051）。文の ID → 類の文 */
+  equiv: Map<string, string[]>
 }
 
 /** 支え（前提と裏付け）か（ADR 0035） */
@@ -85,6 +89,58 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived
   const d = derived?.get(s.id)
   if (d?.length && !s.froms.some((g) => sameGroup(g, d))) group(d, s.froms.length, true)
   for (const it of s.items) if (exists(it.id)) out.push({ id: it.id, rel: { kind: it.kind } })
+  return out
+}
+
+/**
+ * 同値類（ADR 0051）：前提が1つだけの組（書いた組と、証明が使った組）の → の強連結成分のうち、2つ以上の文を持つもの。
+ * 文の ID → 類の文（ファイルの順）
+ */
+export function equivClasses(o: Outline, derived?: Derived): Map<string, string[]> {
+  const ids = new Set(o.sentences.map((s) => s.id))
+  const up = new Map<string, Set<string>>() // P → X（X ⇐ P）
+  const add = (p: string, x: string) => {
+    if (ids.has(p) && p !== x) up.set(p, (up.get(p) ?? new Set()).add(x))
+  }
+  for (const s of o.sentences) for (const g of s.froms) if (g.length === 1) add(g[0], s.id)
+  for (const [x, ps] of derived ?? []) if (ids.has(x) && ps.length === 1) add(ps[0], x)
+  // 強連結成分（Tarjan）
+  let index = 0
+  const idx = new Map<string, number>()
+  const low = new Map<string, number>()
+  const stack: string[] = []
+  const on = new Set<string>()
+  const comps: string[][] = []
+  const visit = (v: string) => {
+    idx.set(v, index)
+    low.set(v, index)
+    index++
+    stack.push(v)
+    on.add(v)
+    for (const w of up.get(v) ?? []) {
+      if (!idx.has(w)) {
+        visit(w)
+        low.set(v, Math.min(low.get(v)!, low.get(w)!))
+      } else if (on.has(w)) low.set(v, Math.min(low.get(v)!, idx.get(w)!))
+    }
+    if (low.get(v) === idx.get(v)) {
+      const c: string[] = []
+      let w: string
+      do {
+        w = stack.pop()!
+        on.delete(w)
+        c.push(w)
+      } while (w !== v)
+      if (c.length > 1) comps.push(c)
+    }
+  }
+  for (const s of o.sentences) if (!idx.has(s.id)) visit(s.id)
+  const order = new Map(o.sentences.map((s, i) => [s.id, i]))
+  const out = new Map<string, string[]>()
+  for (const c of comps) {
+    c.sort((a, b) => order.get(a)! - order.get(b)!)
+    for (const id of c) out.set(id, c)
+  }
   return out
 }
 
@@ -162,12 +218,25 @@ export function layout(
   const zoom = !!focus && exists(focus)
   const rootIds: string[] = zoom ? [focus!] : []
   const usedComp = new Set<number>()
+  // 類のどれかが ∋・+・• の子なら、類はそこに出る（ほかの文を根にしない）
+  const itemComp = new Set([...itemChild].map((id) => comp.get(id)!))
   for (const s of zoom ? [] : o.sentences) {
-    if (!maximal(s.id) || itemChild.has(s.id)) continue
+    if (!maximal(s.id) || itemComp.has(comp.get(s.id)!)) continue
     const c = comp.get(s.id)!
     if (usedComp.has(c)) continue
     usedComp.add(c)
     rootIds.push(s.id)
+  }
+
+  // 子の一覧に同値類（ADR 0051）を当てる：類の中の1つだけの前提の組を除き、⇔ の行でない出現には類のほかの文を ⇔ で先頭に
+  const eq = equivClasses(o, derived)
+  const kidsOf = (id: string, rel: Rel): Child[] => {
+    const base = childrenOf(byId.get(id)!, exists, derived)
+    const cls = eq.get(id)
+    if (!cls) return base
+    const rest = base.filter((k) => !(k.rel.kind === 'premise' && k.gstart && k.gend && cls.includes(k.id)))
+    if (rel.kind === '⇔') return rest
+    return [...cls.filter((m) => m !== id).map((m): Child => ({ id: m, rel: { kind: '⇔' } })), ...rest]
   }
 
   const visited = new Set<string>()
@@ -182,7 +251,7 @@ export function layout(
   ): Occ => {
     const key = `${prefix}/${relKey(rel)}:${id}`
     if (!mirror) occurrences.set(id, [...(occurrences.get(id) ?? []), key])
-    const kids = childrenOf(byId.get(id)!, exists, derived)
+    const kids = kidsOf(id, rel)
     const first = !visited.has(id)
     visited.add(id)
     const opened = !first && kids.length > 0 && !!open?.has(key)
@@ -252,7 +321,7 @@ export function layout(
           }としてはおかしい`,
         )
     }
-  return { roots, warnings, occurrences }
+  return { roots, warnings, occurrences, equiv: eq }
 }
 
 /**

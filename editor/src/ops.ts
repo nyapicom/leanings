@@ -78,7 +78,8 @@ export function isReferenced(o: Outline, id: string): boolean {
 
 /** 親 parent から、関係 rel の子 child を外す（根なら何もしない） */
 export function removeRel(o: Outline, parent: string | null, rel: Rel, child: string): Outline {
-  if (!parent || rel.kind === 'root') return o
+  // ⇔（同値類。ADR 0051）は1つの関係ではない（類の中の前提の組をたどったもの）ので、ここでは外さない
+  if (!parent || rel.kind === 'root' || rel.kind === '⇔') return o
   return update(o, parent, (p) => {
     if (rel.kind === 'premise') {
       const g = p.froms[rel.group]
@@ -90,6 +91,14 @@ export function removeRel(o: Outline, parent: string | null, rel: Rel, child: st
       if (i >= 0) p.items.splice(i, 1)
     }
   })
+}
+
+/** 文 id を同値類（ADR 0051）から外す：id と類の文 members の間の、1つだけの前提の組を両向きとも外す */
+export function detachEquiv(o: Outline, id: string, members: string[]): Outline {
+  const drop = (x: string, ps: string[]) => (o: Outline) =>
+    update(o, x, (s) => void (s.froms = s.froms.filter((g) => !(g.length === 1 && ps.includes(g[0])))))
+  for (const m of members) if (m !== id) o = drop(m, [id])(o)
+  return drop(id, members)(o)
 }
 
 /**
@@ -104,6 +113,12 @@ export function addRel(
   anchor?: { id: string; after: boolean },
 ): Outline {
   if (!parent || rel.kind === 'root' || parent === child) return o
+  if (rel.kind === '⇔') {
+    // 同値（ADR 0051）：互いに前提1つの組を足す
+    const one = (x: string, p: string) => (o: Outline) =>
+      update(o, x, (s) => void (s.froms.some((g) => g.length === 1 && g[0] === p) || s.froms.push([p])))
+    return one(child, parent)(one(parent, child)(o))
+  }
   return update(o, parent, (p) => {
     if (rel.kind === 'premise') {
       if (rel.group >= p.froms.length) {
@@ -137,7 +152,8 @@ export function setRels(
   edges: { parent: string | null; rel: Rel; child: string }[],
   kind: 'premise' | ItemKind,
 ): Outline {
-  const todo = edges.filter((e) => e.parent && e.rel.kind !== 'root' && e.rel.kind !== kind)
+  // ⇔ の行（ADR 0051）は変えない（類を作っている前提の組を直す）
+  const todo = edges.filter((e) => e.parent && e.rel.kind !== 'root' && e.rel.kind !== '⇔' && e.rel.kind !== kind)
   // 外す・その場で変える：前提の組の番号がずれないよう、下から
   for (const e of [...todo].reverse()) {
     if (kind !== 'premise' && e.rel.kind !== 'premise') {

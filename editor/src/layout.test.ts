@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ancestry, layout, flatten, type Occ } from './layout.ts'
+import { ancestry, equivClasses, layout, flatten, type Occ } from './layout.ts'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { addRel, removeRel } from './ops.ts'
+import { addRel, detachEquiv, removeRel } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -37,15 +37,55 @@ test('骨格は → だけ：前提は結論の下、当てはめた結論は根
 
 test('同値類は1つの根にまとめる', () => {
   const o = doc(s('A', { froms: [['C']] }), s('B', { froms: [['A']] }), s('C', { froms: [['B']] }), s('D', { froms: [['A']] }))
-  // A→B→C→A は同値。D は A から導かれるので根。同値類は D の下に出る
+  // A→B→C→A は同値。D は A から導かれるので根。同値類は D の下に出て、A の下に ⇔ でまとめる（ADR 0051）
   const l = layout(o)
-  assert.deepEqual(show(l.roots), ['D', '  ∵A', '    ∵C', '      ∵B', '        ∵A…'])
+  assert.deepEqual(show(l.roots), ['D', '  ∵A', '    ⇔B', '    ⇔C'])
   assert.deepEqual(l.warnings, [])
 })
 
 test('同値類だけなら、ファイルで最初の文を根にする', () => {
   const o = doc(s('A', { froms: [['B']] }), s('B', { froms: [['A']] }))
-  assert.deepEqual(show(layout(o).roots), ['A', '  ∵B', '    ∵A…'])
+  assert.deepEqual(show(layout(o).roots), ['A', '  ⇔B'])
+})
+
+test('同値類（ADR 0051）：前提1つの組だけで作り、類の外の子は各自の下に出す', () => {
+  // A ⇐ B、B ⇐ A は同値。B のほかの前提 P と、2つの組 C ⇐ A X（A と C は同値ではない）
+  const o = doc(
+    s('A', { froms: [['B']], items: [{ kind: '∋', id: 'E' }] }),
+    s('B', { froms: [['A'], ['P']] }),
+    s('C', { froms: [['A', 'X']] }),
+    s('A2', { froms: [['A']] }),
+    s('P'),
+    s('X'),
+    s('E'),
+  )
+  assert.deepEqual(show(layout(o).roots), ['C', '  ∵A', '    ⇔B', '      ∵P', '    ∋E', '  ∵X', 'A2', '  ∵A…'])
+  // 2回目以降の出現を開くと、⇔ も出す
+  const l = layout(o, undefined, new Set(['/root:A2/∵0:A']))
+  assert.deepEqual(show(l.roots).slice(6), ['A2', '  ∵A', '    ⇔B…', '    ∋E'])
+})
+
+test('同値類：⇔ を足すと互いに前提1つの組、空の行の Backspace で外す', () => {
+  let o = doc(s('A'), s('B'))
+  o = addRel(o, 'A', { kind: '⇔' }, 'B')
+  assert.deepEqual(o.sentences.map((x) => x.froms), [[['B']], [['A']]])
+  assert.deepEqual(show(layout(o).roots), ['A', '  ⇔B'])
+  assert.equal(removeRel(o, 'A', { kind: '⇔' }, 'B'), o)
+  o = detachEquiv(o, 'B', ['A', 'B'])
+  assert.deepEqual(o.sentences.map((x) => x.froms), [[], []])
+})
+
+test('同値類のどれかが • の子なら、類のほかの文を根にしない', () => {
+  const o = doc(s('見出し', { items: [{ kind: '•', id: 'A' }] }), s('A', { froms: [['C']] }), s('B', { froms: [['A']] }), s('C', { froms: [['B']] }))
+  const l = layout(o)
+  assert.deepEqual(show(l.roots), ['見出し', '  •A', '    ⇔B', '    ⇔C'])
+  assert.deepEqual(l.warnings, [])
+})
+
+test('同値類は証明が使った前提1つの組でも作る', () => {
+  const o = doc(s('A', { froms: [['B']] }), s('B'))
+  assert.deepEqual(show(layout(o, undefined, undefined, new Map([['B', ['A']]])).roots), ['A', '  ⇔B'])
+  assert.deepEqual([...equivClasses(o, new Map([['B', ['A']]])).keys()], ['A', 'B'])
 })
 
 test('∋ の親が子から導かれるなら警告し、たどれない文は根に出す', () => {
@@ -113,12 +153,13 @@ test('2回目以降の出現は、open に鍵があればその場で1段開く�
 })
 
 test('開いた出現の中の2回目以降の出現は、さらに開くまで畳む（循環しても止まる）', () => {
-  const o = doc(s('A', { froms: [['B']] }), s('B', { froms: [['A']] }))
+  // 2つの組の循環（同値類ではない。ADR 0051）
+  const o = doc(s('A', { froms: [['B', 'X']] }), s('B', { froms: [['A', 'X']] }), s('X'))
   const k1 = '/root:A/∵0:B/∵0:A'
   const l = layout(o, undefined, new Set([k1]))
-  assert.deepEqual(show(l.roots), ['A', '  ∵B', '    ∵A', '      ∵B…'])
+  assert.deepEqual(show(l.roots), ['A', '  ∵B', '    ∵A', '      ∵B…', '      ∵X', '    ∵X', '  ∵X'])
   const l2 = layout(o, undefined, new Set([k1, k1 + '/∵0:B']))
-  assert.deepEqual(show(l2.roots), ['A', '  ∵B', '    ∵A', '      ∵B', '        ∵A…'])
+  assert.deepEqual(show(l2.roots).slice(0, 5), ['A', '  ∵B', '    ∵A', '      ∵B', '        ∵A…'])
 })
 
 test('証明が使った前提（ADR 0019）は組として出す。書いた組と同じなら足さない', () => {

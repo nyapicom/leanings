@@ -26,7 +26,7 @@ export const SentenceItem = ListItem.extend({
       key: dataAttr('key'),
       id: dataAttr('id'),
       parent: dataAttr('parent'),
-      /** root・premise・∋・+・• */
+      /** root・premise・∋・+・-・∖・•・⇔ */
       rel: dataAttr('rel', 'root'),
       group: dataAttr('group'),
       gstart: dataAttr('gstart', false),
@@ -86,6 +86,6 @@ export const LeanLink = Node.create({
 export function relOf(attrs: Record<string, unknown>): Rel {
   const r = attrs.rel as string
   if (r === 'premise') return { kind: 'premise', group: Number(attrs.group ?? 0) }
-  if (r === '∋' || r === '+' || r === '-' || r === '∖' || r === '•') return { kind: r }
+  if (r === '∋' || r === '+' || r === '-' || r === '∖' || r === '•' || r === '⇔') return { kind: r }
   return { kind: 'root' }
 }

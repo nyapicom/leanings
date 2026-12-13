@@ -4,7 +4,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { emptySentence, newId, type ItemKind } from '../model.ts'
 import { childrenOf, isSupport, relKey, type Rel } from '../layout.ts'
-import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
+import { addRel, addSentence, deleteSentence, detachEquiv, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
@@ -28,13 +28,18 @@ function depthOf(editor: Editor, r: Row): number {
   return d
 }
 
-/** 子を展開している出現の、最初の子の項目 */
-function firstChildRow(node: PMNode): PMNode | null {
-  let first: PMNode | null = null
+/** 子を展開している出現の、子の項目 */
+function childRows(node: PMNode): PMNode[] {
+  const out: PMNode[] = []
   node.forEach((n) => {
-    if (!first && n.type.name === 'bulletList') first = n.firstChild
+    if (n.type.name === 'bulletList') n.forEach((c) => void out.push(c))
   })
-  return first
+  return out
+}
+
+/** 最初の子の項目。⇔ の行（同値類。ADR 0051）は飛ばす（新しい文を同値にはしない） */
+function firstChildRow(node: PMNode): PMNode | null {
+  return childRows(node).find((n) => n.attrs.rel !== '⇔') ?? null
 }
 
 /** 表示の上で1つ前・後の項目 */
@@ -69,6 +74,10 @@ export function enter(editor: Editor): boolean {
   if (first) {
     // 子を展開している文：最初の子として（最初の子と同じ関係で）
     o = addRel(o, c.id, relOf(first.attrs), s.id, { id: first.attrs.id, after: false })
+    store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
+  } else if (!c.node.attrs.collapsed && childRows(c.node).length) {
+    // 子が ⇔ の行だけ：その他の子として
+    o = addRel(o, c.id, { kind: '•' }, s.id)
     store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
   } else {
     o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: true })
@@ -137,7 +146,9 @@ export function backspace(editor: Editor): boolean {
   const next = neighbor(editor, c, 1)
   const occs = store.layout.occurrences.get(c.id)?.length ?? 0
   let o = removeRel(store.outline, c.parent, c.rel, c.id)
-  const leaf = !s.froms.length && !s.items.length
+  // 空の ⇔ の行（ADR 0051）：類の文との1つだけの前提の組を外す
+  if (c.rel.kind === '⇔' && s.text === '') o = detachEquiv(o, c.id, store.layout.equiv.get(c.id) ?? [])
+  const leaf = !get(o, c.id)!.froms.length && !s.items.length
   if (s.text === '') {
     if (!prev && !next) return true // 最後の1文は残す
     // 空の文：この出現（関係）を消す。どこからも参照されず子もなければ、文ごと消す
@@ -179,7 +190,8 @@ export function deleteRows(editor: Editor): boolean {
 
 export function indent(editor: Editor): boolean {
   pullTexts(editor)
-  const ts = targets(editor)
+  // ⇔ の行（ADR 0051）は動かさない（類を作っている前提の組を直す）
+  const ts = targets(editor).filter((r) => r.node.attrs.rel !== '⇔')
   // 選んでいない前の兄弟の • の子にする（なければその行はそのまま）
   const chosen = new Set(ts.map((r) => r.node.attrs.key as string))
   const moved = new Map<string, string | null>()
@@ -205,7 +217,7 @@ export function indent(editor: Editor): boolean {
 export function outdent(editor: Editor): boolean {
   pullTexts(editor)
   // ズームの根の直下の行は外さない（根にすると、ズームの外に出て見えなくなる。ADR 0038）
-  const ts = targets(editor).filter((r) => parentOf(r) && !(store.focus && parentOf(r) === store.focus && depthOf(editor, r) === 1))
+  const ts = targets(editor).filter((r) => r.node.attrs.rel !== '⇔' && parentOf(r) && !(store.focus && parentOf(r) === store.focus && depthOf(editor, r) === 1))
   if (!ts.length) return true
   // 親から外し、祖父の • の子にする（親の後ろ。根なら親の後ろの根）。同じ親から出る行は並びを保つ
   const moved = new Map<string, string | null>()
@@ -253,6 +265,8 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
   const nid = n.attrs.id as string
   const nRel = relOf(n.attrs)
   const rels = ts.map((r) => relOf(r.node.attrs))
+  // ⇔ の行（ADR 0051）は類の順（ファイルの順）に並ぶので、入れ替えない
+  if (nRel.kind === '⇔' || rels.some((r) => r.kind === '⇔')) return true
   const ids = ts.map(idOf)
   const parent = parentOf(ts[0])
   const last = ids[ids.length - 1]
