@@ -112,6 +112,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       claimed: s.claimed,
       unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
+      typical: s.items.some((it) => it.kind === '∖'),
     },
     content: [
       { type: 'paragraph', content: s.text ? inlineFromText(o, s.text) : [] },

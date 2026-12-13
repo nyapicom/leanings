@@ -13,6 +13,7 @@ const relLabels: Record<'premise' | ItemKind, string> = {
   '∋': '∋ 例示（子は親（概念）の一例）',
   '•': '• その他（補足・説明など）',
   '-': '− 反証（子は親に反する。導かない）',
+  '∖': '∖ 限定（子は親の例外。親は典型的に言える）',
 }
 
 export function SentencePanel(props: {
@@ -263,9 +264,11 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
       </>
     )
   const roots = f.assumed.length + f.unformal.length + f.unproven.length
+  const exceptions = (o.sentences.find((s) => s.id === id)?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || '（空の文）')
   return (
     <div className="froms foundation">
       <div className="sub">この文が乗っているもの</div>
+      {exceptions.length > 0 && <div className="qualified">例外なくではなく、典型的に言える（例外：{exceptions.join('、')}）</div>}
       {f.established ? (
         <div className="proved">確立している（条件なしで言える）</div>
       ) : roots === 0 && !f.settled.length ? (
@@ -277,6 +280,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
           {list('根拠のない前提（未形式化）', f.unformal)}
           {list('確かめていない導き（⇐ を引き受けている）', f.unproven.filter((x) => x !== id))}
           {list('確立している土台', f.settled, 'proved')}
+          {list('例外のある前提（典型的にしか言えない。例外に当たれば上も言えない）', f.typical, 'qualified')}
           {f.alternatives && <div className="muted">組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない</div>}
         </>
       )}

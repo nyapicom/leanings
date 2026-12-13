@@ -721,6 +721,7 @@ export default function App() {
         ['∋', '例示', '⌥3'],
         ['•', 'その他', '⌥4'],
         ['-', '反証', '⌥5'],
+        ['∖', '限定', '⌥6'],
       ] as const
     ).map(([kind, name, keys]) => ({
       id: `sentence.rel.${kind}`,

@@ -277,3 +277,14 @@ test('反証（ADR 0046）：`-` と `−` を読む', () => {
     ],
   })
 })
+
+test('限定（ADR 0049）：`∖` と `\\` を読む', () => {
+  assert.deepEqual(parseRelations('⊢ ∖ s_a \\ s_b'), {
+    claimed: true,
+    froms: [],
+    items: [
+      { kind: '∖', id: 's_a' },
+      { kind: '∖', id: 's_b' },
+    ],
+  })
+})

@@ -30,7 +30,7 @@ structure ExtraJson where
   range : Lsp.Range
   deriving ToJson, FromJson
 
-/-- 前提以外の子（`∋`・`+`・`-`・`•`） -/
+/-- 前提以外の子（`∋`・`+`・`-`・`∖`・`•`） -/
 structure ItemJson where
   kind : String
   id   : String
@@ -49,7 +49,7 @@ structure SentenceJson where
   deriving ToJson, FromJson
 
 /-- 文の間の矢印。`kind` は `follows`（文に書いた「⇐」）・`proof`（ユーザーが書いた定理）・
-`supports`（裏付け `+`。導かない）・`refutes`（反証 `-`。導かない） -/
+`supports`（裏付け `+`。導かない）・`refutes`（反証 `-`。導かない）・`qualifies`（限定 `∖`。ADR 0049） -/
 structure ArrowJson where
   src  : String
   dst  : String
@@ -106,6 +106,8 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
         arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "supports" }
       if k == "-" && ids.contains c then
         arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "refutes" }
+      if k == "∖" && ids.contains c then
+        arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "qualifies" }
   -- ユーザーが書いた定理：前提と結論が文の定数なら矢印にする
   for (n, ci) in env.constants.map₂.toList do
     if let .thmInfo _ := ci then

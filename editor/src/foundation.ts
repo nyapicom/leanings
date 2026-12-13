@@ -14,6 +14,8 @@ export interface Foundation {
   unproven: string[]
   /** たどった先で確立していた文（ここで止まる） */
   settled: string[]
+  /** たどった前提のうち、限定（∖）を持つ文（典型的にしか言えない。例外に当たると上も言えない。ADR 0049） */
+  typical: string[]
   /** たどった文のどこかに組が複数ある（どれか1つの組が成り立てばよいので、すべてが要るとは限らない） */
   alternatives: boolean
 }
@@ -30,7 +32,7 @@ export function foundation(
   doneGroups: (id: string) => string[][],
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
-  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], alternatives: false }
+  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], alternatives: false }
   if (out.established) return out
   const seen = new Set([id])
   const queue = [id]
@@ -38,6 +40,7 @@ export function foundation(
     const cur = queue.shift()!
     const s = byId.get(cur)
     if (!s) continue
+    if (cur !== id && s.items.some((i) => i.kind === '∖')) out.typical.push(cur)
     if (cur !== id && established.has(cur)) {
       out.settled.push(cur)
       continue

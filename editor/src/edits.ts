@@ -52,9 +52,9 @@ function unescapeLean(s: string): string {
   return s.replace(/\\(.)/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
 }
 
-const relSyms = ['⊢', '⇐', '∋', '+', '-', '−', '•']
+const relSyms = ['⊢', '⇐', '∋', '+', '-', '−', '∖', '\\', '•']
 
-/** 本文の後ろの関係（`⊢`・`⇐ …`・`∋ ID`・`+ ID`・`- ID`・`• ID`）を読む。読めなければ null。反証は `−`（U+2212）も `-` と読む */
+/** 本文の後ろの関係（`⊢`・`⇐ …`・`∋ ID`・`+ ID`・`- ID`・`∖ ID`・`• ID`）を読む。読めなければ null。反証は `−`（U+2212）も `-` と、限定は `\` も `∖` と読む */
 export function parseRelations(rest: string): { claimed: boolean; froms: string[][]; items: Item[] } | null {
   const toks = rest.replace(/--.*$/gm, '').split(/\s+/).filter(Boolean)
   const out = { claimed: false, froms: [] as string[][], items: [] as Item[] }
@@ -67,8 +67,8 @@ export function parseRelations(rest: string): { claimed: boolean; froms: string[
       const g: string[] = []
       for (i++; i < toks.length && !relSyms.includes(toks[i]); ) g.push(toks[i++])
       if (g.length) out.froms.push(g)
-    } else if ((t === '∋' || t === '+' || t === '-' || t === '−' || t === '•') && toks[i + 1] && !relSyms.includes(toks[i + 1])) {
-      out.items.push({ kind: (t === '−' ? '-' : t) as ItemKind, id: toks[i + 1] })
+    } else if ((t === '∋' || t === '+' || t === '-' || t === '−' || t === '∖' || t === '\\' || t === '•') && toks[i + 1] && !relSyms.includes(toks[i + 1])) {
+      out.items.push({ kind: (t === '−' ? '-' : t === '\\' ? '∖' : t) as ItemKind, id: toks[i + 1] })
       i += 2
     } else return null
   }

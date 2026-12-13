@@ -11,6 +11,7 @@
   --link: #7c3aed;
   --unsupported: #ea580c;
   --refutes: #be123c;
+  --qualifies: #0f766e;
   --selected: rgba(37, 99, 235, 0.08);
   color-scheme: light dark;
 }
@@ -28,6 +29,7 @@
     --link: #c4b5fd;
     --unsupported: #fb923c;
     --refutes: #fb7185;
+    --qualifies: #2dd4bf;
     --selected: rgba(96, 165, 250, 0.12);
   }
 }
@@ -54,8 +56,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
 /* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
 .editor li { position: relative; }
-.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"] { list-style: none; }
-.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before {
+.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"] { list-style: none; }
+.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before {
   /* 数学記号は欧文の基準線に乗るので、和文の行の中心より下に見える。0.2em 上げる */
   position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
@@ -66,6 +68,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∋"]::before { content: "∋"; color: var(--derives); }
 /* − 反証（ADR 0046）：親に反する。支えとも派生とも違うので赤系 */
 .editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
+/* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */
+.editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
+.editor li[data-typical="true"] > p::after { content: "典型的に"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* • その他：主張していれば ⊢、していなければ普通の点 */
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
@@ -245,3 +250,5 @@ header .job.busy { color: var(--follows); border-color: var(--follows); }
 aside .from.hl-fallen { border-left: 3px solid var(--refutes); }
 aside .from.hl-shaken { border-left: 3px solid var(--unsupported); }
 aside .from.hl-less { border-left: 3px solid var(--muted); }
+/* 限定（ADR 0049） */
+aside .qualified { color: var(--qualifies); }

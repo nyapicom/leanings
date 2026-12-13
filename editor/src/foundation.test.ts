@@ -19,7 +19,7 @@ const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
   const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
-  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], alternatives: true })
+  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], alternatives: true })
   assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
   // 証明が使った前提（書いていない組）もたどる。循環しても止まる
   const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
@@ -46,4 +46,20 @@ test('dependents：すべての組に崩れた文があれば倒れる。別の�
   // s_h は証明が s_c を使った（書いていない組）
   assert.deepEqual(dependents(d, 's_a', new Map([['s_h', ['s_c']]])), { fallen: ['s_c', 's_e', 's_h'], shaken: ['s_f'], lessSupport: ['s_g'] })
   assert.deepEqual(dependents(d, 's_g', new Map()), { fallen: [], shaken: [], lessSupport: [] })
+})
+
+test('foundation：限定（∖）を持つ前提を挙げる（ADR 0049）', () => {
+  const q: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_c', 'ピーちゃんは飛ぶ'), froms: [['s_a', 's_b']] },
+      { ...emptySentence('s_a', '鳥は飛ぶ'), items: [{ kind: '∖', id: 's_p' }] },
+      emptySentence('s_b', 'ピーちゃんは鳥'),
+      emptySentence('s_p', 'ペンギン'),
+    ],
+  }
+  const f = foundation(q, 's_c', new Map(), new Set(), () => [])
+  assert.deepEqual(f.typical, ['s_a'])
+  assert.deepEqual(f.unformal, ['s_a', 's_b'])
 })
