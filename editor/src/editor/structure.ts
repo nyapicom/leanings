@@ -4,7 +4,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { emptySentence, newId, type ItemKind } from '../model.ts'
 import { childrenOf, isSupport, relKey, type Rel } from '../layout.ts'
-import { addRel, addSentence, deleteSentence, detachEquiv, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
+import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
@@ -146,8 +146,6 @@ export function backspace(editor: Editor): boolean {
   const next = neighbor(editor, c, 1)
   const occs = store.layout.occurrences.get(c.id)?.length ?? 0
   let o = removeRel(store.outline, c.parent, c.rel, c.id)
-  // 空の ⇔ の行（ADR 0051）：類の文との1つだけの前提の組を外す
-  if (c.rel.kind === '⇔' && s.text === '') o = detachEquiv(o, c.id, store.layout.equiv.get(c.id) ?? [])
   const leaf = !get(o, c.id)!.froms.length && !s.items.length
   if (s.text === '') {
     if (!prev && !next) return true // 最後の1文は残す
@@ -190,8 +188,7 @@ export function deleteRows(editor: Editor): boolean {
 
 export function indent(editor: Editor): boolean {
   pullTexts(editor)
-  // ⇔ の行（ADR 0051）は動かさない（類を作っている前提の組を直す）
-  const ts = targets(editor).filter((r) => r.node.attrs.rel !== '⇔')
+  const ts = targets(editor)
   // 選んでいない前の兄弟の • の子にする（なければその行はそのまま）
   const chosen = new Set(ts.map((r) => r.node.attrs.key as string))
   const moved = new Map<string, string | null>()
@@ -217,7 +214,7 @@ export function indent(editor: Editor): boolean {
 export function outdent(editor: Editor): boolean {
   pullTexts(editor)
   // ズームの根の直下の行は外さない（根にすると、ズームの外に出て見えなくなる。ADR 0038）
-  const ts = targets(editor).filter((r) => r.node.attrs.rel !== '⇔' && parentOf(r) && !(store.focus && parentOf(r) === store.focus && depthOf(editor, r) === 1))
+  const ts = targets(editor).filter((r) => parentOf(r) && !(store.focus && parentOf(r) === store.focus && depthOf(editor, r) === 1))
   if (!ts.length) return true
   // 親から外し、祖父の • の子にする（親の後ろ。根なら親の後ろの根）。同じ親から出る行は並びを保つ
   const moved = new Map<string, string | null>()

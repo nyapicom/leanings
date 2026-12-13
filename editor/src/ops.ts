@@ -1,7 +1,7 @@
 // 文書（Outline）を変える操作。どれも新しい Outline を返す（元は変えない）。
 // エディタの構造の操作（Enter・Tab・貼り付けなど）は、すべてここの関係の変更になる（ADR 0010）。
 import { groupsRemove, type ItemKind, type Outline, type Sentence } from './model.ts'
-import type { Rel } from './layout.ts'
+import { equivClasses, type Rel } from './layout.ts'
 
 export function clone(o: Outline): Outline {
   return {
@@ -78,8 +78,9 @@ export function isReferenced(o: Outline, id: string): boolean {
 
 /** 親 parent から、関係 rel の子 child を外す（根なら何もしない） */
 export function removeRel(o: Outline, parent: string | null, rel: Rel, child: string): Outline {
-  // ⇔（同値類。ADR 0051）は1つの関係ではない（類の中の前提の組をたどったもの）ので、ここでは外さない
-  if (!parent || rel.kind === 'root' || rel.kind === '⇔') return o
+  if (!parent || rel.kind === 'root') return o
+  // ⇔（同値類）：子を類から外す（類の文との1つだけの前提の組を両向きとも外す。ADR 0052）
+  if (rel.kind === '⇔') return detachEquiv(o, child, equivClasses(o).get(child) ?? [])
   return update(o, parent, (p) => {
     if (rel.kind === 'premise') {
       const g = p.froms[rel.group]
@@ -152,11 +153,11 @@ export function setRels(
   edges: { parent: string | null; rel: Rel; child: string }[],
   kind: 'premise' | ItemKind,
 ): Outline {
-  // ⇔ の行（ADR 0051）は変えない（類を作っている前提の組を直す）
-  const todo = edges.filter((e) => e.parent && e.rel.kind !== 'root' && e.rel.kind !== '⇔' && e.rel.kind !== kind)
+  const todo = edges.filter((e) => e.parent && e.rel.kind !== 'root' && e.rel.kind !== kind)
   // 外す・その場で変える：前提の組の番号がずれないよう、下から
   for (const e of [...todo].reverse()) {
-    if (kind !== 'premise' && e.rel.kind !== 'premise') {
+    // ⇔ の行は類から外してから、親との関係を足す（ADR 0052）
+    if (kind !== 'premise' && e.rel.kind !== 'premise' && e.rel.kind !== '⇔') {
       o = update(o, e.parent!, (p) => {
         const i = p.items.findIndex((it) => it.kind === e.rel.kind && it.id === e.child)
         if (i < 0) return
@@ -171,7 +172,7 @@ export function setRels(
       const p = get(o, e.parent!)
       if (!p) continue
       o = addRel(o, e.parent, { kind: 'premise', group: Math.max(p.froms.length - 1, 0) }, e.child)
-    } else if (e.rel.kind === 'premise') o = addRel(o, e.parent, { kind }, e.child)
+    } else if (e.rel.kind === 'premise' || e.rel.kind === '⇔') o = addRel(o, e.parent, { kind }, e.child)
   }
   return o
 }

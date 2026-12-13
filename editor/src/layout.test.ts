@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ancestry, equivClasses, layout, flatten, type Occ } from './layout.ts'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { addRel, detachEquiv, removeRel } from './ops.ts'
+import { addRel, detachEquiv, removeRel, setRels } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -70,9 +70,21 @@ test('同値類：⇔ を足すと互いに前提1つの組、空の行の Backs
   o = addRel(o, 'A', { kind: '⇔' }, 'B')
   assert.deepEqual(o.sentences.map((x) => x.froms), [[['B']], [['A']]])
   assert.deepEqual(show(layout(o).roots), ['A', '  ⇔B'])
-  assert.equal(removeRel(o, 'A', { kind: '⇔' }, 'B'), o)
-  o = detachEquiv(o, 'B', ['A', 'B'])
-  assert.deepEqual(o.sentences.map((x) => x.froms), [[], []])
+  assert.deepEqual(detachEquiv(o, 'B', ['A', 'B']).sentences.map((x) => x.froms), [[], []])
+  // ⇔ の関係を外すと類から外れる（ADR 0052）
+  assert.deepEqual(removeRel(o, 'A', { kind: '⇔' }, 'B').sentences.map((x) => x.froms), [[], []])
+})
+
+test('同値類：Enter で足した ⇔ の文を Tab で前の ⇔ の文の子にできる（ADR 0052）', () => {
+  // 1 ⇐ 2、2 ⇐ 3、3 ⇐ 1。2 の ⇔ の行で Enter → 新しい文 N は 1 と同値。Tab で 2 の • の子へ
+  let o = doc(s('1', { froms: [['2']] }), s('2', { froms: [['3']] }), s('3', { froms: [['1']] }), s('N'))
+  o = addRel(o, '1', { kind: '⇔' }, 'N')
+  assert.deepEqual(show(layout(o).roots), ['1', '  ⇔2', '  ⇔3', '  ⇔N'])
+  o = addRel(removeRel(o, '1', { kind: '⇔' }, 'N'), '2', { kind: '•' }, 'N')
+  assert.deepEqual(show(layout(o).roots), ['1', '  ⇔2', '    •N', '  ⇔3'])
+  // ⌥ で関係を変える：⇔ の 3 を 1 の裏付けに（類から外れ、2 ⇐ 3 も外れる）
+  o = setRels(o, [{ parent: '1', rel: { kind: '⇔' }, child: '3' }], '+')
+  assert.deepEqual(show(layout(o).roots), ['1', '  ∵2', '    •N', '  +3'])
 })
 
 test('同値類のどれかが • の子なら、類のほかの文を根にしない', () => {
