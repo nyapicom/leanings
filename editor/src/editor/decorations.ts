@@ -261,3 +261,35 @@ export const Running = Extension.create({
     ]
   },
 })
+
+/** 行に一時的に付ける印（文の ID → クラス）。右の欄の「この文を土台にしているもの」にカーソルを乗せたとき（ADR 0048） */
+export const highlightKey = new PluginKey<Record<string, string>>('highlight')
+
+export const Highlight = Extension.create({
+  name: 'highlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<Record<string, string>>({
+        key: highlightKey,
+        state: {
+          init: () => ({}),
+          apply: (tr, v) => tr.getMeta(highlightKey) ?? v,
+        },
+        props: {
+          decorations(state) {
+            const marks = highlightKey.getState(state) ?? {}
+            if (!Object.keys(marks).length) return DecorationSet.empty
+            const decos: Decoration[] = []
+            state.doc.descendants((n, pos) => {
+              if (n.type.name !== 'listItem') return true
+              const cls = marks[n.attrs.id as string]
+              if (cls) decos.push(Decoration.node(pos + 1, pos + 1 + n.firstChild!.nodeSize, { class: cls }))
+              return true
+            })
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})

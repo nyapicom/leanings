@@ -1,4 +1,4 @@
-// この文は何に乗っているか（ADR 0045）：前提の組（書いた組と、証明が使った組）をたどり、
+// この文は何に乗っているか（ADR 0045）と、何がこの文に乗っているか（ADR 0048）。ADR 0045 は前提の組（書いた組と、証明が使った組）をたどり、
 // 確立していない土台を分けて示す。表示の層だけ（正本に書かない）。
 import type { Outline } from './model.ts'
 import type { Derived } from './layout.ts'
@@ -64,4 +64,46 @@ export function foundation(
 
 function same(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x))
+}
+
+export interface Dependents {
+  /** この文が崩れると、どの組も成り立たなくなる文（崩れが伝わる順。⊢ の主張を含む） */
+  fallen: string[]
+  /** 崩れた文を前提に含む組はあるが、別の組で残る文 */
+  shaken: string[]
+  /** 崩れた文を裏付け（+）に持つ文（裏付けは導かないので、崩れはそこで止まる） */
+  lessSupport: string[]
+}
+
+/**
+ * この文が崩れたら何が倒れるか（ADR 0048。ADR 0045 の逆向き）。前提の組（書いた組と、証明が使った組）を
+ * 逆にたどり、すべての組に崩れた文を含む文を「倒れる」とする。表示の層だけ
+ */
+export function dependents(o: Outline, id: string, derived: Derived): Dependents {
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const groupsOf = new Map<string, string[][]>()
+  for (const s of o.sentences) {
+    const used = derived.get(s.id)
+    const gs = [...s.froms, ...(used && used.length && !s.froms.some((g) => same(g, used)) ? [used] : [])]
+      .map((g) => g.filter((x) => byId.has(x) && x !== s.id))
+      .filter((g) => g.length)
+    if (gs.length) groupsOf.set(s.id, gs)
+  }
+  const down = new Set([id])
+  const fallen: string[] = []
+  // 1回りで新しく倒れた文を足す。前の回りで倒れた文から近い順になる
+  for (let changed = true; changed; ) {
+    changed = false
+    const round: string[] = []
+    for (const [x, gs] of groupsOf)
+      if (!down.has(x) && gs.every((g) => g.some((p) => down.has(p)))) round.push(x)
+    for (const x of round) {
+      down.add(x)
+      fallen.push(x)
+      changed = true
+    }
+  }
+  const shaken = [...groupsOf].filter(([x, gs]) => !down.has(x) && gs.some((g) => g.some((p) => down.has(p)))).map(([x]) => x)
+  const lessSupport = o.sentences.filter((s) => !down.has(s.id) && s.items.some((i) => i.kind === '+' && down.has(i.id))).map((s) => s.id)
+  return { fallen, shaken, lessSupport }
 }

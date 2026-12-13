@@ -8,7 +8,7 @@
 // - decorations.ts：行に重ねる印（開く・畳む、エラー、証明の状態）。suggest.ts：`[[` の候補
 import StarterKit from '@tiptap/starter-kit'
 import { Doc, LeanLink, SentenceItem } from './schema.ts'
-import { FoldMarks, Proved, Running, Status } from './decorations.ts'
+import { FoldMarks, Highlight, Proved, Running, Status } from './decorations.ts'
 import { SentenceKeys } from './keys.ts'
 import { LinkSuggest } from './suggest.ts'
 import { Search } from '../search.ts'
@@ -17,7 +17,7 @@ export { currentOcc, hintHere, labelOf, pullTexts, render, type Current } from '
 export { whenNotComposing } from './compose.ts'
 export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
-export { provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
+export { highlightKey, provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 
 /**
  * エディタの拡張。描き直しのたびに同じオブジェクトを渡す。TipTap の useEditor は、設定が前と違うと
@@ -44,6 +44,7 @@ export const extensions = [
   Status,
   Proved,
   Running,
+  Highlight,
   FoldMarks,
   SentenceKeys,
   Search,

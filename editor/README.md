@@ -60,7 +60,7 @@ Rust（`src-tauri/src/`）：
 - `editor/`：TipTap の拡張（`index.ts` に一覧）。描き直しと本文の写し（`view.ts`）、構造の操作（`structure.ts`・`selection.ts`・`clipboard.ts`）、キー（`keys.ts`）、日本語入力・音声入力（`compose.ts`）、行の印（`decorations.ts`）、`[[` の候補（`suggest.ts`）
 - `lsp.ts`：言語サーバーとのやり取り。`Leanings.getDoc`（RPC）で文・矢印・問題を受け取る。`leanResult.ts`：その結果（エラー・証明済みの組）を画面に出す形にする
 - `commands.ts`：AI のコマンドの読み込みとプロンプト。`edits.ts`：書き換え案（読む・重ねる・Lean のエラーを結びつける）。`runCommand.ts`：コマンドを動かし、案を Lean で確かめ、やり直させる。コマンドは並べて動かせる（`App.tsx` の jobs。範囲の行の印と本文の編集止めは `decorations.ts` の Running、範囲の書き換えを断るのは `store.ts` の `lockedChange`。ADR 0041・0042。待ち行列は ADR 0043、終わったときの OS の通知は `notify.ts`。ADR 0044）。`builtins.ts`・`commands/*.md`：組み込みのコマンド。`ai.ts`：使う AI の設定
-- `foundation.ts`：この文が乗っているもの（前提をたどって確立していない土台を分ける。ADR 0045）
+- `foundation.ts`：この文が乗っているもの（前提をたどって確立していない土台を分ける。ADR 0045）と、この文を土台にしているもの（逆向き。崩れたら倒れる文。ADR 0048）
 - `App.tsx`：画面全体と同期。`SentencePanel.tsx`（右の欄）・`SearchBar.tsx`（⌘F）・`Palette.tsx`（⌘⇧P）・`Settings.tsx`（⌘,）・`Result.tsx`（AI の結果）
 - `npm test` で、Lean ソースとの往復・配置・AI のコマンドと書き換え案などを確かめる（`src/*.test.ts`）
 

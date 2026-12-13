@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { foundation } from './foundation.ts'
+import { dependents, foundation } from './foundation.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 // s_c ⇐ s_a s_b（証明済み）、s_a ⇐ s_d（引き受け）、s_d は形式化だけ、s_b は確立、s_e は未形式化で s_a の別の組
@@ -26,4 +26,24 @@ test('foundation：根拠のない前提・確かめていない導き・確立�
   const g = foundation(cyc, 's_x', new Map([['s_x', ['s_y']]]), new Set(), (id) => (id === 's_x' ? [['s_y']] : []))
   assert.deepEqual(g.unproven, ['s_y'])
   assert.deepEqual(g.assumed, [])
+})
+
+test('dependents：すべての組に崩れた文があれば倒れる。別の組があれば残る。裏付けは止まる', () => {
+  // s_a が崩れる：s_c ⇐ s_a s_b は倒れ、s_a の別の組を持つ s_f は残り、s_c を裏付けに持つ s_g は裏付けが減る
+  const d: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      emptySentence('s_a', 'a'),
+      emptySentence('s_b', 'b'),
+      { ...emptySentence('s_c', 'c'), froms: [['s_a', 's_b']] },
+      { ...emptySentence('s_e', 'e'), froms: [['s_c']] },
+      { ...emptySentence('s_f', 'f'), froms: [['s_a'], ['s_b']] },
+      { ...emptySentence('s_g', 'g'), items: [{ kind: '+', id: 's_e' }] },
+      { ...emptySentence('s_h', 'h'), proof: 'p' },
+    ],
+  }
+  // s_h は証明が s_c を使った（書いていない組）
+  assert.deepEqual(dependents(d, 's_a', new Map([['s_h', ['s_c']]])), { fallen: ['s_c', 's_e', 's_h'], shaken: ['s_f'], lessSupport: ['s_g'] })
+  assert.deepEqual(dependents(d, 's_g', new Map()), { fallen: [], shaken: [], lessSupport: [] })
 })

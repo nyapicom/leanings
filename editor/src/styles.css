@@ -237,3 +237,11 @@ header .job.busy { color: var(--follows); border-color: var(--follows); }
 .editor .run-label.busy { color: var(--follows); }
 .editor .run-label.done { color: var(--proof); border: 1px solid var(--proof); cursor: pointer; }
 .editor li.running > p { cursor: default; }
+/* この文を土台にしているもの（ADR 0048）：右の欄にカーソルを乗せている間だけ、本文の行に印 */
+.editor p.hl-origin { outline: 1px solid var(--refutes); border-radius: 3px; }
+.editor p.hl-fallen { background: color-mix(in srgb, var(--refutes) 16%, transparent); border-radius: 3px; }
+.editor p.hl-shaken { background: color-mix(in srgb, var(--unsupported) 12%, transparent); border-radius: 3px; }
+.editor p.hl-less { background: color-mix(in srgb, var(--muted) 14%, transparent); border-radius: 3px; }
+aside .from.hl-fallen { border-left: 3px solid var(--refutes); }
+aside .from.hl-shaken { border-left: 3px solid var(--unsupported); }
+aside .from.hl-less { border-left: 3px solid var(--muted); }

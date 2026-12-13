@@ -1,10 +1,10 @@
-// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの。
+// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import type { Editor } from '@tiptap/react'
 import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
-import { foundation } from './foundation.ts'
-import { hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
+import { dependents, foundation } from './foundation.ts'
+import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | ItemKind, string> = {
@@ -236,6 +236,7 @@ export function SentencePanel(props: {
         />
       </div>
       <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
+      <Dependents o={o} id={sel.id} label={label} editor={editor} />
     </>
   )
 }
@@ -277,6 +278,49 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
           {list('確かめていない導き（⇐ を引き受けている）', f.unproven.filter((x) => x !== id))}
           {list('確立している土台', f.settled, 'proved')}
           {f.alternatives && <div className="muted">組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない</div>}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** この文を土台にしているもの（ADR 0048）：この文が崩れたら倒れる文・別の組で残る文・裏付けが減る文 */
+function Dependents(props: { o: Outline; id: string; label: (id: string) => string; editor: Editor }) {
+  const { o, id, label, editor } = props
+  const d = dependents(o, id, store.derived)
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  // カーソルを乗せている間、本文の行にも印を付ける（表示の層だけ）
+  const mark = (marks: Record<string, string>) => editor.view.dispatch(editor.state.tr.setMeta(highlightKey, marks))
+  const marksOf = (ids: string[], cls: string) => Object.fromEntries(ids.map((x) => [x, cls]))
+  const all = { ...marksOf(d.lessSupport, 'hl-less'), ...marksOf(d.shaken, 'hl-shaken'), ...marksOf(d.fallen, 'hl-fallen'), [id]: 'hl-origin' }
+  const go = (x: string) => {
+    mark({})
+    store.jump({ id: x, end: true })
+    editor.commands.focus()
+  }
+  const list = (title: string, ids: string[], cls: string) =>
+    ids.length > 0 && (
+      <div onMouseEnter={() => mark({ ...marksOf(ids, cls), [id]: 'hl-origin' })} onMouseLeave={() => mark(all)}>
+        <div className="muted">{title}</div>
+        {ids.map((x) => (
+          <button key={x} className={`from place ${cls}`} onClick={() => go(x)} onMouseEnter={() => mark({ [x]: cls, [id]: 'hl-origin' })} onMouseLeave={() => mark({ ...marksOf(ids, cls), [id]: 'hl-origin' })}>
+            {byId.get(x)?.claimed && '⊢ '}
+            {label(x) || '（空の文）'}
+          </button>
+        ))}
+      </div>
+    )
+  const none = !d.fallen.length && !d.shaken.length && !d.lessSupport.length
+  return (
+    <div className="froms dependents" onMouseEnter={() => !none && mark(all)} onMouseLeave={() => mark({})}>
+      <div className="sub">この文を土台にしているもの</div>
+      {none ? (
+        <div className="muted">この文を前提・裏付けにしている文はない</div>
+      ) : (
+        <>
+          {list('この文が崩れると倒れる', d.fallen, 'hl-fallen')}
+          {list('前提の組は崩れるが、別の組で残る', d.shaken, 'hl-shaken')}
+          {list('裏付けが減る（導かないので、ここで止まる）', d.lessSupport, 'hl-less')}
         </>
       )}
     </div>
