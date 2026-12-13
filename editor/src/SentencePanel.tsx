@@ -1,8 +1,9 @@
-// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明。
+// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの。
 import type { Editor } from '@tiptap/react'
 import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
+import { foundation } from './foundation.ts'
 import { hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -233,7 +234,51 @@ export function SentencePanel(props: {
           }}
         />
       </div>
+      <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
     </>
+  )
+}
+
+/** この文が乗っているもの（ADR 0045）：前提をたどって、確立していない土台を示す */
+function Foundation(props: { o: Outline; id: string; doc: DocJson | null; established: Set<string>; label: (id: string) => string; editor: Editor }) {
+  const { o, id, doc, established, label, editor } = props
+  const f = foundation(o, id, store.derived, established, (x) =>
+    (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.premises),
+  )
+  const go = (x: string) => {
+    store.jump({ id: x, end: true })
+    editor.commands.focus()
+  }
+  const list = (title: string, ids: string[], cls = '') =>
+    ids.length > 0 && (
+      <>
+        <div className={`muted ${cls}`}>{title}</div>
+        {ids.map((x) => (
+          <button key={x} className="from place" onClick={() => go(x)}>
+            {label(x) || '（空の文）'}
+          </button>
+        ))}
+      </>
+    )
+  const roots = f.assumed.length + f.unformal.length + f.unproven.length
+  return (
+    <div className="froms foundation">
+      <div>この文が乗っているもの</div>
+      {f.established ? (
+        <div className="proved">確立している（条件なしで言える）</div>
+      ) : roots === 0 && !f.settled.length ? (
+        <div className="muted">前提がない（この文そのものを引き受けている）</div>
+      ) : (
+        <>
+          {f.unproven.includes(id) && <div className="muted">この文への導きは Lean で確かめていない（⇐ を引き受けている）</div>}
+          {list('根拠のない前提（形式化して仮定に置いている）', f.assumed)}
+          {list('根拠のない前提（未形式化）', f.unformal)}
+          {list('確かめていない導き（⇐ を引き受けている）', f.unproven.filter((x) => x !== id))}
+          {list('確立している土台', f.settled, 'proved')}
+          {f.alternatives && <div className="muted">組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない</div>}
+        </>
+      )}
+    </div>
   )
 }
 
