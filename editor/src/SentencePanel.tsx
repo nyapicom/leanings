@@ -5,7 +5,7 @@ import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
-import { provedGroups } from './leanResult.ts'
+import { provedGroups, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -272,7 +272,7 @@ export function SentencePanel(props: {
         />
       </div>
       <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
-      <Dependents o={o} id={sel.id} label={label} editor={editor} />
+      <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
     </>
   )
 }
@@ -282,6 +282,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
   const { o, id, doc, established, label, editor } = props
   const f = foundation(o, id, store.derived, established, (x) =>
     (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.premises),
+    usedOf(doc),
   )
   const go = (x: string) => {
     store.jump({ id: x, end: true })
@@ -324,9 +325,9 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
 }
 
 /** この文を土台にしているもの（ADR 0048）：この文が崩れたら倒れる文・別の組で残る文・裏付けが減る文 */
-function Dependents(props: { o: Outline; id: string; label: (id: string) => string; editor: Editor }) {
-  const { o, id, label, editor } = props
-  const d = dependents(o, id, store.derived)
+function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label: (id: string) => string; editor: Editor }) {
+  const { o, id, doc, label, editor } = props
+  const d = dependents(o, id, store.derived, usedOf(doc))
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   // カーソルを乗せている間、本文の行にも印を付ける（表示の層だけ）
   const mark = (marks: Record<string, string>) => editor.view.dispatch(editor.state.tr.setMeta(highlightKey, marks))

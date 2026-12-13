@@ -49,6 +49,16 @@ export function provedGroups(doc: DocJson): string[] {
   )
 }
 
+/** 済んだ証明（ADR 0019）が使った前提：結論の ID → 前提の ID（前提なしなら空の並び）。たどる組を絞るのに使う（ADR 0057） */
+export function usedOf(doc: DocJson | null): Map<string, string[]> {
+  const m = new Map<string, string[]>()
+  for (const s of doc?.sentences ?? []) {
+    const p = (s.proofs ?? []).find((p) => p.derived && p.done)
+    if (p) m.set(s.id, p.premises)
+  }
+  return m
+}
+
 /** 証明が使った前提（ADR 0019）：結論の ID → 前提の ID */
 export function derivedOf(doc: DocJson): Map<string, string[]> {
   const m = new Map<string, string[]>()

@@ -68,6 +68,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∋"]::before { content: "∋"; color: var(--derives); }
 /* − 反証（ADR 0046）：親に反する。支えとも派生とも違うので赤系 */
 .editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
+/* 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾 */
+.editor li.refutes-theorem > p::after { content: "定理への反証"; margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--refutes); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
 /* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */
 .editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */

@@ -3,6 +3,20 @@
 import type { Outline } from './model.ts'
 import type { Derived } from './layout.ts'
 
+/** 文ごとの、済んだ証明（ADR 0019）が使った前提（前提なしの証明は空の並び）。証明のない文は持たない */
+export type Used = ReadonlyMap<string, string[]>
+
+/**
+ * たどる前提の組：書いた組と、証明が使った組。済んだ証明が書いた組の一部しか使わないなら、その組は使った前提だけにする
+ * （残りはその証明に要らない。ADR 0056・0057）。前提なしの証明なら、その組はなくなる
+ */
+export function traceGroups(froms: string[][], derived: string[] | undefined, used: string[] | undefined): string[][] {
+  const gs = froms.map((g) => (used && used.every((x) => g.includes(x)) ? used : g))
+  const extra = used ?? derived
+  if (extra && extra.length && !gs.some((g) => same(g, extra))) gs.push(extra)
+  return gs.filter((g, i) => gs.findIndex((h) => same(h, g)) === i)
+}
+
 export interface Foundation {
   /** 文そのものが確立している（条件なしで言える） */
   established: boolean
@@ -30,6 +44,7 @@ export function foundation(
   derived: Derived,
   established: ReadonlySet<string>,
   doneGroups: (id: string) => string[][],
+  used: Used = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], alternatives: false }
@@ -45,8 +60,7 @@ export function foundation(
       out.settled.push(cur)
       continue
     }
-    const used = derived.get(cur)
-    const groups = [...s.froms, ...(used && used.length && !s.froms.some((g) => same(g, used)) ? [used] : [])].map((g) => g.filter((x) => byId.has(x)))
+    const groups = traceGroups(s.froms, derived.get(cur), used.get(cur)).map((g) => g.filter((x) => byId.has(x)))
     const real = groups.filter((g) => g.length)
     if (!real.length) {
       // 前提のない文：根拠のない前提（調べる文そのものは除く）
@@ -82,12 +96,11 @@ export interface Dependents {
  * この文が崩れたら何が倒れるか（ADR 0048。ADR 0045 の逆向き）。前提の組（書いた組と、証明が使った組）を
  * 逆にたどり、すべての組に崩れた文を含む文を「倒れる」とする。表示の層だけ
  */
-export function dependents(o: Outline, id: string, derived: Derived): Dependents {
+export function dependents(o: Outline, id: string, derived: Derived, used: Used = new Map()): Dependents {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const groupsOf = new Map<string, string[][]>()
   for (const s of o.sentences) {
-    const used = derived.get(s.id)
-    const gs = [...s.froms, ...(used && used.length && !s.froms.some((g) => same(g, used)) ? [used] : [])]
+    const gs = traceGroups(s.froms, derived.get(s.id), used.get(s.id))
       .map((g) => g.filter((x) => byId.has(x) && x !== s.id))
       .filter((g) => g.length)
     if (gs.length) groupsOf.set(s.id, gs)

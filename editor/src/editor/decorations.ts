@@ -122,7 +122,7 @@ export const Status = Extension.create({
 /**
  * 証明の状態（ADR 0011・0020）。done：証明済みの組（`<結論>|<proofKey>`）、established：確立した文の ID。
  * 証明済みの組は括弧を緑に、前提に確立していない文があれば括弧を点線に（条件付き）。確立した文は ✓ を緑に。
- * 同値が証明済みの類（ADR 0053）は ⇔ を緑に。
+ * 同値が証明済みの類（ADR 0053）は ⇔ を緑に。定理への反証（ADR 0057）は行末に印。
  */
 export type ProvedState = { done: string[]; established: string[] }
 export const provedKey = new PluginKey<ProvedState>('proved')
@@ -155,6 +155,8 @@ export const Proved = Extension.create({
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
               if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
+              // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
+              if (n.attrs.rel === '-' && n.attrs.parent && est.has(n.attrs.parent)) cls.push('refutes-theorem')
               if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
               return true
             })

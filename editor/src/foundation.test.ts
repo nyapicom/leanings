@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { dependents, foundation } from './foundation.ts'
+import { dependents, foundation, traceGroups } from './foundation.ts'
 import { emptySentence, type Outline } from './model.ts'
 
 // s_c ⇐ s_a s_b（証明済み）、s_a ⇐ s_d（引き受け）、s_d は形式化だけ、s_b は確立、s_e は未形式化で s_a の別の組
@@ -62,4 +62,28 @@ test('foundation：限定（∖）を持つ前提を挙げる（ADR 0049）', ()
   const f = foundation(q, 's_c', new Map(), new Set(), () => [])
   assert.deepEqual(f.typical, ['s_a'])
   assert.deepEqual(f.unformal, ['s_a', 's_b'])
+})
+
+test('証明が使っていない前提はたどらない（ADR 0057）', () => {
+  // s_x ⇐ s_p s_q だが証明は s_p だけを使う。s_y ⇐ s_p だが証明は前提を使わない
+  const o2: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_x', 'x'), froms: [['s_p', 's_q']], formal: 'True' },
+      { ...emptySentence('s_y', 'y'), froms: [['s_p']], formal: 'True' },
+      { ...emptySentence('s_p', 'p'), formal: 'True' },
+      { ...emptySentence('s_q', 'q'), formal: 'True' },
+    ],
+  }
+  const used = new Map([
+    ['s_x', ['s_p']],
+    ['s_y', []],
+  ])
+  assert.deepEqual(traceGroups([['s_p', 's_q']], undefined, ['s_p']), [['s_p']])
+  assert.deepEqual(traceGroups([['s_p']], undefined, []), [[]])
+  assert.deepEqual(dependents(o2, 's_q', new Map(), used).fallen, [])
+  assert.deepEqual(dependents(o2, 's_p', new Map(), used).fallen, ['s_x'])
+  const f = foundation(o2, 's_x', new Map(), new Set(), (x) => (x === 's_x' ? [['s_p']] : []), used)
+  assert.deepEqual(f.assumed, ['s_p'])
 })
