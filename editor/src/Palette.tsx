@@ -39,6 +39,10 @@ export function Palette(props: {
   const [index, setIndex] = useState(0)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  // キーで選択を動かすとリストがスクロールし、止まっているマウスの下に別の項目が来る。
+  // WebKit はそのとき mousemove を出すので、座標が変わったときだけマウスで選択を移す
+  // （でないと、キーを離した後に少し前の項目へ選択が戻る）。開いて最初の1回は座標を覚えるだけ。
+  const lastMouse = useRef<{ x: number; y: number } | null>(null)
 
   useEffect(() => input.current?.focus(), [])
 
@@ -90,7 +94,12 @@ export function Palette(props: {
               key={it.key}
               className={`palette-item${i === index ? ' selected' : ''}${it.disabled ? ' disabled' : ''}`}
               title={it.disabled}
-              onMouseMove={() => setIndex(i)}
+              onMouseMove={(e) => {
+                const prev = lastMouse.current
+                lastMouse.current = { x: e.screenX, y: e.screenY }
+                if (!prev || (prev.x === e.screenX && prev.y === e.screenY)) return
+                setIndex(i)
+              }}
               onClick={() => pick(it)}
             >
               <span className="palette-title">{it.title}</span>
