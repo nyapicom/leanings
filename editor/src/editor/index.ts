@@ -36,6 +36,8 @@ export const extensions = [
     undoRedo: false, // 取り消しは文書のモデルで行う（store.ts）
     listKeymap: false,
     dropcursor: false,
+    // 文は1行。行内の改行（Shift+Enter）は入れない。入れると正本には空白で入り、画面には改行が残って1行あく
+    hardBreak: false,
   }),
   Doc,
   SentenceItem,
