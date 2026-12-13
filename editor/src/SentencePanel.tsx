@@ -12,6 +12,7 @@ const relLabels: Record<'premise' | ItemKind, string> = {
   '+': '+ 裏付け（親を支えるが導かない）',
   '∋': '∋ 例示（子は親（概念）の一例）',
   '•': '• その他（補足・説明など）',
+  '-': '− 反証（子は親に反する。導かない）',
 }
 
 export function SentencePanel(props: {
@@ -52,7 +53,7 @@ export function SentencePanel(props: {
   const places: { parent: string; sym: string }[] = []
   for (const s of o.sentences) {
     s.froms.forEach((g) => g.includes(sel.id) && places.push({ parent: s.id, sym: '∵' }))
-    s.items.forEach((it) => it.id === sel.id && places.push({ parent: s.id, sym: it.kind }))
+    s.items.forEach((it) => it.id === sel.id && places.push({ parent: s.id, sym: it.kind === '-' ? '−' : it.kind }))
   }
 
   /** 組の証明（ADR 0011）の状態 */

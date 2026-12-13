@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
-import { applyEdits, commandKeys, currentOf, describeError, editNeeds, editProblem, linkedGroups, newIds, parseEdits, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
+import { applyEdits, commandKeys, currentOf, describeError, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
 import { rowOfEdit, settleRows, toggleRows } from './runCommand.ts'
 import { emptySentence, type Outline } from './model.ts'
 
@@ -263,4 +263,16 @@ test('実行中の範囲は書き換えられない（ADR 0042）', async () => 
   assert.equal(lockedChange(o, edit((s) => (s.id === 's_c' ? { ...s, items: [{ kind: '•', id: 's_b' }] } : s)), locked), '整理')
   assert.equal(lockedChange(o, edit((s) => s), new Map([['*', '全体']])), '全体')
   assert.equal(lockedChange(o, o, new Map([['*', '全体']])), undefined)
+})
+
+test('反証（ADR 0046）：`-` と `−` を読む', () => {
+  assert.deepEqual(parseRelations('⊢ + s_a - s_b − s_c'), {
+    claimed: true,
+    froms: [],
+    items: [
+      { kind: '+', id: 's_a' },
+      { kind: '-', id: 's_b' },
+      { kind: '-', id: 's_c' },
+    ],
+  })
 })

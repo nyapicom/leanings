@@ -5,7 +5,7 @@ import Leanings.Basic
 # 1文 = 1コマンド（ADR 0005）
 
 ```
-sentence s_7f3a9c "耐久財は最上のもの以外捨てるべき" ⊢ ⇐ s_x s_y + s_4e5f6a • s_9a8b7c
+sentence s_7f3a9c "耐久財は最上のもの以外捨てるべき" ⊢ ⇐ s_x s_y + s_4e5f6a - s_3c4d5e • s_9a8b7c
 sentence s_1b2c3d "食器" ∋ s_5a6b7c
 sentence s_5a6b7c "2番目に好きな茶碗"
 ```
@@ -20,8 +20,10 @@ sentence s_5a6b7c "2番目に好きな茶碗"
   前提の文は後ろに書かれていてもよい（結論を先に書くため）。前提の存在確認は RPC で行う。
 - `∋ X` は X がこの文（概念）の例であること（所属の命題。形式化までは記録のみ。ADR 0007・0008）。
 - `+ X` は X がこの文を裏付けること（帰納・類推。ADR 0006）。導きはしないので `→` にはしない。
+- `- X` は X がこの文に反すること（反証：反例・反対の根拠。ADR 0046）。導きはせず、記録のみ
+  （`X → ¬ この文` にはしない。形式化までは記録だけ）。
 - `• X` は X がこの文の「その他」の子（補足・説明など）であること。
-- `∋`・`+`・`•` は書いた順に子として並ぶ（前提の組の後ろ）。同じ文をいくつの文の子にしてもよい。
+- `∋`・`+`・`-`・`•` は書いた順に子として並ぶ（前提の組の後ろ）。同じ文をいくつの文の子にしてもよい。
 
 ## 形式化と証明（ADR 0011）
 
@@ -56,7 +58,7 @@ structure SentenceEntry where
   claimed  : Bool
   /-- 前提の組。組ごとに「組の前提がすべて成り立てばこの文」 -/
   froms    : Array (Array Name)
-  /-- 前提以外の子（`∋`・`+`・`•`）。書いた順 -/
+  /-- 前提以外の子（`∋`・`+`・`-`・`•`）。書いた順 -/
   items    : Array (String × Name) := #[]
   startPos : Nat
   stopPos  : Nat
@@ -219,7 +221,7 @@ syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
   record premises (if err.isNone then proofName id premises else .anonymous)
   if let some m := err then logErrorAt stx[3] m
 
-syntax sentenceItem := (" ∋ " <|> " + " <|> " • ") ident
+syntax sentenceItem := (" ∋ " <|> " + " <|> " - " <|> " • ") ident
 
 syntax (name := sentenceCmd)
   "sentence " ident str (" ⊢")? (" ⇐" (ppSpace ident)+)* (ppSpace sentenceItem)* : command

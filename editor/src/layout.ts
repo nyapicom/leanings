@@ -243,7 +243,8 @@ export function layout(
   }
   for (const s of o.sentences)
     for (const it of s.items) {
-      if (it.kind === '•' || !exists(it.id)) continue
+      // 反証は親から導かれても警告しない（親が自分に反する文を導くなら、それ自体が知らせたいこと）
+      if (it.kind === '•' || it.kind === '-' || !exists(it.id)) continue
       if (comp.get(s.id) === comp.get(it.id) || reaches(s.id, it.id))
         warnings.push(
           `「${name(s.id)}」${it.kind}「${name(it.id)}」：「${name(it.id)}」は「${name(s.id)}」から導かれるので、${

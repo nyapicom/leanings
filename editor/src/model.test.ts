@@ -81,8 +81,8 @@ test('本文のリンクを分けて戻す', () => {
 })
 
 test('前提の組（ADR 0009）と子（ADR 0010）', () => {
-  const s = { ...emptySentence('s_p', 'p'), claimed: true, froms: [['s_a', 's_b'], ['s_c']], items: [{ kind: '+' as const, id: 's_d' }] }
-  assert.equal(sentenceCommand(s), 'sentence s_p "p" ⊢ ⇐ s_a s_b ⇐ s_c + s_d')
+  const s = { ...emptySentence('s_p', 'p'), claimed: true, froms: [['s_a', 's_b'], ['s_c']], items: [{ kind: '+' as const, id: 's_d' }, { kind: '-' as const, id: 's_e' }] }
+  assert.equal(sentenceCommand(s), 'sentence s_p "p" ⊢ ⇐ s_a s_b ⇐ s_c + s_d - s_e')
   assert.deepEqual(groupsAdd([], 's_a'), [['s_a']])
   assert.deepEqual(groupsAdd([['s_a']], 's_b'), [['s_a', 's_b']])
   assert.deepEqual(groupsAdd([['s_a']], 's_b', 1), [['s_a'], ['s_b']])
