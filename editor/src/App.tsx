@@ -57,10 +57,15 @@ interface Job {
   path: string
   /** 対象の文。null は文書全体 */
   range: string[] | null
-  /** 頼んだときの文書 */
+  /** 頼んだときの文書（待っている間は頼んだ時点、動き出したら動き出した時点） */
   snapshot: Outline
   result: ResultState
+  /** 範囲の重なるコマンドが終わるのを待っている（ADR 0043）。動き出すときに使うもの */
+  waiting?: { cmd: AiCommand; target: CommandTarget; use: AiEntry; cursor: string[] }
 }
+
+/** 実行中か待っている（範囲を押さえている）コマンド */
+const active = (j: Job) => j.result.busy || !!j.waiting
 
 export default function App() {
   const lean = useRef(new LeanClient())
@@ -110,7 +115,7 @@ export default function App() {
   const closeJob = (id: number | null) => {
     if (id == null) return
     setOpenJob(null)
-    setJobs((js) => js.filter((j) => j.id !== id || j.result.busy))
+    setJobs((js) => js.filter((j) => j.id !== id || active(j)))
   }
   const closeJobRef = useRef(closeJob)
   closeJobRef.current = closeJob
@@ -162,7 +167,8 @@ export default function App() {
     for (const j of jobs) {
       if (j.path !== path.current) continue
       const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : '*'
-      if (j.result.busy) {
+      if (j.waiting) st.labels.push({ id: root, job: j.id, busy: true, text: `⏳ ${j.name} を待っている` })
+      else if (j.result.busy) {
         for (const id of j.range ?? ['*']) {
           st.lines[id] ??= j.name
           if (!store.locked.has(id)) store.locked.set(id, j.name)
@@ -524,7 +530,7 @@ export default function App() {
   }
 
   /** AI のコマンドを動かす。書きかけを正本に書いてから、文書と今の Lean のエラーを渡す。ai を省くと優先順位の最初 */
-  const runCommand = async (cmd: AiCommand, target: CommandTarget, ai?: AiEntry) => {
+  const runCommand = (cmd: AiCommand, target: CommandTarget, ai?: AiEntry) => {
     const p = path.current
     if (!p || !editor) return
     const use = ai ?? firstAi(ais)
@@ -532,15 +538,35 @@ export default function App() {
       setSettings('ai')
       return setStatus('使える AI がない。設定（⌘,）の AI で確かめる')
     }
-    const ids = targetIds(target, targetSentenceIds(editor), store.outline, store.derived)
+    const cursor = targetSentenceIds(editor)
+    const ids = targetIds(target, cursor, store.outline, store.derived)
     if (target !== 'document' && !ids.length) return setStatus('文にカーソルがない')
-    // 範囲の重なるコマンドが動いていれば頼まない（ADR 0041）
     const range = target === 'document' ? null : ids
-    const clash = jobsRef.current.find((j) => j.result.busy && rangesOverlap(j.range, range))
-    if (clash) return setStatus(`「${clash.name}」の実行中の範囲と重なるので、終わるまで待つ`)
+    const id = ++jobSeq.current
+    // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
+    const head = ids.length ? (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || '空の文' : '文書全体'
+    const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
+    // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
+    const clash = jobsRef.current.find((j) => j.path === p && active(j) && rangesOverlap(j.range, range))
+    const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor } }
+    jobsRef.current = [...jobsRef.current, job]
+    setJobs((js) => [...js, job])
+    setStatus(clash ? `「${clash.name}」と範囲が重なるので、終わったら動かす` : '')
+  }
+
+  /** 待っているコマンドを動かす。対象は動き出すときの文書で決め直す */
+  const startJob = async (job: Job) => {
+    const { cmd, target, use, cursor } = job.waiting!
+    const p = job.path
     clearTimeout(timer.current)
     await sync()
     const o = store.outline
+    const ids = targetIds(target, cursor.filter((id) => o.sentences.some((s) => s.id === id)), o, store.derived)
+    if (target !== 'document' && !ids.length) {
+      setJobs((js) => js.filter((j) => j.id !== job.id))
+      return setStatus(`「${cmd.title}」の対象の文がなくなったので、やめた`)
+    }
+    const range = target === 'document' ? null : ids
     const source = outlineToLean(o)
     const srcKeys = commandKeys(source)
     // 今の Lean のエラー（正本を書いた版の診断）
@@ -548,12 +574,9 @@ export default function App() {
       source === lastText.current
         ? diagsRef.current.filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message }))
         : []
-    const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
-    const id = ++jobSeq.current
-    // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
-    const head = ids.length ? (labelOf(o, ids[0]) ?? '').slice(0, 12) || '空の文' : '文書全体'
-    setJobs((js) => [...js, { id, name: cmd.title, where: head, path: p, range, snapshot: o, result: { title, text: '', busy: true } }])
-    setStatus('')
+    const title = job.result.title
+    const id = job.id
+    setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
     await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors), title, use.name, {
       ask: (prompt) => invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
@@ -563,6 +586,20 @@ export default function App() {
     }, ids)
     if (openJobRef.current !== id && jobsRef.current.some((j) => j.id === id)) setStatus(`「${cmd.title}」が終わった（行末か上の印から結果を開く）`)
   }
+  const startJobRef = useRef(startJob)
+  startJobRef.current = startJob
+  /** 動き出したコマンド（同じものを二度動かさない） */
+  const startedJobs = useRef(new Set<number>())
+  // 待っているコマンドのうち、前に頼んだ実行中・待っているものと範囲が重ならないものを、頼んだ順に動かす（ADR 0043）
+  useEffect(() => {
+    jobs.forEach((j, i) => {
+      if (!j.waiting || startedJobs.current.has(j.id) || j.path !== path.current) return
+      if (jobs.slice(0, i).some((x) => x.path === j.path && active(x) && rangesOverlap(x.range, j.range))) return
+      startedJobs.current.add(j.id)
+      void startJobRef.current(j)
+    })
+  }, [jobs])
+
 
   /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
   const applyChosen = () => {
@@ -639,14 +676,14 @@ export default function App() {
     },
     {
       id: 'ai.cancel',
-      title: '実行中の AI のコマンドをやめる…',
-      disabled: jobs.some((j) => j.result.busy) ? undefined : '実行中のものがない',
+      title: '実行中・待っている AI のコマンドをやめる…',
+      disabled: jobs.some(active) ? undefined : '実行中のものがない',
       run: () =>
         showPick(
           'どれをやめるか（結果を捨て、範囲を書き換えられるようにする）',
           jobs
-            .filter((j) => j.result.busy)
-            .map((j) => ({ key: `${j.id}`, title: `${j.name}・${j.where}`, detail: baseName(j.path), run: () => cancelJob(j.id) })),
+            .filter(active)
+            .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}・${j.where}`, detail: baseName(j.path), run: () => cancelJob(j.id) })),
         ),
     },
     { id: 'ai.commands', title: 'AI のコマンドの設定…', run: () => openSettings('commands') },
@@ -834,16 +871,16 @@ export default function App() {
         {jobs.map((j) => (
           <button
             key={j.id}
-            className={`job${j.result.busy ? ' busy' : ''}`}
+            className={`job${active(j) ? ' busy' : ''}`}
             onClick={() => {
-              // 実行中は範囲へ行くだけ（結果の欄は終わってから。ADR 0042）
-              if (!j.result.busy) return setOpenJob(j.id)
+              // 実行中・待っている間は範囲へ行くだけ（結果の欄は終わってから。ADR 0042）
+              if (!active(j)) return setOpenJob(j.id)
               const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : null
               if (root && j.path === path.current) store.jump({ id: root, end: true })
             }}
-            title={j.result.busy ? `${j.result.title}（実行中。押すと範囲へ）` : `${j.result.title}（押すと結果を開く）`}
+            title={active(j) ? `${j.result.title}（${j.waiting ? '待っている' : '実行中'}。押すと範囲へ）` : `${j.result.title}（押すと結果を開く）`}
           >
-            {j.result.busy ? '⟳ ' : '✓ '}
+            {j.waiting ? '⏳ ' : j.result.busy ? '⟳ ' : '✓ '}
             {j.name.replace(/（.*?）$/, '')}・{j.where}
             {!j.result.busy && j.result.edits?.length && !j.result.applied ? `：案 ${j.result.edits.length}` : ''}
           </button>
