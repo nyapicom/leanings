@@ -17,7 +17,7 @@ export { currentOcc, hintHere, labelOf, pullTexts, render, type Current } from '
 export { whenNotComposing } from './compose.ts'
 export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
-export { provedKey, runningKey, statusKey, type ProvedState } from './decorations.ts'
+export { provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 
 /**
  * エディタの拡張。描き直しのたびに同じオブジェクトを渡す。TipTap の useEditor は、設定が前と違うと

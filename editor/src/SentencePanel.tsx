@@ -75,6 +75,9 @@ export function SentencePanel(props: {
   return (
     <>
       <div className="muted">ID: {sel.id}</div>
+      {(store.locked.get(sel.id) ?? store.locked.get('*')) && (
+        <div className="error">「{store.locked.get(sel.id) ?? store.locked.get('*')}」の実行中なので、この文は書き換えられない</div>
+      )}
       <label>
         <input
           type="checkbox"

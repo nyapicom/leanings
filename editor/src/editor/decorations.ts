@@ -2,6 +2,7 @@
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
 import { pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
@@ -162,29 +163,95 @@ export const Proved = Extension.create({
 })
 
 /**
- * AI のコマンドの実行中の範囲（ADR 0041）。文の ID → コマンドの題。`*` は文書全体
+ * AI のコマンドの実行（ADR 0041・0042）。lines：実行中の範囲の文の ID → コマンドの題（`*` は文書全体）。
+ * この行は書き換えられない。labels：範囲の根の行末に出す印（実行中・終わって結果がある）
  */
-export const runningKey = new PluginKey<Record<string, string>>('running')
+export type RunningState = {
+  lines: Record<string, string>
+  labels: { id: string; text: string; job: number; busy: boolean }[]
+}
+export const runningKey = new PluginKey<RunningState>('running')
+/** 印を押したとき（App が登録する。終わったコマンドの結果を開く） */
+export const runningActions: { open: (job: number) => void } = { open: () => {} }
+
+/** 書き換えられない行の本文の範囲（文書の中の位置） */
+function lockedParagraphs(doc: PMNode, lines: Record<string, string>): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = []
+  if (!Object.keys(lines).length) return out
+  doc.descendants((n, pos) => {
+    if (n.type.name === 'listItem' && (lines[n.attrs.id] ?? lines['*']) !== undefined) out.push({ from: pos + 1, to: pos + 1 + n.firstChild!.nodeSize })
+    return true
+  })
+  return out
+}
 
 export const Running = Extension.create({
   name: 'running',
   addProseMirrorPlugins() {
     return [
-      new Plugin<Record<string, string>>({
+      new Plugin<RunningState>({
         key: runningKey,
         state: {
-          init: () => ({}),
+          init: () => ({ lines: {}, labels: [] }),
           apply: (tr, v) => tr.getMeta(runningKey) ?? v,
+        },
+        // 実行中の範囲の行の本文は変えさせない（描き直しは通す。構造の操作は store が断る。ADR 0042）
+        filterTransaction: (tr, state) => {
+          if (!tr.docChanged || store.rendering || tr.getMeta('leanings')) return true
+          const locked = lockedParagraphs(state.doc, runningKey.getState(state)?.lines ?? {})
+          if (!locked.length) return true
+          let hit = false
+          tr.steps.forEach((step, i) => {
+            const back = tr.mapping.slice(0, i)
+            step.getMap().forEach((from, to) => {
+              if (locked.some((r) => back.map(r.from, 1) <= to && from <= back.map(r.to, -1))) hit = true
+            })
+          })
+          if (hit) {
+            const name = Object.values(runningKey.getState(state)!.lines)[0]
+            store.onRefuse?.(`「${name}」の実行中の範囲なので書き換えられない`)
+          }
+          return !hit
         },
         props: {
           decorations(state) {
-            const run = runningKey.getState(state) ?? {}
-            if (!Object.keys(run).length) return DecorationSet.empty
+            const run = runningKey.getState(state)
+            if (!run || (!Object.keys(run.lines).length && !run.labels.length)) return DecorationSet.empty
             const decos: Decoration[] = []
+            const labeled = new Set<string>()
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
-              const t = run[n.attrs.id] ?? run['*']
-              if (t) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: `${t} を実行中` }))
+              const id = n.attrs.id as string
+              const t = run.lines[id] ?? run.lines['*']
+              const end = pos + 1 + n.firstChild!.nodeSize
+              if (t !== undefined) {
+                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: `${t} を実行中（書き換えられない）` }))
+                decos.push(Decoration.node(pos + 1, end, { contenteditable: 'false' }))
+              }
+              for (const l of run.labels)
+                if ((l.id === id || (l.id === '*' && !labeled.size)) && !labeled.has(`${l.job}`)) {
+                  labeled.add(`${l.job}`)
+                  decos.push(
+                    Decoration.widget(
+                      end - 1,
+                      () => {
+                        const b = document.createElement('span')
+                        b.className = l.busy ? 'run-label busy' : 'run-label done'
+                        b.textContent = l.text
+                        b.contentEditable = 'false'
+                        if (!l.busy) {
+                          b.title = '結果を開く'
+                          b.onmousedown = (e) => {
+                            e.preventDefault()
+                            runningActions.open(l.job)
+                          }
+                        }
+                        return b
+                      },
+                      { side: 1, ignoreSelection: true, key: `run|${l.job}|${l.text}` },
+                    ),
+                  )
+                }
               return true
             })
             return DecorationSet.create(state.doc, decos)

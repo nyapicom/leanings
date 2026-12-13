@@ -16,7 +16,7 @@ import { useSearch } from './SearchBar.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
 import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
-import { runAiCommand, type LeanMsg } from './runCommand.ts'
+import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
 import { derivedOf, errorsOf, provedGroups } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
@@ -29,7 +29,9 @@ import {
   labelOf,
   provedKey,
   pullTexts,
+  runningActions,
   runningKey,
+  type RunningState,
   render,
   setRelation,
   statusKey,
@@ -153,12 +155,28 @@ export default function App() {
   const searchRef = useRef(search)
   searchRef.current = search
 
-  // 実行中の範囲を行に示す（ADR 0041）
+  // 実行中の範囲を行に示し、書き換えられないようにする。範囲の根の行末に、実行中か結果があるかを出す（ADR 0041・0042）
   useEffect(() => {
+    store.locked = new Map()
+    const st: RunningState = { lines: {}, labels: [] }
+    for (const j of jobs) {
+      if (j.path !== path.current) continue
+      const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : '*'
+      if (j.result.busy) {
+        for (const id of j.range ?? ['*']) {
+          st.lines[id] ??= j.name
+          if (!store.locked.has(id)) store.locked.set(id, j.name)
+        }
+        st.labels.push({ id: root, job: j.id, busy: true, text: `⟳ ${j.name} を実行中` })
+      } else if (!j.result.applied) {
+        const n = j.result.edits?.length
+        st.labels.push({ id: root, job: j.id, busy: false, text: `✓ ${j.name}：${n ? `案 ${n} 件を見る` : '結果を見る'}` })
+      }
+    }
+    store.onRefuse = setStatus
+    runningActions.open = setOpenJob
     if (!editor) return
-    const run: Record<string, string> = {}
-    for (const j of jobs) if (j.result.busy && j.path === path.current) for (const id of j.range ?? ['*']) run[id] ??= j.name
-    whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, run)))
+    whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, st)))
   }, [editor, jobs])
 
   /** Lean の結果を画面に反映する */
@@ -535,7 +553,6 @@ export default function App() {
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
     const head = ids.length ? (labelOf(o, ids[0]) ?? '').slice(0, 12) || '空の文' : '文書全体'
     setJobs((js) => [...js, { id, name: cmd.title, where: head, path: p, range, snapshot: o, result: { title, text: '', busy: true } }])
-    setOpenJob(id)
     setStatus('')
     await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors), title, use.name, {
       ask: (prompt) => invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p }),
@@ -544,7 +561,7 @@ export default function App() {
       patch: (f) => updateJob(id, f),
       label: (id) => labelOf(o, id) || id,
     }, ids)
-    if (openJobRef.current !== id && jobsRef.current.some((j) => j.id === id)) setStatus(`「${cmd.title}」が終わった（上の印から結果を開く）`)
+    if (openJobRef.current !== id && jobsRef.current.some((j) => j.id === id)) setStatus(`「${cmd.title}」が終わった（行末か上の印から結果を開く）`)
   }
 
   /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
@@ -553,17 +570,20 @@ export default function App() {
     if (!job?.result.edits || !editor) return
     if (job.path !== path.current) return setStatus('頼んだ文書を開いていない')
     const o = store.outline
-    // 頼んだ後に変わった文への案は入れない（ADR 0041）
+    // 頼んだ後に変わった文への案は入れない（ADR 0041）。ほかのコマンドの実行中の範囲の文への案も入れない（ADR 0042）
     const stale = staleKeys(job.snapshot, o, job.result.edits.filter((e) => e.accept).map((e) => e.edit))
+    const busyIn = (id: string) => store.locked.has(id) || store.locked.has('*')
     const rows = job.result.edits.map((e) =>
-      stale.has(e.key) ? { ...e, status: 'unknown' as const, accept: false, errors: '頼んだ後に文が変わったので入れない' } : e,
+      stale.has(e.key)
+        ? { ...e, status: 'unknown' as const, accept: false, errors: '頼んだ後に文が変わったので入れない' }
+        : e.accept && busyIn(e.edit.id)
+          ? { ...e, status: 'unknown' as const, accept: false, errors: `「${store.locked.get(e.edit.id) ?? store.locked.get('*')}」の実行中の範囲なので入れない` }
+          : e,
     )
     const chosen = rows.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
-    if (chosen.length) {
-      // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
-      store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
-    }
-    updateJob(job.id, (r) => ({ ...r, edits: rows, applied: chosen.length > 0 || r.applied }))
+    // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
+    const done = chosen.length > 0 && store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
+    updateJob(job.id, (r) => ({ ...r, edits: rows, applied: done || r.applied }))
     if (stale.size) setStatus(`頼んだ後に変わった文への案 ${stale.size} 件は入れなかった`)
   }
 
@@ -615,6 +635,18 @@ export default function App() {
             disabled: c.error,
             run: () => setTimeout(() => pickAi(c, t)),
           })),
+        ),
+    },
+    {
+      id: 'ai.cancel',
+      title: '実行中の AI のコマンドをやめる…',
+      disabled: jobs.some((j) => j.result.busy) ? undefined : '実行中のものがない',
+      run: () =>
+        showPick(
+          'どれをやめるか（結果を捨て、範囲を書き換えられるようにする）',
+          jobs
+            .filter((j) => j.result.busy)
+            .map((j) => ({ key: `${j.id}`, title: `${j.name}・${j.where}`, detail: baseName(j.path), run: () => cancelJob(j.id) })),
         ),
     },
     { id: 'ai.commands', title: 'AI のコマンドの設定…', run: () => openSettings('commands') },
@@ -803,8 +835,13 @@ export default function App() {
           <button
             key={j.id}
             className={`job${j.result.busy ? ' busy' : ''}`}
-            onClick={() => setOpenJob(j.id)}
-            title={`${j.result.title}（押すと結果を開く）`}
+            onClick={() => {
+              // 実行中は範囲へ行くだけ（結果の欄は終わってから。ADR 0042）
+              if (!j.result.busy) return setOpenJob(j.id)
+              const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : null
+              if (root && j.path === path.current) store.jump({ id: root, end: true })
+            }}
+            title={j.result.busy ? `${j.result.title}（実行中。押すと範囲へ）` : `${j.result.title}（押すと結果を開く）`}
           >
             {j.result.busy ? '⟳ ' : '✓ '}
             {j.name.replace(/（.*?）$/, '')}・{j.where}

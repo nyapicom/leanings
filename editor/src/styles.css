@@ -222,3 +222,7 @@ header .job { font: inherit; font-size: 12px; background: none; border: 1px soli
 header .job.busy { color: var(--follows); border-color: var(--follows); }
 .editor li.running > p { background: linear-gradient(90deg, rgba(37, 99, 235, 0.14), rgba(37, 99, 235, 0.04)); background-size: 200% 100%; animation: running 1.6s ease-in-out infinite alternate; border-radius: 3px; }
 @keyframes running { from { background-position: 0 0; } to { background-position: 100% 0; } }
+.editor .run-label { margin-left: 10px; font-size: 11px; font-weight: normal; padding: 0 6px; border-radius: 8px; white-space: nowrap; user-select: none; }
+.editor .run-label.busy { color: var(--follows); }
+.editor .run-label.done { color: var(--proof); border: 1px solid var(--proof); cursor: pointer; }
+.editor li.running > p { cursor: default; }

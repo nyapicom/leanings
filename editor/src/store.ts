@@ -45,6 +45,10 @@ class DocStore {
   private history: Snapshot[] = []
   private future: Snapshot[] = []
   private lastTyping = 0
+  /** 書き換えられない文（AI のコマンドの実行中の範囲）の ID → コマンドの題。`*` は文書全体（ADR 0042） */
+  locked = new Map<string, string>()
+  /** 書き換えを断ったときに知らせる（App が登録する） */
+  onRefuse: ((message: string) => void) | null = null
   private listeners = new Set<() => void>()
 
   subscribe(f: () => void): () => void {
@@ -249,8 +253,9 @@ class DocStore {
    * 文書を変える。typing なら続けて打った変更を1つの取り消し単位にまとめる。
    * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）
    */
-  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean; clip?: Clip | null } = {}) {
-    if (next === this.outline && opts.clip === undefined) return
+  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean; clip?: Clip | null } = {}): boolean {
+    if (next === this.outline && opts.clip === undefined) return true
+    if (this.refuse(next)) return false
     const now = Date.now()
     if (!opts.typing || now - this.lastTyping > TYPING_MS) {
       this.history.push(this.snapshot())
@@ -260,19 +265,35 @@ class DocStore {
     this.future = []
     if (opts.clip !== undefined) this.clip = opts.clip
     this.restore({ outline: next, clip: this.clip }, opts.render ?? !opts.typing, opts.hint)
+    return true
+  }
+
+  /**
+   * 書き換えられない文を変えるなら、断って知らせる（ADR 0042）。文そのもの（本文・関係・形式化・証明）と、
+   * その文を指す関係（親との関係・どの親の下にあるか）を見る。エディタの表示は正本に戻す
+   */
+  private refuse(next: Outline): boolean {
+    const name = lockedChange(this.outline, next, this.locked)
+    if (!name) return false
+    // 入力の途中で呼ばれることもあるので、描き直しは後で
+    queueMicrotask(() => this.renderer?.())
+    this.onRefuse?.(`「${name}」の実行中の範囲なので書き換えられない`)
+    return true
   }
 
   undo(hint?: Hint) {
-    const prev = this.history.pop()
-    if (!prev) return
+    const prev = this.history[this.history.length - 1]
+    if (!prev || this.refuse(prev.outline)) return
+    this.history.pop()
     this.future.push(this.snapshot())
     this.lastTyping = 0
     this.restore(prev, true, hint)
   }
 
   redo(hint?: Hint) {
-    const next = this.future.pop()
-    if (!next) return
+    const next = this.future[this.future.length - 1]
+    if (!next || this.refuse(next.outline)) return
+    this.future.pop()
     this.history.push(this.snapshot())
     this.lastTyping = 0
     this.restore(next, true, hint)
@@ -312,6 +333,38 @@ class DocStore {
     if (render) this.renderer?.(hint)
     this.notify()
   }
+}
+
+/**
+ * 書き換えられない文（locked。`*` は文書全体）を変えるなら、そのコマンドの題（ADR 0042）。
+ * 文そのものと、その文を指す関係（どの親のどの関係の子か）を比べる
+ */
+export function lockedChange(prev: Outline, next: Outline, locked: Map<string, string>): string | undefined {
+  if (!locked.size || prev === next) return undefined
+  const all = locked.get('*')
+  if (all !== undefined) return prev.sentences === next.sentences && prev.header === next.header ? undefined : all
+  const byId = (o: Outline) => new Map(o.sentences.map((s) => [s.id, s]))
+  const a = byId(prev)
+  const b = byId(next)
+  for (const [id, name] of locked) {
+    const x = a.get(id)
+    const y = b.get(id)
+    if (x !== y && JSON.stringify(x) !== JSON.stringify(y)) return name
+  }
+  const edges = (o: Outline) =>
+    o.sentences
+      .flatMap((p) => [
+        ...p.froms.flatMap((g, i) => g.filter((c) => locked.has(c)).map((c) => `${p.id}⇐${i}>${c}`)),
+        ...p.items.filter((it) => locked.has(it.id)).map((it) => `${p.id}${it.kind}>${it.id}`),
+      ])
+      .sort()
+      .join(' ')
+  if (edges(prev) !== edges(next)) {
+    const ea = new Set(edges(prev).split(' '))
+    const changed = edges(next).split(' ').find((e) => !ea.has(e)) ?? [...ea].find((e) => !edges(next).split(' ').includes(e))
+    return locked.get(changed?.split('>')[1] ?? '') ?? [...locked.values()][0]
+  }
+  return undefined
 }
 
 export const store = new DocStore()

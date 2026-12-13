@@ -146,7 +146,7 @@ export async function runAiCommand(
 }
 
 /** 対象の文のうち、親が対象の中にないもの（循環ですべて親を持つなら最初の文） */
-function rootsOf(o: Outline, ids: string[]): string[] {
+export function rootsOf(o: Outline, ids: string[]): string[] {
   const kids = new Set(ids.flatMap((id) => {
     const s = get(o, id)
     return s ? [...s.froms.flat(), ...s.items.map((i) => i.id)].filter((c) => c !== id) : []

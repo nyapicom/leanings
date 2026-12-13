@@ -251,3 +251,16 @@ test('並べて動かす（ADR 0041）：範囲の重なりと、頼んだ後に
   ]
   assert.deepEqual([...staleKeys(o, now, es)], ['text:s_a'])
 })
+
+test('実行中の範囲は書き換えられない（ADR 0042）', async () => {
+  const { lockedChange } = await import('./store.ts')
+  const o = outline()
+  const locked = new Map([['s_b', '整理']])
+  const edit = (f: (s: Outline['sentences'][number]) => Outline['sentences'][number]) => ({ ...o, sentences: o.sentences.map(f) })
+  assert.equal(lockedChange(o, edit((s) => (s.id === 's_a' ? { ...s, text: '別' } : s)), locked), undefined)
+  assert.equal(lockedChange(o, edit((s) => (s.id === 's_b' ? { ...s, text: '別' } : s)), locked), '整理')
+  // 範囲の文を指す関係（親との関係）を変えても断る
+  assert.equal(lockedChange(o, edit((s) => (s.id === 's_c' ? { ...s, items: [{ kind: '•', id: 's_b' }] } : s)), locked), '整理')
+  assert.equal(lockedChange(o, edit((s) => s), new Map([['*', '全体']])), '全体')
+  assert.equal(lockedChange(o, o, new Map([['*', '全体']])), undefined)
+})
