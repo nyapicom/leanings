@@ -95,7 +95,7 @@ export function SentencePanel(props: {
         />
         主張する <kbd>⌘Enter</kbd>
       </label>
-      {established.has(sel.id) && <div className="proved">確立している（定理）。主張しなくても ⊢ を緑で出す</div>}
+      {established.has(sel.id) && <div className="proved">定理（前提をたどってすべて証明済み）。主張しなくても ⊢ を緑で出す</div>}
       <div className="formal">
         <div className="sub" title="Lean の項。名詞なら述語でよい">形式化{sel.formal?.trim() ? ' ✓' : ''}</div>
         <textarea
@@ -121,7 +121,7 @@ export function SentencePanel(props: {
                   証明済み。{prove.premises.length ? `使った前提：${prove.premises.map(label).join('、')}` : '前提なしで成り立つ'}
                 </div>
                 {unestablished(prove.premises).length > 0 && (
-                  <div className="muted">条件付き（前提がまだ確立していない：{unestablished(prove.premises).map(label).join('、')}）</div>
+                  <div className="muted">条件付き（前提がまだ定理でない：{unestablished(prove.premises).map(label).join('、')}）</div>
                 )}
               </>
             )}
@@ -167,7 +167,7 @@ export function SentencePanel(props: {
           ))}
           {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
             <div className="proved">
-              同値は証明済み（⇔ が緑）。{established.has(sel.id) ? '類の文はどれも確立している' : 'どれが正しいかは別（どれかが確立すれば、ほかも確立する）'}
+              同値は証明済み（⇔ が緑）。{established.has(sel.id) ? '類の文はどれも定理' : 'どれかが定理かは別（どれかが定理になれば、ほかも定理になる）'}
             </div>
           ) : (
             <div className="muted">同値は書いただけ（類の中の前提の組に証明していないものがある）</div>
@@ -299,7 +299,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
       <div className="sub">この文が乗っているもの</div>
       {exceptions.length > 0 && <div className="qualified">例外なくではなく、典型的に言える（例外：{exceptions.join('、')}）</div>}
       {f.established ? (
-        <div className="proved">確立している（条件なしで言える）</div>
+        <div className="proved">定理（条件なしで言える）</div>
       ) : roots === 0 && !f.settled.length ? (
         <div className="muted">前提がない（この文そのものを引き受けている）</div>
       ) : (
@@ -308,7 +308,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
           {list('根拠のない前提（形式化して仮定に置いている）', f.assumed)}
           {list('根拠のない前提（未形式化）', f.unformal)}
           {list('確かめていない導き（⇐ を引き受けている）', f.unproven.filter((x) => x !== id))}
-          {list('確立している土台', f.settled, 'proved')}
+          {list('定理になっている土台', f.settled, 'proved')}
           {list('例外のある前提（典型的にしか言えない。例外に当たれば上も言えない）', f.typical, 'qualified')}
           {f.alternatives && <div className="muted">組が複数ある文があり、どれか1つの組が成り立てばよいので、すべてが要るとは限らない</div>}
         </>
