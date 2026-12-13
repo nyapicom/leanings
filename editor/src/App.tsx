@@ -156,6 +156,7 @@ export default function App() {
   useEffect(() => {
     if (!editor) return
     store.renderer = (hint) => render(editor, hint)
+    store.locator = () => hintHere(editor)
     return store.subscribe(() => {
       setTick((t) => t + 1)
       clearTimeout(timer.current)
@@ -368,7 +369,7 @@ export default function App() {
           title: t,
           match: t,
           detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : '文',
-          run: () => store.goto({ id: s.id, end: true }),
+          run: () => store.jump({ id: s.id, end: true }),
         }
       })
 
@@ -592,6 +593,17 @@ export default function App() {
         backToEditor()
       },
     },
+    ...([-1, 1] as const).map((dir) => ({
+      id: dir < 0 ? 'nav.back' : 'nav.forward',
+      title: dir < 0 ? '移動の履歴を戻る' : '移動の履歴を進む',
+      keys: dir < 0 ? '⌃-' : '⌃⇧-',
+      disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : '履歴がない',
+      run: () => {
+        if (editor) pullTexts(editor)
+        store.travel(dir)
+        backToEditor()
+      },
+    })),
     {
       id: 'view.zoomTop',
       title: 'ズームをやめる（文書全体を見る）',

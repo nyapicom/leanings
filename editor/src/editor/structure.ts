@@ -361,10 +361,27 @@ export function insideHint(key: string, id: string): Hint {
 export function zoomIn(editor: Editor): boolean {
   pullTexts(editor)
   const c = currentOcc(editor)
-  if (!c || c.id === store.focus) return true
-  const path = c.key.split('/').slice(1, -1).map((p) => p.slice(p.indexOf(':') + 1))
-  store.setFocus(c.id, { key: `/root:${c.id}`, id: c.id, offset: c.offset }, [...(store.focus ? store.trail : []), ...path])
+  if (c) zoomInto(c.key, c.id, c.offset)
   return true
+}
+
+/** 出現（鍵 key・文 id）にズームする。行頭の点を押したとき（ADR 0039）と ⌘. */
+export function zoomInto(key: string, id: string, offset = 0) {
+  if (id === store.focus) return
+  const path = key.split('/').slice(1, -1).map((p) => p.slice(p.indexOf(':') + 1))
+  store.setFocus(id, { key: `/root:${id}`, id, offset }, [...(store.focus ? store.trail : []), ...path])
+}
+
+/** 行頭の点（関係の記号）の上の項目。点は段落の左の、最初の行の高さのところに描く */
+export function bulletAt(root: HTMLElement, x: number, y: number): HTMLElement | null {
+  for (const li of root.querySelectorAll<HTMLElement>('li')) {
+    const p = li.firstElementChild
+    if (!(p instanceof HTMLElement) || p.tagName !== 'P') continue
+    const r = p.getBoundingClientRect()
+    const line = parseFloat(getComputedStyle(p).lineHeight) || r.height
+    if (x >= r.left - 28 && x < r.left && y >= r.top && y < r.top + line) return li
+  }
+  return null
 }
 
 /** ⌘⇧.：入ってきた道を1段戻る（なければ全体へ。ADR 0038） */

@@ -13,6 +13,11 @@ const TYPING_MS = 1000
 
 type Snapshot = { outline: Outline; clip: Clip | null }
 
+/** 移動の履歴の1か所：ズームしている文と入ってきた道、カーソルのある出現（ADR 0039） */
+type Place = { focus: string | null; trail: string[]; at?: Hint }
+
+const PLACES = 100
+
 class DocStore {
   outline: Outline = { header: 'import Leanings', sentences: [], rawAfter: {} }
   layout: Layout = layout(this.outline)
@@ -31,6 +36,11 @@ class DocStore {
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
   renderer: ((hint?: Hint) => void) | null = null
+  /** 今のカーソルの場所を返す関数（移動の履歴に覚える。App が登録する） */
+  locator: (() => Hint | undefined) | null = null
+  /** 移動の履歴（戻る・進む。表示の層。ADR 0039） */
+  private backPlaces: Place[] = []
+  private forwardPlaces: Place[] = []
   /** 取り消しの単位。切り取り中（⌘X）の文も一緒に戻す */
   private history: Snapshot[] = []
   private future: Snapshot[] = []
@@ -71,6 +81,7 @@ class DocStore {
    */
   setFocus(id: string | null, hint?: Hint, trail?: string[]) {
     if (id === this.focus) return
+    this.remember()
     this.focus = id
     this.trail = id ? (trail ?? this.ancestry(id) ?? []) : []
     this.open = new Set()
@@ -117,6 +128,56 @@ class DocStore {
     this.reveal(hint)
     this.renderer?.(hint)
     this.notify()
+  }
+
+  /** 別の場所へ飛ぶ（⌘P・右の欄など）。今の場所を移動の履歴に覚えてから goto する（ADR 0039） */
+  jump(hint: Hint) {
+    this.remember()
+    this.goto(hint)
+  }
+
+  /** 今の場所（ズームとカーソル） */
+  private here(): Place {
+    return { focus: this.focus, trail: [...this.trail], at: this.locator?.() }
+  }
+
+  /** 移動の前に、今の場所を履歴に覚える。進む先は捨てる */
+  private remember() {
+    const p = this.here()
+    const top = this.backPlaces[this.backPlaces.length - 1]
+    if (top && top.focus === p.focus && top.at?.id === p.at?.id && top.at?.key === p.at?.key) return
+    this.backPlaces.push(p)
+    if (this.backPlaces.length > PLACES) this.backPlaces.shift()
+    this.forwardPlaces = []
+  }
+
+  canGoBack(): boolean {
+    return this.backPlaces.length > 0
+  }
+
+  canGoForward(): boolean {
+    return this.forwardPlaces.length > 0
+  }
+
+  /** 移動の履歴を戻る（dir = -1）・進む（dir = 1）。消えた文の場所は飛ばす（ADR 0039） */
+  travel(dir: -1 | 1): boolean {
+    const [from, to] = dir < 0 ? [this.backPlaces, this.forwardPlaces] : [this.forwardPlaces, this.backPlaces]
+    const exists = (id: string) => this.outline.sentences.some((s) => s.id === id)
+    let p: Place | undefined
+    while ((p = from.pop()) && ((p.focus && !exists(p.focus)) || (p.at && !exists(p.at.id))));
+    if (!p) return false
+    to.push(this.here())
+    if (p.focus !== this.focus) {
+      this.open = new Set()
+      this.shown = new Set()
+    }
+    this.focus = p.focus
+    this.trail = p.trail
+    this.relayout()
+    this.reveal(p.at)
+    this.renderer?.(p.at)
+    this.notify()
+    return true
   }
 
   /** 出現の支え（∵・+）を出す・畳む（show を省けば切り替える）。文書は変えない（ADR 0035） */
@@ -175,6 +236,8 @@ class DocStore {
     this.open = new Set()
     this.shown = new Set()
     this.focus = null
+    this.backPlaces = []
+    this.forwardPlaces = []
     this.relayout()
     this.history = []
     this.future = []
