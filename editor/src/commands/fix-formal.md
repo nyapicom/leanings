@@ -1,7 +1,7 @@
 ---
 title: 誤訳を直す
 output: edits
-targets: document, subtree, sentence
+targets: subtree, sentence
 ---
 # 誤訳を直す
 

@@ -24,7 +24,7 @@ export const builtinCommands: AiCommand[] = [
 export const commandTemplate = `---
 title: 新しいコマンド
 output: report                # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめ、差分を見せる）
-targets: document, sentence   # document（文書全体）・sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
+targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
 # edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof
 ---
 # AI への手順

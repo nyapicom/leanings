@@ -64,7 +64,7 @@ sentence s_ug0430 "確立した文は、主張していなくても ⊢ と太�
 sentence s_ug0440 "形式化が本文の意味と合っているか（誤訳）は、AI のコマンド「誤訳を直す」で確かめられる"
 sentence s_ug0500 "AI のコマンド" • s_ug0510 • s_ug0520 • s_ug0530 • s_ug0540 • s_ug0550
 sentence s_ug0510 "⌘⇧P（F1）のコマンドパレットから、手元の AI の CLI（Claude Code・Codex・Gemini、または自分で足したコマンド）に頼む"
-sentence s_ug0520 "対象は、文書全体・カーソルの文・カーソルの文とその下（配置の木の子孫）から選ぶ"
+sentence s_ug0520 "対象は、カーソルの文・カーソルの文とその下（配置の木の子孫）から選ぶ。AI には文書の中身も渡すので、まわりの文脈は読める"
 sentence s_ug0530 "組み込みのコマンド" • s_ug0531 • s_ug0532 • s_ug0533 • s_ug0534 • s_ug0535 • s_ug0536 • s_ug0537 • s_ug0538
 sentence s_ug0531 "形式化して証明する"
 sentence s_ug0532 "誤訳を直す"

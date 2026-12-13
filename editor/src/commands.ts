@@ -4,7 +4,7 @@
 //   ---
 //   title: 誤訳を直す
 //   output: edits                 # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめる）
-//   targets: document, sentence   # 何について頼むか（パレットに対象ごとに出る）
+//   targets: sentence, subtree    # 何について頼むか（パレットに対象ごとに出る）
 //   edits: formal, proof          # edits のとき、何を書き換えてよいか（text：本文・formal：形式化・proof：証明）
 //   ---
 //   手順…
@@ -15,14 +15,14 @@ import { childrenOf, type Derived } from './layout.ts'
 
 export type CommandOutput = 'report' | 'edits'
 /**
- * document：文書全体。sentence：カーソルの文（行をまたいで選んでいればその文たち）。
+ * sentence：カーソルの文（行をまたいで選んでいればその文たち）。
  * subtree：カーソルの文とその下（配置の木の子孫。前提・裏付け・例・その他の子と、そのさらに下）
+ * 文書全体（document）は対象が大きくなりすぎるので外した（ADR 0047）。前のファイルに書いてあれば読み飛ばす
  */
-export type CommandTarget = 'document' | 'sentence' | 'subtree'
-const allTargets: CommandTarget[] = ['document', 'sentence', 'subtree']
+export type CommandTarget = 'sentence' | 'subtree'
+const allTargets: CommandTarget[] = ['sentence', 'subtree']
 
 export const targetLabels: Record<CommandTarget, string> = {
-  document: '文書全体',
   sentence: 'カーソルの文',
   subtree: 'カーソルの文とその下',
 }
@@ -58,9 +58,10 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
   const errs: string[] = []
   const output = (meta.output || 'report') as CommandOutput
   if (output !== 'report' && output !== 'edits') errs.push(`output は report か edits（${meta.output}）`)
-  const targets = (meta.targets || meta.target || 'document')
+  const written = (meta.targets || meta.target || '')
     .split(/[,\s]+/)
-    .filter(Boolean) as CommandTarget[]
+    .filter((t) => t && t !== 'document') as CommandTarget[]
+  const targets: CommandTarget[] = written.length ? written : ['sentence', 'subtree']
   const bad = targets.filter((t) => !allTargets.includes(t))
   if (bad.length) errs.push(`知らない targets：${bad.join(', ')}（${allTargets.join('・')}）`)
   const scopes = (meta.edits || 'formal, proof').split(/[,\s]+/).filter(Boolean) as EditScope[]
@@ -105,11 +106,10 @@ export function descendants(o: Outline, ids: string[], derived?: Derived): strin
   return o.sentences.filter((s) => seen.has(s.id)).map((s) => s.id)
 }
 
-/** 対象の文の ID。document なら空 */
+/** 対象の文の ID */
 export function targetIds(target: CommandTarget, cursor: string[], o?: Outline, derived?: Derived): string[] {
-  if (target === 'sentence') return cursor
   if (target === 'subtree' && o) return descendants(o, cursor, derived)
-  return []
+  return cursor
 }
 
 /** Leanings の形式化と証明の書き方（edits のコマンドに、エディタが足す） */

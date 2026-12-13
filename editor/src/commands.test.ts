@@ -9,12 +9,14 @@ test('parseCommand：設定と手順を読み、誤りを示す', () => {
   const c = parseCommand('p', 'fix', '---\ntitle: 直す\noutput: edits # 案\ntargets: document, sentence\n---\n手順\n')
   assert.equal(c.title, '直す')
   assert.equal(c.output, 'edits')
-  assert.deepEqual(c.targets, ['document', 'sentence'])
+  // 文書全体（document）は外した（ADR 0047）。前のファイルに書いてあれば読み飛ばす
+  assert.deepEqual(c.targets, ['sentence'])
   assert.equal(c.body, '手順')
   assert.equal(c.error, undefined)
   const d = parseCommand('q', 'raw', '設定なしの手順')
   assert.equal(d.title, 'raw')
-  assert.deepEqual(d.targets, ['document'])
+  assert.deepEqual(d.targets, ['sentence', 'subtree'])
+  assert.deepEqual(parseCommand('d', 'doc', '---\ntargets: document\n---\nあ').targets, ['sentence', 'subtree'])
   assert.equal(d.output, 'report')
   assert.ok(parseCommand('r', 'x', '---\noutput: patch\ntargets: all\n---\nあ').error)
 })
@@ -46,7 +48,6 @@ const outline = (): Outline => ({
 
 test('targetIds・applyEdits・buildPrompt', () => {
   const o = outline()
-  assert.deepEqual(targetIds('document', ['s_c']), [])
   assert.deepEqual(targetIds('sentence', ['s_c']), ['s_c'])
   const o2 = applyEdits(o, [
     { kind: 'formal', id: 's_a', text: '1 = 1' },

@@ -541,11 +541,11 @@ export default function App() {
     }
     const cursor = targetSentenceIds(editor)
     const ids = targetIds(target, cursor, store.outline, store.derived)
-    if (target !== 'document' && !ids.length) return setStatus('文にカーソルがない')
-    const range = target === 'document' ? null : ids
+    if (!ids.length) return setStatus('文にカーソルがない')
+    const range = ids
     const id = ++jobSeq.current
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
-    const head = ids.length ? (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || '空の文' : '文書全体'
+    const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || '空の文'
     const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
     // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
     const clash = jobsRef.current.find((j) => j.path === p && active(j) && rangesOverlap(j.range, range))
@@ -563,11 +563,11 @@ export default function App() {
     await sync()
     const o = store.outline
     const ids = targetIds(target, cursor.filter((id) => o.sentences.some((s) => s.id === id)), o, store.derived)
-    if (target !== 'document' && !ids.length) {
+    if (!ids.length) {
       setJobs((js) => js.filter((j) => j.id !== job.id))
       return setStatus(`「${cmd.title}」の対象の文がなくなったので、やめた`)
     }
-    const range = target === 'document' ? null : ids
+    const range = ids
     const source = outlineToLean(o)
     const srcKeys = commandKeys(source)
     // 今の Lean のエラー（正本を書いた版の診断）

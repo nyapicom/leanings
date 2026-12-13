@@ -1,7 +1,7 @@
 ---
 title: Lean のエラーを直す
 output: edits
-targets: document, subtree, sentence
+targets: subtree, sentence
 ---
 # Lean のエラーを直す
 
