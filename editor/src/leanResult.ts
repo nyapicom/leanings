@@ -1,5 +1,5 @@
 // Lean の結果（Leanings.getDoc の DocJson と診断）を、画面に出す形にする。どれも純粋な関数。
-import { proofKey, sameGroup, type DocJson, type SentenceJson } from './model.ts'
+import { coversGroup, proofKey, type DocJson, type SentenceJson } from './model.ts'
 
 /** 診断のうち、ここで使うもの（LSP の Diagnostic の一部） */
 export interface DiagnosticLike {
@@ -36,7 +36,7 @@ export function errorsOf(doc: DocJson, diags: DiagnosticLike[]): DocErrors {
 }
 
 /**
- * 証明済みの組の鍵（`<結論>|<proofKey>`）。証明が使った前提（ADR 0019）が書いた組と同じなら、その組も証明済み
+ * 証明済みの組の鍵（`<結論>|<proofKey>`）。証明が使った前提（ADR 0019）が書いた組に含まれれば、その組も証明済み（ADR 0055）
  */
 export function provedGroups(doc: DocJson): string[] {
   return doc.sentences.flatMap((s) =>
@@ -44,7 +44,7 @@ export function provedGroups(doc: DocJson): string[] {
       .filter((p) => p.done)
       .flatMap((p) => [
         `${s.id}|${proofKey(p.premises)}`,
-        ...(p.derived ? s.froms.filter((g) => sameGroup(g, p.premises)).map((g) => `${s.id}|${proofKey(g)}`) : []),
+        ...(p.derived ? s.froms.filter((g) => coversGroup(p.premises, g)).map((g) => `${s.id}|${proofKey(g)}`) : []),
       ]),
   )
 }

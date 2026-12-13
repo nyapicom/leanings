@@ -106,6 +106,13 @@ export function sameGroup(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((x) => b.includes(x))
 }
 
+/**
+ * 証明が使った前提 used で、書いた組 group も示せる（used ⊆ group。弱化。ADR 0055）
+ */
+export function coversGroup(used: string[], group: string[]): boolean {
+  return used.every((x) => group.includes(x))
+}
+
 /** 組の証明のキー */
 export function proofKey(group: string[]): string {
   return group.join(' ')

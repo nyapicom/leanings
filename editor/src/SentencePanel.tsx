@@ -1,6 +1,6 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import type { Editor } from '@tiptap/react'
-import { establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { coversGroup, establishedOf, proofKey, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
@@ -65,7 +65,7 @@ export function SentencePanel(props: {
     const err = extraErrors[`proof:${sel.id}|${key}`]
     const ps = proofsOf(sel.id)
     const p = ps.find((p) => !p.derived && proofKey(p.premises) === key)
-    const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
+    const d = ps.find((p) => p.derived && p.done && coversGroup(p.premises, group))
     return { err, done: (!!p?.done && !err) || !!d }
   }
   /** 証明（ADR 0019）の状態 */
