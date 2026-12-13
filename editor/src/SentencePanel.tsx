@@ -1,6 +1,6 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import type { Editor } from '@tiptap/react'
-import { coversGroup, establishedOf, proofKey, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { coversGroup, establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
@@ -65,8 +65,11 @@ export function SentencePanel(props: {
     const err = extraErrors[`proof:${sel.id}|${key}`]
     const ps = proofsOf(sel.id)
     const p = ps.find((p) => !p.derived && proofKey(p.premises) === key)
-    const d = ps.find((p) => p.derived && p.done && coversGroup(p.premises, group))
-    return { err, done: (!!p?.done && !err) || !!d }
+    const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
+    // 証明が組の一部しか使わないなら、残りはその証明に要らない前提（ADR 0056）
+    const u = ps.find((p) => p.derived && p.done && coversGroup(p.premises, group))
+    const unused = u ? group.filter((x) => !u.premises.includes(x)) : []
+    return { err, done: (!!p?.done && !err) || !!d, unused }
   }
   /** 証明（ADR 0019）の状態 */
   const prove = (() => {
@@ -211,6 +214,9 @@ export function SentencePanel(props: {
                       : '引き受け（⇐）'}
                 </span>
               </div>
+              {st.unused.length > 0 && (
+                <div className="muted">証明はこの前提を使っていない（要らない）：{st.unused.map(label).join('、')}</div>
+              )}
               {g.map((f) => (
                 <div key={f} className="from">
                   <span>{label(f)}</span>

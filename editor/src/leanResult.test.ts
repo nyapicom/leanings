@@ -33,7 +33,7 @@ test('エラーを文と形式化・証明に結びつける', () => {
   assert.deepEqual(r.extra, { 'formal:a': '形式化', 'proof:b|a': '組', 'prove:a': '証明' })
 })
 
-test('証明済みの組：証明が使った前提が書いた組と同じなら、その組も（並びは問わない）', () => {
+test('証明済みの組：証明が使った前提が書いた組と同じなら、その組も', () => {
   const doc: DocJson = {
     sentences: [
       sentence('c', 1, {
@@ -52,15 +52,15 @@ test('証明済みの組：証明が使った前提が書いた組と同じな�
   assert.deepEqual([...derivedOf(doc)], [['c', ['a', 'b']]])
 })
 
-test('証明済みの組：証明が使った前提が書いた組に含まれれば、その組も（弱化。ADR 0055）', () => {
+test('証明済みの組：証明が使った前提が書いた組より少ないなら、その組は証明済みにしない（ADR 0056）', () => {
   const doc: DocJson = {
     sentences: [
       sentence('c', 1, {
-        froms: [['a'], ['a', 'b'], ['x']],
+        froms: [['a'], ['a', 'b']],
         proofs: [{ premises: [], text: '', done: true, derived: true }],
       }),
       sentence('d', 2, {
-        froms: [['a', 'b'], ['b']],
+        froms: [['a', 'b']],
         proofs: [{ premises: ['a'], text: '', done: true, derived: true }],
       }),
     ],
@@ -68,5 +68,5 @@ test('証明済みの組：証明が使った前提が書いた組に含まれ�
     problems: [],
     extra: [],
   }
-  assert.deepEqual(provedGroups(doc), ['c|', 'c|a', 'c|a b', 'c|x', 'd|a', 'd|a b'])
+  assert.deepEqual(provedGroups(doc), ['c|', 'd|a'])
 })
