@@ -18,6 +18,7 @@ mod workspace;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(lsp::AppState::default())
         .setup(|app| {
             // アプリのメニューに「設定…」（⌘,）を足す（ADR 0025）。押されたら画面に知らせる

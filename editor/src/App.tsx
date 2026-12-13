@@ -17,6 +17,7 @@ import { builtinCommands, commandTemplate } from './builtins.ts'
 import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
 import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
+import { notifyAway } from './notify.ts'
 import { derivedOf, errorsOf, provedGroups } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
@@ -584,7 +585,14 @@ export default function App() {
       patch: (f) => updateJob(id, f),
       label: (id) => labelOf(o, id) || id,
     }, ids)
-    if (openJobRef.current !== id && jobsRef.current.some((j) => j.id === id)) setStatus(`「${cmd.title}」が終わった（行末か上の印から結果を開く）`)
+    // 最後の結果が描かれてから読む
+    await new Promise((r) => setTimeout(r, 0))
+    const done = jobsRef.current.find((j) => j.id === id)
+    if (!done) return
+    if (openJobRef.current !== id) setStatus(`「${cmd.title}」が終わった（行末か上の印から結果を開く）`)
+    // アプリを見ていなければ OS の通知で知らせる（ADR 0044）
+    const n = done.result.edits?.length
+    void notifyAway(`${cmd.title}が終わった`, `${job.where}（${baseName(p)}）：${n ? `案 ${n} 件` : done.result.text.startsWith('エラー') ? 'エラー' : '結果あり'}`)
   }
   const startJobRef = useRef(startJob)
   startJobRef.current = startJob
