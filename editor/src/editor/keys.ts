@@ -45,9 +45,6 @@ export const SentenceKeys = Extension.create({
       // ⌘. でカーソルの文にズームし、⌘⇧. で1段戻る（ADR 0038）
       'Mod-.': () => zoomIn(ed()),
       'Shift-Mod-.': () => zoomOut(ed()),
-      // VS Code と同じく ⌃- で移動の履歴を戻り、⌃⇧- で進む（ADR 0039）
-      'Ctrl--': () => (pullTexts(ed()), store.travel(-1), true),
-      'Shift-Ctrl--': () => (pullTexts(ed()), store.travel(1), true),
       'Mod-x': () => clip(ed(), 'move'),
       'Mod-c': () => clip(ed(), 'ref'),
       // ⌘Enter で「主張」を切り替える

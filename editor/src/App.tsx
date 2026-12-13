@@ -189,6 +189,13 @@ export default function App() {
       else if (mod && !e.altKey && key === 'f') take(() => searchRef.current.open())
       else if (mod && !e.altKey && key === 'g' && searchRef.current.isOpen) take(() => searchRef.current.step(e.shiftKey ? -1 : 1))
       else if (mod && !e.shiftKey && !e.altKey && e.key === ',') take(() => openSettingsRef.current())
+      // VS Code と同じく ⌃- で移動の履歴を戻り、⌃⇧- で進む（ADR 0039）。JIS 配列では ⇧- の文字が = になり、
+      // キーの名前では拾えないので、物理キー（code）で見る
+      else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Minus')
+        take(() => {
+          if (editor) pullTexts(editor)
+          store.travel(e.shiftKey ? 1 : -1)
+        })
       else if (e.key === 'Escape') {
         if (reportRef.current && !reportRef.current.busy) editor?.commands.focus()
         setReport((r) => (r && !r.busy ? null : r))
@@ -356,6 +363,21 @@ export default function App() {
     // パンくずの祖先へ戻るなら、道をそこまでにする
     store.setFocus(id, at ? { id: at, end: true } : undefined, i >= 0 ? store.trail.slice(0, i) : undefined)
   }
+
+  /**
+   * パンくずのボタン：押した瞬間に動かし、エディタのフォーカスを外さない。WKWebView では、エディタから
+   * フォーカスが移る1回目の押しが click にならないことがある。キーボード（detail が 0 の click）でも押せる
+   */
+  const pressNow = (f: () => void) => ({
+    onMouseDown: (e: React.MouseEvent) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      f()
+    },
+    onClick: (e: React.MouseEvent) => {
+      if (e.detail === 0) f()
+    },
+  })
 
   /** ⌘P で探す文（本文のある文。説明は祖先） */
   const sentenceItems = (): PaletteItem[] =>
@@ -712,13 +734,13 @@ export default function App() {
           {search.bar}
           {store.focus && (
             <nav className="crumbs" aria-label="ズームしている場所">
-              <button className="link" onClick={() => zoomTo(null)} title="文書全体（⌘⇧. で1段戻る）">
+              <button className="link" {...pressNow(() => zoomTo(null))} title="文書全体（⌘⇧. で1段戻る）">
                 {baseName(path.current) || '全体'}
               </button>
               {store.trail.map((a) => (
                 <span key={a}>
                   <span className="sep">›</span>
-                  <button className="link" onClick={() => zoomTo(a)}>
+                  <button className="link" {...pressNow(() => zoomTo(a))}>
                     {short(label(a), 24)}
                   </button>
                 </span>
