@@ -456,3 +456,25 @@ export function describeError(keys: string[], m: { line: number; message: string
     kind === 'formal' ? `${id} の形式化` : kind === 'proof' ? `${id} の証明` : kind === 'sentence' ? `${id} の本文の行` : `文の外（${m.line + 1} 行目）`
   return `- ${where}：${m.message.replace(/\n/g, '\n  ')}`
 }
+
+/**
+ * 頼んだ後に変わった文への案（ADR 0041）：案の文が頼んだときの文書にあり、今は違う（消えた）もの。
+ * 並べて動かしている間にほかのコマンドの案や手で変えた文に、古い案を重ねないため
+ */
+export function staleKeys(snapshot: Outline, current: Outline, edits: Edit[]): Set<string> {
+  const out = new Set<string>()
+  for (const e of edits) {
+    const before = get(snapshot, e.id)
+    if (!before) continue
+    const now = get(current, e.id)
+    if (!now || JSON.stringify(now) !== JSON.stringify(before)) out.add(editKey(e))
+  }
+  return out
+}
+
+/** 実行の範囲（文の ID。null は文書全体）が重なるか（ADR 0041） */
+export function rangesOverlap(a: string[] | null, b: string[] | null): boolean {
+  if (!a || !b) return true
+  const s = new Set(a)
+  return b.some((id) => s.has(id))
+}

@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
-import { establishedOf, outlineFromLean, outlineToLean, type DocJson } from './model.ts'
+import { establishedOf, outlineFromLean, outlineToLean, type DocJson, type Outline } from './model.ts'
 import { get, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -15,7 +15,7 @@ import { SentencePanel } from './SentencePanel.tsx'
 import { useSearch } from './SearchBar.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
 import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
-import { applyEdits, commandKeys, describeError, pruneEdits, realizeIds } from './edits.ts'
+import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
 import { runAiCommand, type LeanMsg } from './runCommand.ts'
 import { derivedOf, errorsOf, provedGroups } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
@@ -29,6 +29,7 @@ import {
   labelOf,
   provedKey,
   pullTexts,
+  runningKey,
   render,
   setRelation,
   statusKey,
@@ -42,6 +43,22 @@ const DEBOUNCE_MS = 400
 
 /** 長い本文を max 文字で切る */
 const short = (t: string, max: number) => (t.length > max ? t.slice(0, max) + '…' : t)
+
+/** AI のコマンドの実行（ADR 0041） */
+interface Job {
+  id: number
+  /** コマンドの題（上の印に出す） */
+  name: string
+  /** 対象の最初の文の本文の頭（上の印に出す） */
+  where: string
+  /** 頼んだ文書 */
+  path: string
+  /** 対象の文。null は文書全体 */
+  range: string[] | null
+  /** 頼んだときの文書 */
+  snapshot: Outline
+  result: ResultState
+}
 
 export default function App() {
   const lean = useRef(new LeanClient())
@@ -71,10 +88,35 @@ export default function App() {
   const [settings, setSettings] = useState<SettingsSection | null>(null)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
-  /** AI のコマンドの結果（null は閉じている） */
-  const [report, setReport] = useState<ResultState | null>(null)
+  /**
+   * AI のコマンドの実行（ADR 0041）。範囲の重ならないものは並べて動かす。range は対象の文（null は文書全体）、
+   * snapshot は頼んだときの文書。結果の欄に出しているのは openJob の1つ
+   */
+  const [jobs, setJobs] = useState<Job[]>([])
+  const [openJob, setOpenJob] = useState<number | null>(null)
+  const openJobRef = useRef(openJob)
+  openJobRef.current = openJob
+  const jobSeq = useRef(0)
+  const jobsRef = useRef(jobs)
+  jobsRef.current = jobs
+  const report = jobs.find((j) => j.id === openJob)?.result ?? null
   const reportRef = useRef(report)
   reportRef.current = report
+  const updateJob = (id: number, f: (r: ResultState) => ResultState) =>
+    setJobs((js) => js.map((j) => (j.id === id ? { ...j, result: f(j.result) } : j)))
+  /** 結果の欄を閉じる。動いているものは隠すだけ（裏で続く）、終わったものは捨てる */
+  const closeJob = (id: number | null) => {
+    if (id == null) return
+    setOpenJob(null)
+    setJobs((js) => js.filter((j) => j.id !== id || j.result.busy))
+  }
+  const closeJobRef = useRef(closeJob)
+  closeJobRef.current = closeJob
+  /** 動いているものをやめる（結果を捨てる。AI の CLI は裏で終わるまで動く） */
+  const cancelJob = (id: number) => {
+    setOpenJob(null)
+    setJobs((js) => js.filter((j) => j.id !== id))
+  }
   /** ワークスペースのコマンド（ADR 0026） */
   const [wsCommands, setWsCommands] = useState<AiCommand[]>([])
   /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
@@ -110,6 +152,14 @@ export default function App() {
   searchOpen.current = search.isOpen
   const searchRef = useRef(search)
   searchRef.current = search
+
+  // 実行中の範囲を行に示す（ADR 0041）
+  useEffect(() => {
+    if (!editor) return
+    const run: Record<string, string> = {}
+    for (const j of jobs) if (j.result.busy && j.path === path.current) for (const id of j.range ?? ['*']) run[id] ??= j.name
+    whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, run)))
+  }, [editor, jobs])
 
   /** Lean の結果を画面に反映する */
   const applyDoc = useCallback(
@@ -197,8 +247,8 @@ export default function App() {
           store.travel(e.shiftKey ? 1 : -1)
         })
       else if (e.key === 'Escape') {
-        if (reportRef.current && !reportRef.current.busy) editor?.commands.focus()
-        setReport((r) => (r && !r.busy ? null : r))
+        if (reportRef.current) editor?.commands.focus()
+        closeJobRef.current(openJobRef.current)
         // 設定の欄はここで閉じると中のキーの処理まで届かないので、ここでエディタに戻す
         if (settingsRef.current) editor?.commands.focus()
         setSettings(null)
@@ -466,6 +516,10 @@ export default function App() {
     }
     const ids = targetIds(target, targetSentenceIds(editor), store.outline, store.derived)
     if (target !== 'document' && !ids.length) return setStatus('文にカーソルがない')
+    // 範囲の重なるコマンドが動いていれば頼まない（ADR 0041）
+    const range = target === 'document' ? null : ids
+    const clash = jobsRef.current.find((j) => j.result.busy && rangesOverlap(j.range, range))
+    if (clash) return setStatus(`「${clash.name}」の実行中の範囲と重なるので、終わるまで待つ`)
     clearTimeout(timer.current)
     await sync()
     const o = store.outline
@@ -477,24 +531,40 @@ export default function App() {
         ? diagsRef.current.filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message }))
         : []
     const title = `${cmd.title}：${baseName(p)}（${targetLabels[target]}${ids.length ? ` ${ids.length} 文` : ''}・${use.name}）`
+    const id = ++jobSeq.current
+    // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
+    const head = ids.length ? (labelOf(o, ids[0]) ?? '').slice(0, 12) || '空の文' : '文書全体'
+    setJobs((js) => [...js, { id, name: cmd.title, where: head, path: p, range, snapshot: o, result: { title, text: '', busy: true } }])
+    setOpenJob(id)
+    setStatus('')
     await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors), title, use.name, {
       ask: (prompt) => invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
-      show: setReport,
-      patch: (f) => setReport((r) => (r?.title === title ? f(r) : r)),
+      show: (r) => updateJob(id, () => r),
+      patch: (f) => updateJob(id, f),
       label: (id) => labelOf(o, id) || id,
     }, ids)
+    if (openJobRef.current !== id && jobsRef.current.some((j) => j.id === id)) setStatus(`「${cmd.title}」が終わった（上の印から結果を開く）`)
   }
 
   /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
   const applyChosen = () => {
-    if (!report?.edits || !editor) return
-    const chosen = report.edits.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
-    if (!chosen.length) return
-    // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
+    const job = jobs.find((j) => j.id === openJob)
+    if (!job?.result.edits || !editor) return
+    if (job.path !== path.current) return setStatus('頼んだ文書を開いていない')
     const o = store.outline
-    store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
-    setReport({ ...report, applied: true })
+    // 頼んだ後に変わった文への案は入れない（ADR 0041）
+    const stale = staleKeys(job.snapshot, o, job.result.edits.filter((e) => e.accept).map((e) => e.edit))
+    const rows = job.result.edits.map((e) =>
+      stale.has(e.key) ? { ...e, status: 'unknown' as const, accept: false, errors: '頼んだ後に文が変わったので入れない' } : e,
+    )
+    const chosen = rows.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
+    if (chosen.length) {
+      // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
+      store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
+    }
+    updateJob(job.id, (r) => ({ ...r, edits: rows, applied: chosen.length > 0 || r.applied }))
+    if (stale.size) setStatus(`頼んだ後に変わった文への案 ${stale.size} 件は入れなかった`)
   }
 
   // ---- コマンドパレット（ADR 0022） ----
@@ -686,13 +756,17 @@ export default function App() {
           }}
         />
       )}
-      {report && (
+      {report && openJob != null && (
         <Result
           result={report}
-          onChange={setReport}
+          onChange={(r) => updateJob(openJob, () => r)}
           onApply={applyChosen}
           onClose={() => {
-            setReport(null)
+            closeJob(openJob)
+            backToEditor()
+          }}
+          onCancel={() => {
+            cancelJob(openJob)
             backToEditor()
           }}
         />
@@ -725,6 +799,18 @@ export default function App() {
             {store.clip.ids.length > 1 ? ` ほか${store.clip.ids.length - 1}文` : ''}（⌘V で置く）
           </span>
         )}
+        {jobs.map((j) => (
+          <button
+            key={j.id}
+            className={`job${j.result.busy ? ' busy' : ''}`}
+            onClick={() => setOpenJob(j.id)}
+            title={`${j.result.title}（押すと結果を開く）`}
+          >
+            {j.result.busy ? '⟳ ' : '✓ '}
+            {j.name.replace(/（.*?）$/, '')}・{j.where}
+            {!j.result.busy && j.result.edits?.length && !j.result.applied ? `：案 ${j.result.edits.length}` : ''}
+          </button>
+        ))}
         <span className="status">{status}</span>
         <button className="ws" onClick={() => openSettings()} title="設定（⌘,）">
           設定

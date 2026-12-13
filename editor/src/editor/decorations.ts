@@ -160,3 +160,37 @@ export const Proved = Extension.create({
     ]
   },
 })
+
+/**
+ * AI のコマンドの実行中の範囲（ADR 0041）。文の ID → コマンドの題。`*` は文書全体
+ */
+export const runningKey = new PluginKey<Record<string, string>>('running')
+
+export const Running = Extension.create({
+  name: 'running',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<Record<string, string>>({
+        key: runningKey,
+        state: {
+          init: () => ({}),
+          apply: (tr, v) => tr.getMeta(runningKey) ?? v,
+        },
+        props: {
+          decorations(state) {
+            const run = runningKey.getState(state) ?? {}
+            if (!Object.keys(run).length) return DecorationSet.empty
+            const decos: Decoration[] = []
+            state.doc.descendants((n, pos) => {
+              if (n.type.name !== 'listItem') return true
+              const t = run[n.attrs.id] ?? run['*']
+              if (t) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: `${t} を実行中` }))
+              return true
+            })
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})

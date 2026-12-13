@@ -3,7 +3,7 @@ import Leanings
 sentence s_15ad42 "普段Obsidianでやってるような日記をLeanの自作エディタ（Leanings）で取るテスト"
 sentence s_a54d97 "Leanings概要" • s_d299bc • s_963c5b
 sentence s_9e0bf4 "Leanings考え書き出し" • s_838839 • s_d53328 • s_5538e7 • s_7b84cd
-sentence s_3245e8 "真偽を自動で高速・低コストで判定できる分野は、AIによって加速する" • s_fef08b • s_bb8072 + s_8ed4cd + s_42551c + s_383acf
+sentence s_3245e8 "真偽を自動で高速・低コストで判定できる分野は、AIによって加速する" ⇐ s_c0a522 s_2299df s_1ebe5f + s_8ed4cd + s_42551c + s_383acf • s_fef08b • s_bb8072
 sentence s_fef08b "あるいは、まだなくてもそういう仕組を作りやすいなら加速しやすい"
 sentence s_bb8072 "同値かまでは分からない"
 sentence s_8ed4cd "数学：Leanなど、証明の真偽を自動判定する仕組みがあり、成功した"
@@ -29,3 +29,9 @@ sentence s_70ddf4 "文だけで読んでもらいたいときは、量化記号�
 sentence s_7b84cd "小さなメリット" • s_dc5298
 sentence s_d53328 "形式的に書くと、言いたいことをはっきりさせられる" • s_0a58d0 • s_92d531
 sentence s_5538e7 "論理と表示を分けると、読み手に合わせて見せ方を変えられる" • s_0028dd
+sentence s_c0a522 "AIは、判定にかけられる候補を人手より速く出せる"
+sentence s_2299df "真偽を速く安く判定できれば、通らなかった候補を捨ててすぐ次を試せる" • s_23814d
+sentence s_1ebe5f "試行を増やすことで、役に立つ成果にたどり着くまでの時間が短くなる" • s_295a44
+sentence s_23814d "判定を通った候補が、そもそも解きたかった問題に答えているとは限らない" • s_c66618
+sentence s_295a44 "加速したかは、同じ課題で同じ水準の成果を得るまでの時間をAIの有無で比べたい（要確認：比較できる事例）"
+sentence s_c66618 "例えば証明が通っても、形式化した命題が元の問いと合っているかは別に確かめる必要がある"

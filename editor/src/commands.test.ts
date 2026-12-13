@@ -236,3 +236,18 @@ test('子の並びを置き換える（ADR 0034）：読み取り・本文は変
   assert.match(pr, /- s_r（対象の根）：題/)
   assert.doesNotMatch(pr, /- s_a（対象の根）/)
 })
+
+test('並べて動かす（ADR 0041）：範囲の重なりと、頼んだ後に変わった文への案', async () => {
+  const { rangesOverlap, staleKeys } = await import('./edits.ts')
+  assert.ok(rangesOverlap(null, ['s_a']))
+  assert.ok(rangesOverlap(['s_a', 's_b'], ['s_b']))
+  assert.ok(!rangesOverlap(['s_a'], ['s_b']))
+  const o = outline()
+  const now = { ...o, sentences: o.sentences.map((s) => (s.id === 's_a' ? { ...s, text: '変えた' } : s)) }
+  const es = [
+    { kind: 'text' as const, id: 's_a', text: 'x' },
+    { kind: 'text' as const, id: 's_b', text: 'y' },
+    { kind: 'text' as const, id: 'new_1', text: 'z' },
+  ]
+  assert.deepEqual([...staleKeys(o, now, es)], ['text:s_a'])
+})

@@ -191,7 +191,6 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .ai-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
 .settings-backdrop { background: rgba(0, 0, 0, 0.6); }
 /* AI のコマンドの実行中は操作できないので、設定の画面と同じくらい暗くする */
-.busy-backdrop { background: rgba(0, 0, 0, 0.6); }
 .report-backdrop { transition: background 0.2s; }
 .result-body { overflow: auto; }
 .result-body > pre { margin: 0; padding: 12px 14px; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; }
@@ -217,3 +216,9 @@ header .docs { font: inherit; font-size: 12px; max-width: 320px; }
 .command-row { flex-direction: column; align-items: stretch; cursor: pointer; }
 .command-head { display: flex; gap: 8px; align-items: center; }
 .command-source { margin: 6px 0 0; padding: 8px; background: var(--panel); border-radius: 4px; white-space: pre-wrap; font: 12px/1.5 ui-monospace, Menlo, monospace; cursor: text; user-select: text; max-height: 40vh; overflow: auto; }
+
+/* AI のコマンドの実行（ADR 0041）：上の印と、実行中の範囲の行 */
+header .job { font: inherit; font-size: 12px; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--muted); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+header .job.busy { color: var(--follows); border-color: var(--follows); }
+.editor li.running > p { background: linear-gradient(90deg, rgba(37, 99, 235, 0.14), rgba(37, 99, 235, 0.04)); background-size: 200% 100%; animation: running 1.6s ease-in-out infinite alternate; border-radius: 3px; }
+@keyframes running { from { background-position: 0 0; } to { background-position: 100% 0; } }

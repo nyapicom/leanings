@@ -47,6 +47,8 @@ export function Result(props: {
   onChange: (r: ResultState) => void
   onApply: () => void
   onClose: () => void
+  /** 動いているものをやめる（ADR 0041） */
+  onCancel: () => void
 }) {
   const r = props.result
   const rows = useRef<(HTMLDivElement | null)[]>([])
@@ -62,7 +64,7 @@ export function Result(props: {
   const cmp = hasEdits && r.compare && !checking ? r.compare(usable) : null
 
   return (
-    <div className={r.busy ? 'report-backdrop busy-backdrop' : 'report-backdrop'} onMouseDown={() => !r.busy && props.onClose()}>
+    <div className="report-backdrop" onMouseDown={() => props.onClose()}>
       <div
         className="report"
         onMouseDown={(e) => e.stopPropagation()}
@@ -81,8 +83,13 @@ export function Result(props: {
                 選んだ {chosen.length} 件を入れる（⌘Enter）
               </button>
             )}
-            <button className="link" onClick={props.onClose} disabled={r.busy}>
-              閉じる（Esc）
+            {r.busy && (
+              <button className="link" onClick={props.onCancel} title="結果を捨てる">
+                やめる
+              </button>
+            )}
+            <button className="link" onClick={props.onClose} title={r.busy ? '裏で続く。上の印から開き直せる' : undefined}>
+              {r.busy ? '隠す（Esc）' : '閉じる（Esc）'}
             </button>
           </span>
         </div>
