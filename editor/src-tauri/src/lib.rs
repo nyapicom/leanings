@@ -4,7 +4,7 @@
 //! - 正本の Lean ファイルを読み書きする。
 //!
 //! `lsp.rs`（言語サーバー）・`workspace.rs`（文書とコマンドのファイル）・`lean.rs`（Lake と `lake env lean`）・
-//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）に分ける。
+//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）・`mathlib.rs`（ワークスペースの Mathlib）に分ける。
 
 use tauri::Emitter;
 
@@ -14,6 +14,7 @@ mod i18n;
 mod lean;
 mod library;
 mod lsp;
+mod mathlib;
 mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -60,6 +61,8 @@ pub fn run() {
             library::fix_workspace,
             library::prepare_lean,
             library::install_elan,
+            mathlib::workspace_mathlib,
+            mathlib::set_mathlib,
             i18n::set_lang
         ])
         .run(tauri::generate_context!())

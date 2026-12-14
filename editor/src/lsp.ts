@@ -58,6 +58,11 @@ export class LeanClient {
     this.notify('initialized', {})
   }
 
+  /** 次の start で言語サーバーを起動し直させる（lakefile を書き換えたとき。ADR 0069） */
+  restart() {
+    this.root = ''
+  }
+
   /** 開いているファイルをすべて閉じる */
   closeAll() {
     for (const p of [...this.files.keys()]) this.close(p)

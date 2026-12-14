@@ -224,6 +224,9 @@ export interface WorkspaceSectionProps {
   /** 新しいワークスペースを作る（ADR 0065） */
   onNew: () => void
   onRefresh: () => void
+  /** Mathlib を使うか（ADR 0069） */
+  mathlib: boolean
+  onMathlib: () => void
 }
 
 function WorkspaceSection(props: WorkspaceSectionProps) {
@@ -237,6 +240,13 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
         <button onClick={props.onNew}>{T.cmd.newWorkspace}</button>
         <button onClick={props.onRefresh} disabled={!props.path}>
           {T.cmd.refreshDocs}
+        </button>
+      </div>
+      <h3>Mathlib</h3>
+      <div className="muted">{T.settings.mathlib(props.mathlib)}</div>
+      <div className="settings-actions">
+        <button onClick={props.onMathlib} disabled={!props.path}>
+          {props.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib}
         </button>
       </div>
     </div>

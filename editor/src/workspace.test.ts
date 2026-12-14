@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { dependentsOf, fileOutline, fileOutlines, homesOf, mergeOutlines, withHomes } from './workspace.ts'
+import { dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, mergeOutlines, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -79,4 +79,11 @@ test('証明が名前を書かずに使った前提も import を残す理由に
   const o = clone(ws())
   const { imports } = fileOutlines(o, '/w', new Map([['b2', ['a1']]]))
   assert.deepEqual(imports.get('/w/B.lean'), ['/w/A.lean'])
+})
+
+test('headerWithMathlib：Mathlib を使うワークスペースでは import Mathlib を付ける（ADR 0069）', () => {
+  assert.equal(headerWithMathlib('import Leanings\nimport Notes.A', true), 'import Mathlib\nimport Leanings\nimport Notes.A')
+  assert.equal(headerWithMathlib('import Mathlib\nimport Leanings', true), 'import Mathlib\nimport Leanings')
+  assert.equal(headerWithMathlib('import Mathlib\nimport Leanings', false), 'import Leanings')
+  assert.equal(headerWithMathlib('import Leanings', false), 'import Leanings')
 })

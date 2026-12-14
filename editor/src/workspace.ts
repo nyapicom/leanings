@@ -179,15 +179,34 @@ export function headerWithImports(header: string, imports: string[], workspaceMo
   return lines.join('\n')
 }
 
-/** ファイルごとの正本の元（import を木に合わせた1ファイルの文書） */
-export function fileOutlines(o: Outline, root: string, derived?: ReadonlyMap<string, string[]>): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
+/**
+ * `import Mathlib` を付け外しした先頭（ADR 0069）。Mathlib を使うワークスペースでは、文書のファイルはすべて Mathlib を import する。
+ * 付けるときは `import Leanings` の前
+ */
+export function headerWithMathlib(header: string, on: boolean): string {
+  const lines = header.split('\n')
+  const had = lines.some((l) => l.trim() === 'import Mathlib')
+  if (had === on) return header
+  if (!on) return lines.filter((l) => l.trim() !== 'import Mathlib').join('\n')
+  const at = lines.findIndex((l) => l.trim() === 'import Leanings')
+  lines.splice(Math.max(at, 0), 0, 'import Mathlib')
+  return lines.join('\n')
+}
+
+/** ファイルごとの正本の元（import を木に合わせた1ファイルの文書）。mathlib はワークスペースが Mathlib を使うか（ADR 0069） */
+export function fileOutlines(
+  o: Outline,
+  root: string,
+  derived?: ReadonlyMap<string, string[]>,
+  mathlib = false,
+): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
   const { imports, cycles } = scopeGraph(o, derived)
   const modules = new Set((o.files ?? []).map((f) => moduleOf(f.path, root)))
   const files = new Map<string, Outline>()
   for (const f of o.files ?? []) {
     const part = fileOutline(o, f.path)
     const mods = (imports.get(f.path) ?? []).map((p) => moduleOf(p, root))
-    files.set(f.path, { ...part, header: headerWithImports(part.header, mods, modules) })
+    files.set(f.path, { ...part, header: headerWithMathlib(headerWithImports(part.header, mods, modules), mathlib) })
   }
   return { files, imports, cycles }
 }

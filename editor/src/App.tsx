@@ -81,6 +81,9 @@ export default function App() {
   const fileDiags = useRef(new Map<string, Diagnostic[]>())
   /** ワークスペースの Lake プロジェクトの根（ファイルのモジュール名に使う） */
   const lakeRoot = useRef('')
+  /** ワークスペースが Mathlib を使うか（ADR 0069）。文書のファイルはすべて Mathlib を import する */
+  const mathlibRef = useRef(false)
+  const [usesMathlib, setUsesMathlib] = useState(false)
   /** 循環するので import にしなかった参照（ADR 0064） */
   const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
@@ -246,7 +249,7 @@ export default function App() {
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
     const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived)
+    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived, mathlibRef.current)
     setCycles(cycles)
     const changed = new Map<string, string>()
     for (const [p, part] of files) {
@@ -379,6 +382,8 @@ export default function App() {
       try {
         // ワークスペースを今の Leanings のライブラリに向け、Lean を用意する（初回は取ってくるので数分。ADR 0066）
         await invoke('fix_workspace', { dir })
+        mathlibRef.current = await invoke<boolean>('workspace_mathlib', { dir })
+        setUsesMathlib(mathlibRef.current)
         setStatus(T.app.preparingLean)
         try {
           await invoke('prepare_lean', { dir })
@@ -481,6 +486,26 @@ export default function App() {
       return setStatus(T.common.error(String(e)))
     }
     if (workspace) await openWorkspace(workspace)
+  }
+
+  /**
+   * このワークスペースで Mathlib を使う・使わない（ADR 0069）。使うときは取ってくる（数 GB）ので先に確かめる。
+   * lakefile が変わるので言語サーバーを起動し直す
+   */
+  const toggleMathlib = async () => {
+    if (!workspace) return
+    const on = !mathlibRef.current
+    if (on && !(await ask(T.app.mathlibAsk, { title: T.cmd.useMathlib }))) return
+    clearTimeout(timer.current)
+    await sync()
+    setStatus(on ? T.app.fetchingMathlib : T.app.checking)
+    try {
+      await invoke('set_mathlib', { dir: workspace, on })
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    lean.current.restart()
+    await openWorkspace(workspace)
   }
 
   const cur = editor ? currentOcc(editor) : null
@@ -628,7 +653,7 @@ export default function App() {
     const range = ids
     // AI には対象の最初の文の置き場のファイルを正本として渡し、案もそのファイルで確かめる（ADR 0063）
     const toSource = (x: Outline) => {
-      const part = fileOutlines(x, lakeRoot.current, store.derived).files.get(p)
+      const part = fileOutlines(x, lakeRoot.current, store.derived, mathlibRef.current).files.get(p)
       return part ? outlineToLean(part) : ''
     }
     const source = toSource(o)
@@ -722,6 +747,7 @@ export default function App() {
     { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
     { id: 'workspace.new', title: T.cmd.newWorkspace, run: () => void newWorkspace() },
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
+    { id: 'workspace.mathlib', title: usesMathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
       title: T.cmd.aiSuffix(commandTitle(c, t)),
@@ -919,6 +945,8 @@ export default function App() {
             onOpen: () => void chooseWorkspace(),
             onNew: () => void newWorkspace(),
             onRefresh: () => workspace && void openWorkspace(workspace),
+            mathlib: usesMathlib,
+            onMathlib: () => void toggleMathlib(),
           }}
           commands={{
             commands: aiCommands,

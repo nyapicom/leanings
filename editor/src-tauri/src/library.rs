@@ -120,7 +120,8 @@ pub async fn prepare_lean(dir: String) -> Result<(), String> {
             .output()
             .map_err(|e| e.to_string())?;
         if out.status.success() {
-            Ok(())
+            // Lean の版が変わっていたら Mathlib も合わせる（ADR 0069）
+            crate::mathlib::follow_toolchain(&root)
         } else {
             Err(tr(
                 &format!("Lean を用意できない：{}", String::from_utf8_lossy(&out.stderr).trim()),

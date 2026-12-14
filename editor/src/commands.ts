@@ -167,7 +167,7 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     if (cmd.edits.some((x) => x === 'text' || x === 'children' || x === 'arrange')) parts.push(P.textSpec)
     if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec)
     else if (cmd.edits.includes('children')) parts.push(P.childrenSpec)
-    if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec)
+    if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec(/^import Mathlib\s*$/m.test(source)))
     parts.push(editsSpec(cmd.edits))
   }
   if (ids.length) {

@@ -46,6 +46,8 @@ export const en: typeof ja = {
     installingLean: 'Installing Lean (elan)…',
     chooseOrCreate: 'No workspace is open. Create a new one or open a folder.',
     emptyWorkspace: 'No sentences in this folder yet. What you write will be saved.',
+    mathlibAsk: 'Fetch Mathlib (the Lean mathematics library) from github.com/leanprover-community/mathlib4 and make it available to the documents in this workspace. The first time downloads several GB and takes a few minutes; the workspace uses about 7 GB. Mathlib is loaded each time a file is reopened, so edits that use sentences from another file in a formalization or proof take a few seconds or more to check (edits within a file are unaffected). Use it?',
+    fetchingMathlib: 'Fetching Mathlib (a few minutes the first time)…',
     chooseWorkspace: 'Choose a workspace (folder)',
     newWorkspace: 'Location and name of the new workspace',
     newWorkspaceName: 'Leanings',
@@ -94,6 +96,8 @@ export const en: typeof ja = {
     openDoc: 'Find a sentence…',
     openWorkspace: 'Open workspace (folder)…',
     newWorkspace: 'New workspace…',
+    useMathlib: 'Use Mathlib in this workspace…',
+    stopMathlib: 'Stop using Mathlib in this workspace',
     refreshDocs: 'Reload the workspace',
     reloadLean: 'Check again with Lean (reload the workspace)',
     aiSuffix: (title: string) => `${title} (AI)`,
@@ -161,6 +165,10 @@ export const en: typeof ja = {
     name: 'Name',
     command: 'Command',
     add: 'Add',
+    mathlib: (on: boolean) =>
+      on
+        ? 'This workspace uses Mathlib (every document file imports Mathlib). Turning it off keeps what was fetched (.lake/packages).'
+        : 'This workspace uses only the Lean standard library. With Mathlib, formalizations and proofs can use its mathematical definitions and theorems (downloads several GB).',
     wsHead: 'Workspace (folder to look for documents in)',
     wsNotOpen: '(not open)',
     wsDocs: (n: number) => `Files (.lean files containing import Leanings, shown together as one document): ${n}`,
@@ -342,7 +350,8 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
     notOpen: (p: string) => `Not open in the language server: ${p}`,
   },
   prompt: {
-    leaningsSpec: `## Formalizations and proofs in Leanings
+    /** mathlib：文書が Mathlib を import している（ADR 0069） */
+    leaningsSpec: (mathlib: boolean) => `## Formalizations and proofs in Leanings
 
 - Sentence \`<ID>\` becomes a constant of the same name. An unformalized sentence is an opaque proposition (\`Stmt "…"\`).
 - \`sentence <ID> ≝ <term>\`: formalizes the sentence. A \`Prop\` for a proposition; for a noun or concept, a predicate (e.g. \`fun n : Nat => …\`) is fine. The term may use other sentences' IDs as constants (formalize noun/concept sentences as predicates and use them from other sentences).
@@ -351,7 +360,7 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.
 - \`[[ID]]\` in a sentence's text refers to that sentence (read its meaning from that sentence's text).
 - Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\` (leave it unformalized, or use \`Typically\`). A sentence with exception (\`∖\`) children also holds only typically: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); never formalize it as holding without exception. Do not force formalizations of rules of thumb, value judgments or vague sentences.
-- Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available). Do not use \`sorry\` or \`axiom\`.
+- ${mathlib ? 'The Lean 4 standard library and Mathlib are available (the document has \`import Mathlib\`; use Mathlib definitions for mathematical concepts).' : 'Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available).'} Do not use \`sorry\` or \`axiom\`.
 - Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
     textSpec: `## Sentence text in Leanings
 
