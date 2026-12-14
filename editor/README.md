@@ -10,6 +10,8 @@ cd ../editor && npm install  # 初回だけ
 npm run tauri dev
 ```
 
+配布用の `.app` は `npm run tauri build` で `src-tauri/target/release/bundle/macos/Leanings.app` にできる。.app とワークスペースだけで動く（Leanings のソースを同梱し、アプリのデータのフォルダに写してビルドする。Lean は elan。なければ画面の「Lean を入れる」で入れる。ADR 0066）。開発中（`tauri dev`）はリポジトリの `lean/` を使う。
+
 `tauri dev` は `src-tauri/dev-runner.sh` を通して、実行ファイルを `target/debug/Leanings-dev.app` に包んでから起動する（.app に入っていないと mac の音声入力が始まらなかったり、数秒固まったりする）。
 
 ## 使い方
@@ -51,7 +53,7 @@ Rust（`src-tauri/src/`）：
 - `lsp.rs`：`lake serve` の起動と LSP メッセージの中継
 - `workspace.rs`：文書の一覧と読み書き、新しいワークスペース（説明の文書は `src-tauri/samples/`）、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）
 - `lean.rs`：Lake プロジェクトの根を探す、書き換え案を `lake env lean` で確かめる
-- `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す
+- `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す。`library.rs`：Leanings のライブラリ（同梱のソースを写す）、ワークスペースの require 先の書き直し、Lean（elan）の用意（ADR 0066）
 
 画面（`src/`）：
 
