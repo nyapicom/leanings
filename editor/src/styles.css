@@ -182,16 +182,15 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .report-head { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .report pre { margin: 0; padding: 12px 14px; overflow: auto; white-space: pre-wrap; font: 13px/1.6 ui-monospace, Menlo, monospace; }
 /* AI の設定（ADR 0023） */
-.ai-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; overflow: auto; font-size: 13px; }
-.ai-row { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; }
+.ai-row { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .ai-row.unavailable { opacity: 0.55; }
 .ai-move { display: flex; gap: 2px; }
 .ai-move button:disabled { opacity: 0.3; }
 .ai-name { flex: none; font-weight: 600; }
 .ai-detail { flex: 1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
-.ai-add .muted { width: 100%; }
-.ai-add input { flex: 1; min-width: 120px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+.ai-add { display: flex; gap: 8px; align-items: center; }
+.ai-add input { flex: 2; min-width: 0; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.ai-add input.ai-add-name { flex: 1; }
 .editor-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* ズームしている場所（ADR 0038） */
 .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; padding: 10px 48px 0 24px; font-size: 13px; color: var(--muted); }
@@ -205,19 +204,35 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .search-count { color: var(--muted); font-size: 12px; min-width: 4.5em; text-align: right; }
 .search-hit { background: rgba(250, 204, 21, 0.35); border-radius: 2px; }
 .search-hit.current { background: rgba(249, 115, 22, 0.55); }
-.settings { height: min(560px, calc(100vh - 64px)); }
+/* 設定の画面：節（左）ごとに、見出し・説明・操作をまとめたグループを線で区切って並べる */
+.settings { height: min(600px, calc(100vh - 64px)); }
 .settings-main { flex: 1; display: flex; min-height: 0; }
-.settings-nav { width: 160px; flex: none; border-right: 1px solid var(--line); padding: 8px 0; display: flex; flex-direction: column; }
-.settings-nav button { border: none; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; padding: 6px 14px; cursor: pointer; }
+.settings-nav { width: 168px; flex: none; border-right: 1px solid var(--line); background: var(--panel); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-bottom-left-radius: 8px; }
+.settings-nav button { border: none; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; padding: 7px 12px; border-radius: 6px; cursor: pointer; }
+.settings-nav button:hover { background: var(--selected); }
 .settings-nav button.selected { background: var(--selected); font-weight: 600; }
 .settings-body { flex: 1; min-width: 0; overflow: auto; }
-.settings-body h3 { font-size: 13px; margin: 0; }
-.settings-head { display: flex; justify-content: space-between; align-items: baseline; }
-.settings-actions { display: flex; gap: 8px; margin-top: 6px; }
-.ws-path { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
-.mathlib-modules { list-style: none; padding: 0; margin: 6px 0; }
-.mathlib-modules li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
-.mathlib-progress { margin: 6px 0; }
+.settings-pane { padding: 20px 24px 28px; display: flex; flex-direction: column; font-size: 13px; line-height: 1.5; }
+.settings-group { display: flex; flex-direction: column; gap: 10px; }
+.settings-group + .settings-group { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
+.settings-group h3 { font-size: 14px; margin: 0; }
+.settings-group select { align-self: flex-start; margin: 0; }
+.settings-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.settings-head button.link { color: var(--follows); font-size: 12px; }
+.settings-head button.link:disabled { color: var(--muted); }
+.settings-group select { padding: 3px 6px; }
+.settings-note { color: var(--muted); font-size: 12px; }
+.settings-note code { font-size: 11px; }
+.settings-list { display: flex; flex-direction: column; gap: 6px; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.settings-group .settings-actions { margin-top: 2px; }
+.ws-path { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; padding: 8px 10px; background: var(--panel); border-radius: 6px; }
+.mathlib-modules { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: 6px; }
+.mathlib-modules li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 12px; }
+.mathlib-modules li + li { border-top: 1px solid var(--line); }
+.mathlib-modules button.link { color: var(--muted); }
+.mathlib-modules button.link:hover { color: var(--error); }
+.mathlib-progress { display: flex; flex-direction: column; gap: 4px; }
 .mathlib-progress progress { width: 100%; }
 .ai-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
 .settings-backdrop { background: rgba(0, 0, 0, 0.6); }

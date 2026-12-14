@@ -126,72 +126,78 @@ function AiSection(props: AiSectionProps) {
   const first = entries.find((e) => e.enabled && e.available)
 
   return (
-    <div className="ai-body">
-      <div className="settings-head">
-        <h3>{T.settings.aiHead}</h3>
-        <button className="link" onClick={props.onDetect} disabled={props.detecting}>
-          {props.detecting ? T.settings.detecting : T.settings.detectAgain}
-        </button>
-      </div>
-      <div className="muted">
-        {T.settings.aiNote(first ? first.name : T.common.none)}
-      </div>
-      {entries.map((e, i) => (
-        <div
-          key={e.id}
-          ref={(el) => void (el ? rows.current.set(e.id, el) : rows.current.delete(e.id))}
-          tabIndex={0}
-          className={`ai-row${e.available ? '' : ' unavailable'}`}
-          onKeyDown={(ev) => {
-            if (ev.target !== ev.currentTarget) return
-            if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
-              ev.preventDefault()
-              move(i, ev.key === 'ArrowUp' ? -1 : 1)
-            } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
-              ev.preventDefault()
-              const next = entries[i + (ev.key === 'ArrowUp' ? -1 : 1)]
-              if (next) rows.current.get(next.id)?.focus()
-            } else if (ev.key === ' ') {
-              ev.preventDefault()
-              toggle(e.id, !e.enabled)
-            } else if ((ev.key === 'Backspace' || ev.key === 'Delete') && e.command) {
-              ev.preventDefault()
-              remove(e.id)
-            }
-          }}
-        >
-          <span className="ai-move">
-            <button className="link" tabIndex={-1} disabled={i === 0} onClick={() => move(i, -1)} title={T.settings.up}>
-              ▲
-            </button>
-            <button className="link" tabIndex={-1} disabled={i === entries.length - 1} onClick={() => move(i, 1)} title={T.settings.down}>
-              ▼
-            </button>
-          </span>
-          <input type="checkbox" tabIndex={-1} checked={e.enabled} onChange={(ev) => toggle(e.id, ev.target.checked)} title={T.settings.use} />
-          <span className="ai-name">{e.name}</span>
-          <span className="ai-detail">{e.detail}</span>
-          {e.command && (
-            <button className="link" tabIndex={-1} onClick={() => remove(e.id)} title={T.settings.removeTitle}>
-              {T.settings.remove}
-            </button>
-          )}
+    <div className="settings-pane">
+      <section className="settings-group">
+        <div className="settings-head">
+          <h3>{T.settings.aiHead}</h3>
+          <button className="link" onClick={props.onDetect} disabled={props.detecting}>
+            {props.detecting ? T.settings.detecting : T.settings.detectAgain}
+          </button>
         </div>
-      ))}
-      <div className="ai-add">
-        <div className="muted">
+        <div className="settings-note">
+          {T.settings.aiNote(first ? first.name : T.common.none)}
+        </div>
+        <div className="settings-list">
+          {entries.map((e, i) => (
+            <div
+              key={e.id}
+              ref={(el) => void (el ? rows.current.set(e.id, el) : rows.current.delete(e.id))}
+              tabIndex={0}
+              className={`ai-row${e.available ? '' : ' unavailable'}`}
+              onKeyDown={(ev) => {
+                if (ev.target !== ev.currentTarget) return
+                if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+                  ev.preventDefault()
+                  move(i, ev.key === 'ArrowUp' ? -1 : 1)
+                } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+                  ev.preventDefault()
+                  const next = entries[i + (ev.key === 'ArrowUp' ? -1 : 1)]
+                  if (next) rows.current.get(next.id)?.focus()
+                } else if (ev.key === ' ') {
+                  ev.preventDefault()
+                  toggle(e.id, !e.enabled)
+                } else if ((ev.key === 'Backspace' || ev.key === 'Delete') && e.command) {
+                  ev.preventDefault()
+                  remove(e.id)
+                }
+              }}
+            >
+              <span className="ai-move">
+                <button className="link" tabIndex={-1} disabled={i === 0} onClick={() => move(i, -1)} title={T.settings.up}>
+                  ▲
+                </button>
+                <button className="link" tabIndex={-1} disabled={i === entries.length - 1} onClick={() => move(i, 1)} title={T.settings.down}>
+                  ▼
+                </button>
+              </span>
+              <input type="checkbox" tabIndex={-1} checked={e.enabled} onChange={(ev) => toggle(e.id, ev.target.checked)} title={T.settings.use} />
+              <span className="ai-name">{e.name}</span>
+              <span className="ai-detail">{e.detail}</span>
+              {e.command && (
+                <button className="link" tabIndex={-1} onClick={() => remove(e.id)} title={T.settings.removeTitle}>
+                  {T.settings.remove}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="settings-group">
+        <div className="settings-note">
           {T.settings.addAi}
           <code>ollama run qwen3</code>
           {T.common.sep}
           <code>llm -m gpt-5</code>
           {T.settings.addAiEnd}
         </div>
-        <input placeholder={T.settings.name} value={name} onChange={(e) => setName(e.target.value)} />
-        <input placeholder={T.settings.command} value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-        <button onClick={add} disabled={!name.trim() || !command.trim()}>
-          {T.settings.add}
-        </button>
-      </div>
+        <div className="ai-add">
+          <input className="ai-add-name" placeholder={T.settings.name} value={name} onChange={(e) => setName(e.target.value)} />
+          <input placeholder={T.settings.command} value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <button onClick={add} disabled={!name.trim() || !command.trim()}>
+            {T.settings.add}
+          </button>
+        </div>
+      </section>
     </div>
   )
 }
@@ -202,16 +208,18 @@ function GeneralSection() {
   const cur = langSetting()
   const options: [LangSetting, string][] = [['auto', T.cmd.langAuto], ...(Object.entries(langNames) as [Lang, string][])]
   return (
-    <div className="ai-body">
-      <h3>{T.settings.language}</h3>
-      <div className="muted">{T.settings.languageNote}</div>
-      <select value={cur} onChange={(e) => setLangSetting(e.target.value as LangSetting)}>
-        {options.map(([v, name]) => (
-          <option key={v} value={v}>
-            {name}
-          </option>
-        ))}
-      </select>
+    <div className="settings-pane">
+      <section className="settings-group">
+        <h3>{T.settings.language}</h3>
+        <div className="settings-note">{T.settings.languageNote}</div>
+        <select value={cur} onChange={(e) => setLangSetting(e.target.value as LangSetting)}>
+          {options.map(([v, name]) => (
+            <option key={v} value={v}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </section>
     </div>
   )
 }
@@ -236,43 +244,47 @@ export interface WorkspaceSectionProps {
 
 function WorkspaceSection(props: WorkspaceSectionProps) {
   return (
-    <div className="ai-body">
-      <h3>{T.settings.wsHead}</h3>
-      <div className="ws-path">{props.path || T.settings.wsNotOpen}</div>
-      <div className="muted">{T.settings.wsDocs(props.docCount)}</div>
-      <div className="settings-actions">
-        <button onClick={props.onOpen}>{T.settings.openFolder}</button>
-        <button onClick={props.onNew}>{T.cmd.newWorkspace}</button>
-        <button onClick={props.onRefresh} disabled={!props.path}>
-          {T.cmd.refreshDocs}
-        </button>
-      </div>
-      <h3>Mathlib</h3>
-      <div className="muted">{T.settings.mathlib(!!props.mathlib)}</div>
-      {props.mathlib && (
-        <ul className="mathlib-modules">
-          {props.mathlib.length === 0 && <li className="muted">{T.app.noMathlibModules}</li>}
-          {props.mathlib.map((m) => (
-            <li key={m}>
-              <code>{m}</code>
-              <button onClick={() => props.onRemoveModule(m)}>{T.settings.removeModule}</button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {props.progress && (
-        <div className="mathlib-progress">
-          <div className="muted">{mathlibProgressText(props.progress)}</div>
-          {/* 割合が分からない段階（clone・展開）は value を渡さず、動き続ける棒にする */}
-          <progress max={props.progress.total || undefined} value={props.progress.total ? props.progress.done : undefined} />
+    <div className="settings-pane">
+      <section className="settings-group">
+        <h3>{T.settings.wsHead}</h3>
+        <div className={`ws-path${props.path ? '' : ' muted'}`}>{props.path || T.settings.wsNotOpen}</div>
+        <div className="settings-note">{T.settings.wsDocs(props.docCount)}</div>
+        <div className="settings-actions">
+          <button onClick={props.onOpen}>{T.settings.openFolder}</button>
+          <button onClick={props.onNew}>{T.cmd.newWorkspace}</button>
+          <button onClick={props.onRefresh} disabled={!props.path}>
+            {T.cmd.refreshDocs}
+          </button>
         </div>
-      )}
-      <div className="settings-actions">
-        {props.mathlib && <button onClick={props.onAddModule}>{T.cmd.addMathlibModule}</button>}
-        <button onClick={props.onMathlib} disabled={!props.path || !!props.progress}>
-          {props.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib}
-        </button>
-      </div>
+      </section>
+      <section className="settings-group">
+        <h3>Mathlib</h3>
+        <div className="settings-note">{T.settings.mathlib(!!props.mathlib)}</div>
+        {props.mathlib && (
+          <ul className="mathlib-modules">
+            {props.mathlib.length === 0 && <li className="muted">{T.app.noMathlibModules}</li>}
+            {props.mathlib.map((m) => (
+              <li key={m}>
+                <code>{m}</code>
+                <button className="link" onClick={() => props.onRemoveModule(m)}>{T.settings.removeModule}</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {props.progress && (
+          <div className="mathlib-progress">
+            <div className="settings-note">{mathlibProgressText(props.progress)}</div>
+            {/* 割合が分からない段階（clone・展開）は value を渡さず、動き続ける棒にする */}
+            <progress max={props.progress.total || undefined} value={props.progress.total ? props.progress.done : undefined} />
+          </div>
+        )}
+        <div className="settings-actions">
+          {props.mathlib && <button onClick={props.onAddModule}>{T.cmd.addMathlibModule}</button>}
+          <button onClick={props.onMathlib} disabled={!props.path || !!props.progress}>
+            {props.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib}
+          </button>
+        </div>
+      </section>
     </div>
   )
 }
@@ -296,86 +308,90 @@ function CommandsSection(props: CommandsSectionProps) {
   const [open, setOpen] = useState<string | null>(null)
   const rows = useRef<(HTMLDivElement | null)[]>([])
   return (
-    <div className="ai-body">
-      <div className="settings-head">
-        <h3>{T.settings.commands}</h3>
-        <button className="link" onClick={props.onReload}>
-          {T.settings.reload}
-        </button>
-      </div>
-      <div className="muted">
-        {T.settings.commandsNote1}
-        <code>{dir}</code>
-        {T.settings.commandsNote2}
-        <code>---</code>
-        {T.settings.commandsNote3}
-      </div>
-      {props.commands.map((c, i) => (
-        <div
-          key={c.id}
-          ref={(el) => void (rows.current[i] = el)}
-          tabIndex={0}
-          className="ai-row command-row"
-          onClick={() => setOpen(open === c.id ? null : c.id)}
-          onKeyDown={(e) => {
-            if (e.target !== e.currentTarget) return
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              setOpen(open === c.id ? null : c.id)
-            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault()
-              rows.current[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
-            }
-          }}
-        >
-          <div className="command-head">
-            <span className="ai-name">{open === c.id ? '▾' : '▸'} {c.title}</span>
-            <span className="ai-detail">
-              {c.error ? (
-                <span className="error-text">{c.error}</span>
-              ) : (
-                <>
-                  {c.output === 'edits' ? T.settings.outputEdits(c.edits.map((x) => T.settings.scopes[x]).join(T.common.dot)) : T.settings.outputReport}
-                  {T.common.dot}
-                  {c.targets.map((t) => targetLabels[t]).join(' / ')}
-                  {'　'}
-                  {c.builtin ? T.settings.builtin : c.id}
-                </>
-              )}
-            </span>
-            {c.builtin ? (
-              <button
-                className="link"
-                disabled={!props.workspace}
-                title={T.settings.copyTitle}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  props.onCustomize(c)
-                }}
-              >
-                {T.settings.copy}
-              </button>
-            ) : (
-              <button
-                className="link"
-                title={T.settings.openTitle}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  props.onOpen(c)
-                }}
-              >
-                {T.settings.open}
-              </button>
-            )}
-          </div>
-          {open === c.id && <pre className="command-source">{c.source}</pre>}
+    <div className="settings-pane">
+      <section className="settings-group">
+        <div className="settings-head">
+          <h3>{T.settings.commands}</h3>
+          <button className="link" onClick={props.onReload}>
+            {T.settings.reload}
+          </button>
         </div>
-      ))}
-      <div className="settings-actions">
-        <button onClick={props.onNew} disabled={!props.workspace}>
-          {T.settings.newCommand}
-        </button>
-      </div>
+        <div className="settings-note">
+          {T.settings.commandsNote1}
+          <code>{dir}</code>
+          {T.settings.commandsNote2}
+          <code>---</code>
+          {T.settings.commandsNote3}
+        </div>
+        <div className="settings-list">
+          {props.commands.map((c, i) => (
+            <div
+              key={c.id}
+              ref={(el) => void (rows.current[i] = el)}
+              tabIndex={0}
+              className="ai-row command-row"
+              onClick={() => setOpen(open === c.id ? null : c.id)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  setOpen(open === c.id ? null : c.id)
+                } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  rows.current[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+                }
+              }}
+            >
+              <div className="command-head">
+                <span className="ai-name">{open === c.id ? '▾' : '▸'} {c.title}</span>
+                <span className="ai-detail">
+                  {c.error ? (
+                    <span className="error-text">{c.error}</span>
+                  ) : (
+                    <>
+                      {c.output === 'edits' ? T.settings.outputEdits(c.edits.map((x) => T.settings.scopes[x]).join(T.common.dot)) : T.settings.outputReport}
+                      {T.common.dot}
+                      {c.targets.map((t) => targetLabels[t]).join(' / ')}
+                      {'　'}
+                      {c.builtin ? T.settings.builtin : c.id}
+                    </>
+                  )}
+                </span>
+                {c.builtin ? (
+                  <button
+                    className="link"
+                    disabled={!props.workspace}
+                    title={T.settings.copyTitle}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      props.onCustomize(c)
+                    }}
+                  >
+                    {T.settings.copy}
+                  </button>
+                ) : (
+                  <button
+                    className="link"
+                    title={T.settings.openTitle}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      props.onOpen(c)
+                    }}
+                  >
+                    {T.settings.open}
+                  </button>
+                )}
+              </div>
+              {open === c.id && <pre className="command-source">{c.source}</pre>}
+            </div>
+          ))}
+        </div>
+        <div className="settings-actions">
+          <button onClick={props.onNew} disabled={!props.workspace}>
+            {T.settings.newCommand}
+          </button>
+        </div>
+      </section>
     </div>
   )
 }
