@@ -114,3 +114,9 @@ test('移すだけで直らなければ、使われる文とそれが参照す�
   assert.deepEqual(g.imports.get('/w/B.lean'), ['/w/f_1.lean'])
   assert.deepEqual(fileOutline(fix.outline, '/w/f_1.lean').sentences.map((x) => x.id), ['a2', 'a3'])
 })
+
+test('例外 X は文を名前で指すので、X のファイルを import しない（ADR 0076）', () => {
+  const o = clone(ws())
+  get(o, 'b1')!.formal = 'True ∧ ¬ 例外 a2 0'
+  assert.deepEqual(fileOutlines(o, '/w').imports.get('/w/B.lean'), [])
+})

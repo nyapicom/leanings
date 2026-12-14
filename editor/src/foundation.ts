@@ -1,6 +1,6 @@
 // この文は何に乗っているか（ADR 0045）と、何がこの文に乗っているか（ADR 0048）。ADR 0045 は前提の組（書いた組と、証明が使った組）をたどり、
 // 確立していない土台を分けて示す。表示の層だけ（正本に書かない）。
-import type { Outline } from './model.ts'
+import { isTypical, normalityOf, type Outline } from './model.ts'
 import type { Derived } from './layout.ts'
 
 /** 文ごとの、済んだ証明（ADR 0019）が使った前提（前提なしの証明は空の並び）。証明のない文は持たない */
@@ -30,6 +30,8 @@ export interface Foundation {
   settled: string[]
   /** たどった前提のうち、限定（∖）を持つ文（典型的にしか言えない。例外に当たると上も言えない。ADR 0049） */
   typical: string[]
+  /** 根拠のない前提のうち、典型性の仮定（「t は X の例外でない」。証明できず、書き手が引き受ける。ADR 0076） */
+  normal: string[]
   /** たどった文のどこかに組が複数ある（どれか1つの組が成り立てばよいので、すべてが要るとは限らない） */
   alternatives: boolean
 }
@@ -47,7 +49,7 @@ export function foundation(
   used: Used = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
-  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], alternatives: false }
+  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false }
   if (out.established) return out
   const seen = new Set([id])
   const queue = [id]
@@ -55,7 +57,7 @@ export function foundation(
     const cur = queue.shift()!
     const s = byId.get(cur)
     if (!s) continue
-    if (cur !== id && s.items.some((i) => i.kind === '∖')) out.typical.push(cur)
+    if (cur !== id && isTypical(s)) out.typical.push(cur)
     if (cur !== id && established.has(cur)) {
       out.settled.push(cur)
       continue
@@ -64,7 +66,7 @@ export function foundation(
     const real = groups.filter((g) => g.length)
     if (!real.length) {
       // 前提のない文：根拠のない前提（調べる文そのものは除く）
-      if (cur !== id) (s.formal?.trim() ? out.assumed : out.unformal).push(cur)
+      if (cur !== id) (normalityOf(s).length ? out.normal : s.formal?.trim() ? out.assumed : out.unformal).push(cur)
       continue
     }
     if (real.length > 1) out.alternatives = true

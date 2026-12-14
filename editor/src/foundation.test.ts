@@ -19,7 +19,7 @@ const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
   const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
-  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], alternatives: true })
+  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true })
   assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
   // 証明が使った前提（書いていない組）もたどる。循環しても止まる
   const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
@@ -86,4 +86,18 @@ test('証明が使っていない前提はたどらない（ADR 0057）', () => 
   assert.deepEqual(dependents(o2, 's_p', new Map(), used).fallen, ['s_x'])
   const f = foundation(o2, 's_x', new Map(), new Set(), (x) => (x === 's_x' ? [['s_p']] : []), used)
   assert.deepEqual(f.assumed, ['s_p'])
+})
+
+test('典型性の仮定（¬ 例外 X t）は根拠のない前提と分けて出し、例外の述語で形式化した文は典型的な前提に入る（ADR 0076）', () => {
+  const t: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_t', 'トゥイーティーは飛ぶ'), froms: [['s_a', 's_n']], formal: 'fly tweety' },
+      { ...emptySentence('s_a', '鳥は飛ぶ'), formal: '∀ x, bird x → ¬ 例外 s_a x → fly x' },
+      { ...emptySentence('s_n', '普通の鳥'), formal: 'bird tweety ∧ ¬ 例外 s_a tweety' },
+    ],
+  }
+  const f = foundation(t, 's_t', new Map(), new Set(), () => [['s_a', 's_n']])
+  assert.deepEqual([f.assumed, f.normal, f.typical], [['s_a'], ['s_n'], ['s_a']])
 })

@@ -1,7 +1,7 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { coversGroup, establishedOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { coversGroup, establishedOf, isTypical, normalityOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
@@ -316,11 +316,18 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
       </>
     )
   const roots = f.assumed.length + f.unformal.length + f.unproven.length
-  const exceptions = (o.sentences.find((s) => s.id === id)?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || T.common.empty)
+  const self = o.sentences.find((s) => s.id === id)
+  const exceptions = (self?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || T.common.empty)
+  const normalOf = self ? normalityOf(self).map((x) => label(x) || x) : []
   return (
     <div className="froms foundation">
       <div className="sub">{T.panel.foundation}</div>
-      {exceptions.length > 0 && <div className="qualified">{T.panel.typical(exceptions.join(T.common.sep))}</div>}
+      {exceptions.length > 0 ? (
+        <div className="qualified">{T.panel.typical(exceptions.join(T.common.sep))}</div>
+      ) : (
+        self && isTypical(self) && <div className="qualified">{T.panel.typicalFormal}</div>
+      )}
+      {normalOf.length > 0 && <div className="qualified">{T.panel.normalSelf(normalOf.join(T.common.sep))}</div>}
       {f.established ? (
         <div className="proved">{T.panel.theoremPlain}</div>
       ) : roots === 0 && !f.settled.length ? (
@@ -332,6 +339,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
           {list(T.panel.unformal, f.unformal)}
           {list(T.panel.unproven, f.unproven.filter((x) => x !== id))}
           {list(T.panel.settled, f.settled, 'proved')}
+          {list(T.panel.normal, f.normal, 'qualified')}
           {list(T.panel.typicalPremises, f.typical, 'qualified')}
           {f.alternatives && <div className="muted">{T.panel.alternatives}</div>}
         </>

@@ -3,7 +3,7 @@
 import type { Editor, JSONContent } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { parsePieces, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
+import { isTypical, parsePieces, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
 import type { Occ, Rel } from '../layout.ts'
 import { get, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
@@ -112,7 +112,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       claimed: s.claimed,
       unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
-      typical: s.items.some((it) => it.kind === '∖'),
+      typical: isTypical(s),
     },
     content: [
       { type: 'paragraph', content: s.text ? inlineFromText(o, s.text) : [] },

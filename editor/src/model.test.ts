@@ -225,3 +225,12 @@ test('余計な前提（ADR 0058）：済んだ証明が使った前提が組に
   // 証明がなければ言えない
   assert.equal(isUnusedPremise(undefined, ['a', 'b'], 'b'), false)
 })
+
+test('例外の述語：自分の例外で形式化した文は典型的、別の文の ¬ 例外 は典型性の仮定（ADR 0076）', async () => {
+  const { exceptionRefs, isTypical, normalityOf, emptySentence: e } = await import('./model.ts')
+  assert.deepEqual(exceptionRefs('¬ (例外 s_a t) ∧ abnormal% s_b t'), [{ id: 's_a', negated: true }, { id: 's_b', negated: false }])
+  assert.equal(isTypical({ ...e('s_a'), formal: '∀ x, b x → ¬ 例外 s_a x → f x' }), true)
+  assert.equal(isTypical({ ...e('s_a'), formal: '∀ x, b x → f x' }), false)
+  assert.deepEqual(normalityOf({ ...e('s_n'), formal: 'b t ∧ ¬ 例外 s_a t' }), ['s_a'])
+  assert.deepEqual(normalityOf({ ...e('s_p'), formal: '∀ x, p x → 例外 s_a x' }), [])
+})

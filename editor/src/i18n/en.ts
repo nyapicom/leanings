@@ -265,6 +265,9 @@ export const en: typeof ja = {
     addPremise: 'Add a premise…',
     foundation: 'What this sentence rests on',
     typical: (xs: string) => `Holds typically, not without exception (exceptions: ${xs})`,
+    typicalFormal: 'Holds typically, not without exception (formalized with the exception predicate)',
+    normalSelf: (xs: string) => `Typicality assumption: assumes this is not an exception to “${xs}” (cannot be proved; the author takes it on)`,
+    normal: 'Typicality assumptions (assumed not to be exceptions, to apply a typical rule)',
     theoremPlain: 'Theorem (holds unconditionally)',
     noPremises: 'No premises (the sentence itself is accepted)',
     unprovenSelf: 'The derivation of this sentence is not checked by Lean (⇐ is accepted)',
@@ -386,7 +389,7 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - Theorems (ADR 0020, 0054): a sentence with a proof that uses no premises, or whose premises are all theorems, is a theorem. A formalized sentence without a proof stays an assumption; sentences resting on it are conditional (not theorems).
 - \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.
 - \`[[ID]]\` in a sentence's text refers to that sentence (read its meaning from that sentence's text).
-- Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\` (leave it unformalized, or use \`Typically\`). A sentence with exception (\`∖\`) children also holds only typically: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); never formalize it as holding without exception. Do not force formalizations of rules of thumb, value judgments or vague sentences.
+- Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\`. A sentence with exception (\`∖\`) children also holds only typically; never formalize it as holding without exception: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); if not, exclude the sentence's own exception predicate (\`∀ x, Bird x → ¬ abnormal% s_a x → Flies x\`, where s_a is the sentence's ID; \`abnormal% s_a x\` means “x is an exception to sentence s_a” and can be neither proved nor refuted). A proof that applies a typical sentence to an individual puts a sentence formalized as “t is not an exception to s_a” (\`¬ abnormal% s_a t\`) into the premise group (a typicality assumption the author takes on). An exception child can be formalized as \`∀ x, Penguin x → abnormal% s_a x\`. Do not force formalizations of rules of thumb, value judgments or vague sentences.
 - ${mathlib.length ? `The Lean 4 standard library is available, and from Mathlib the modules the document imports (${mathlib.map((m) => `\`${m}\``).join(', ')}) and their dependencies. Use Mathlib definitions for mathematical concepts. Definitions and theorems only in other modules are not available (if needed, tell the writer which module to add).` : 'Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available).'} Do not use \`sorry\` or \`axiom\`.
 - Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
     textSpec: `## Sentence text in Leanings

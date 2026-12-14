@@ -102,6 +102,8 @@ function termRefs(term: string, ids: Set<string>): string[] {
   for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*/g)) {
     const before = m.index! > 0 ? term[m.index! - 1] : ''
     if (before === '.' || /[A-Za-z0-9_']/.test(before)) continue
+    // `例外 X` は文を名前で指す（Lean の定数を使わないので import は要らない。ADR 0076）
+    if (/(?:例外|abnormal%)\s+$/.test(term.slice(0, m.index))) continue
     const w = m[0]
     const id = ids.has(w) ? w : w.startsWith('h_') && ids.has(w.slice(2)) ? w.slice(2) : null
     if (id && !found.includes(id)) found.push(id)

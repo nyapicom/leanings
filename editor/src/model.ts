@@ -340,3 +340,27 @@ export function establishedOf(doc: { sentences: Pick<SentenceJson, 'id' | 'proof
   }
   return est
 }
+
+// ---- 典型的に言える文（ADR 0049・0076）----
+
+const EXCEPTION_RE = /(¬\s*\(?\s*)?(?:例外|abnormal%)\s+([A-Za-z_][A-Za-z0-9_'.]*)/g
+
+/** 形式化の中の `例外 X`（x は文 X の例外）。negated は前に `¬` があるか */
+export function exceptionRefs(term: string): { id: string; negated: boolean }[] {
+  return [...term.matchAll(EXCEPTION_RE)].map((m) => ({ id: m[2], negated: !!m[1] }))
+}
+
+/** 典型的に言える文：限定（∖）の子を持つか、自分の例外（`例外 自分`）を使って形式化してある */
+export function isTypical(s: Sentence): boolean {
+  return s.items.some((i) => i.kind === '∖') || exceptionRefs(s.formal ?? '').some((r) => r.id === s.id)
+}
+
+/**
+ * 典型性の仮定：形式化が「別の文 X の例外でない」（`¬ 例外 X t`）を言う文の、X の並び。
+ * 典型的な法則を個体に当てはめるために書き手が引き受ける前提で、証明できない
+ */
+export function normalityOf(s: Sentence): string[] {
+  const out: string[] = []
+  for (const r of exceptionRefs(s.formal ?? '')) if (r.negated && r.id !== s.id && !out.includes(r.id)) out.push(r.id)
+  return out
+}
