@@ -77,208 +77,218 @@ export function SentencePanel(props: {
 
   return (
     <>
-      <div className="muted">ID: {sel.id}</div>
       {(store.locked.get(sel.id) ?? store.locked.get('*')) && (
         <div className="error">{T.panel.locked(store.locked.get(sel.id) ?? store.locked.get('*')!)}</div>
       )}
-      <label>
-        <input
-          type="checkbox"
-          checked={sel.claimed}
-          onChange={(e) => {
-            change((s) => void (s.claimed = e.target.checked))
-            backToEditor(e.target)
-          }}
-        />
-        {T.panel.claim} <kbd>⌘Enter</kbd>
-      </label>
-      {established.has(sel.id) && <div className="proved">{T.panel.theorem}</div>}
-      <div className="formal">
-        <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
-        <textarea
-          value={sel.formal ?? ''}
-          placeholder={T.panel.formalPlaceholder}
-          onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
-        />
-        {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
-      </div>
-      <div className="formal">
-        <div className="sub" title={T.panel.proofTitle}>{T.panel.proof}</div>
-        {sel.formal?.trim() ? (
-          <>
-            <textarea
-              value={sel.proof ?? ''}
-              placeholder={T.panel.proofPlaceholder}
-              onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
-            />
-            {prove.err && <div className="error">{prove.err}</div>}
-            {sel.proof?.trim() && !prove.err && prove.done && (
-              <>
-                <div className="proved">
-                  {T.panel.proved(prove.premises.length ? prove.premises.map(label).join(T.common.sep) : null)}
-                </div>
-                {unestablished(prove.premises).length > 0 && (
-                  <div className="muted">{T.panel.conditional(unestablished(prove.premises).map(label).join(T.common.sep))}</div>
-                )}
-              </>
-            )}
-          </>
-        ) : (
-          <div className="muted">{T.panel.formalizeFirst}</div>
-        )}
-      </div>
-      {cur.parent && relValue && (
-        <div className="froms">
-          <div className="sub" title={T.panel.parentTitle(label(cur.parent))}>{T.panel.relation}</div>
-          <select
-            value={relValue}
+      <div className="panel-top">
+        <label>
+          <input
+            type="checkbox"
+            checked={sel.claimed}
             onChange={(e) => {
-              setRel(e.target.value as 'premise' | ItemKind)
+              change((s) => void (s.claimed = e.target.checked))
               backToEditor(e.target)
             }}
-          >
-            {(Object.keys(relLabels) as ('premise' | ItemKind)[]).map((k) => (
-              <option key={k} value={k}>
-                {relLabels[k]}
-              </option>
-            ))}
-          </select>
+          />
+          {T.panel.claim} <kbd>⌘Enter</kbd>
+        </label>
+        <span className="panel-id" title="ID">{sel.id}</span>
+      </div>
+      {established.has(sel.id) && <div className="proved badge">{T.panel.theorem}</div>}
+      <div className="panel-group">
+        <div className="formal">
+          <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
+          <textarea
+            value={sel.formal ?? ''}
+            placeholder={T.panel.formalPlaceholder}
+            onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
+          />
+          {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
         </div>
-      )}
-      {equiv.length > 0 && (
-        <div className="froms">
-          <div className="sub" title={T.panel.equivTitle}>
-            {T.panel.equiv}
+        <div className="formal">
+          <div className="sub" title={T.panel.proofTitle}>{T.panel.proof}</div>
+          {sel.formal?.trim() ? (
+            <>
+              <textarea
+                value={sel.proof ?? ''}
+                placeholder={T.panel.proofPlaceholder}
+                onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
+              />
+              {prove.err && <div className="error">{prove.err}</div>}
+              {sel.proof?.trim() && !prove.err && prove.done && (
+                <>
+                  <div className="proved">
+                    {T.panel.proved(prove.premises.length ? prove.premises.map(label).join(T.common.sep) : null)}
+                  </div>
+                  {unestablished(prove.premises).length > 0 && (
+                    <div className="muted">{T.panel.conditional(unestablished(prove.premises).map(label).join(T.common.sep))}</div>
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <div className="muted">{T.panel.formalizeFirst}</div>
+          )}
+        </div>
+      </div>
+      <div className="panel-group">
+        {cur.parent && relValue && (
+          <div className="froms">
+            <div className="sub" title={T.panel.parentTitle(label(cur.parent))}>{T.panel.relation}</div>
+            <select
+              value={relValue}
+              onChange={(e) => {
+                setRel(e.target.value as 'premise' | ItemKind)
+                backToEditor(e.target)
+              }}
+            >
+              {(Object.keys(relLabels) as ('premise' | ItemKind)[]).map((k) => (
+                <option key={k} value={k}>
+                  {relLabels[k]}
+                </option>
+              ))}
+            </select>
           </div>
-          {equiv.map((x) => (
+        )}
+        {equiv.length > 0 && (
+          <div className="froms">
+            <div className="sub" title={T.panel.equivTitle}>
+              {T.panel.equiv}
+            </div>
+            {equiv.map((x) => (
+              <button
+                key={x}
+                className="from place"
+                onClick={() => {
+                  store.jump({ id: x, offset: 0 })
+                  editor.commands.focus()
+                }}
+              >
+                {label(x)}
+              </button>
+            ))}
+            {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
+              <div className="proved">
+                {T.panel.equivProved(established.has(sel.id))}
+              </div>
+            ) : (
+              <div className="muted">{T.panel.equivWritten}</div>
+            )}
+          </div>
+        )}
+        <div className="froms">
+          <div className="sub">{T.panel.places}</div>
+          {places.length === 0 && <div className="muted">{T.panel.root}</div>}
+          {places.map((pl, i) => (
             <button
-              key={x}
+              key={i}
               className="from place"
               onClick={() => {
-                store.jump({ id: x, offset: 0 })
+                store.jump({ id: sel.id, parent: pl.parent, offset: 0 })
                 editor.commands.focus()
               }}
             >
-              {label(x)}
+              {T.panel.placeOf(label(pl.parent), pl.sym)}
             </button>
           ))}
-          {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
-            <div className="proved">
-              {T.panel.equivProved(established.has(sel.id))}
-            </div>
-          ) : (
-            <div className="muted">{T.panel.equivWritten}</div>
-          )}
         </div>
-      )}
-      <div className="froms">
-        <div className="sub">{T.panel.places}</div>
-        {places.length === 0 && <div className="muted">{T.panel.root}</div>}
-        {places.map((pl, i) => (
-          <button
-            key={i}
-            className="from place"
-            onClick={() => {
-              store.jump({ id: sel.id, parent: pl.parent, offset: 0 })
-              editor.commands.focus()
-            }}
-          >
-            {T.panel.placeOf(label(pl.parent), pl.sym)}
-          </button>
-        ))}
       </div>
-      <div className="froms">
-        <div className="sub" title={T.panel.premisesTitle}>{T.panel.premises}</div>
-        {sel.froms.map((g, gi) => {
-          const key = proofKey(g)
-          const st = groupStatus(g)
-          const unformal = [...g, sel.id].filter((x) => !formalOf(x))
-          const proofText = sel.proofs[key] ?? ''
-          return (
-            <div key={gi} className="group">
-              <div className="group-head">
-                <span>{T.panel.group(gi + 1)}</span>
-                <span className={st.done ? 'proved' : 'muted'}>
-                  {st.done
-                    ? unestablished(g).length
-                      ? T.panel.groupProvedConditional
-                      : T.panel.groupProved
-                    : proofText.trim()
-                      ? T.panel.groupDraft
-                      : T.panel.groupAccepted}
-                </span>
+      <div className="panel-group">
+        <div className="froms">
+          <div className="sub" title={T.panel.premisesTitle}>{T.panel.premises}</div>
+          {sel.froms.map((g, gi) => {
+            const key = proofKey(g)
+            const st = groupStatus(g)
+            const unformal = [...g, sel.id].filter((x) => !formalOf(x))
+            const proofText = sel.proofs[key] ?? ''
+            return (
+              <div key={gi} className="group">
+                <div className="group-head">
+                  <span>{T.panel.group(gi + 1)}</span>
+                  <span className={st.done ? 'proved' : 'muted'}>
+                    {st.done
+                      ? unestablished(g).length
+                        ? T.panel.groupProvedConditional
+                        : T.panel.groupProved
+                      : proofText.trim()
+                        ? T.panel.groupDraft
+                        : T.panel.groupAccepted}
+                  </span>
+                </div>
+                {st.unused.length > 0 && (
+                  <div className="muted">
+                    {T.panel.unused(st.unused.map(label).join(T.common.sep))}{' '}
+                    <button
+                      title={T.panel.dropUnusedTitle}
+                      onClick={(e) => {
+                        const used = st.used!
+                        commitRel((o) => dropUnusedPremises(o, sel.id, used))
+                        backToEditor(e.currentTarget)
+                      }}
+                    >
+                      {T.panel.dropUnused}
+                    </button>
+                  </div>
+                )}
+                {g.map((f) => (
+                  <div key={f} className="from">
+                    <span>{label(f)}</span>
+                    <button
+                      onClick={(e) => {
+                        commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
+                        backToEditor(e.currentTarget)
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+                <code className="prop">{[...g, sel.id].join(' → ')}</code>
+                {!proofText.trim() ? null : unformal.length === 0 ? (
+                  <>
+                    <textarea
+                      value={proofText}
+                      placeholder={T.panel.groupProofPlaceholder}
+                      onChange={(e) =>
+                        change(
+                          (s) => {
+                            if (e.target.value) s.proofs[key] = e.target.value
+                            else delete s.proofs[key]
+                          },
+                          { render: false },
+                        )
+                      }
+                    />
+                    {st.err && <div className="error">{st.err}</div>}
+                  </>
+                ) : (
+                  <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
+                )}
+                <SentenceSelect
+                  label={T.panel.addToGroup}
+                  options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
+                  onPick={(id, el) => {
+                    commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: gi }, id))
+                    backToEditor(el)
+                  }}
+                />
               </div>
-              {st.unused.length > 0 && (
-                <div className="muted">
-                  {T.panel.unused(st.unused.map(label).join(T.common.sep))}{' '}
-                  <button
-                    title={T.panel.dropUnusedTitle}
-                    onClick={(e) => {
-                      const used = st.used!
-                      commitRel((o) => dropUnusedPremises(o, sel.id, used))
-                      backToEditor(e.currentTarget)
-                    }}
-                  >
-                    {T.panel.dropUnused}
-                  </button>
-                </div>
-              )}
-              {g.map((f) => (
-                <div key={f} className="from">
-                  <span>{label(f)}</span>
-                  <button
-                    onClick={(e) => {
-                      commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
-                      backToEditor(e.currentTarget)
-                    }}
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-              <code className="prop">{[...g, sel.id].join(' → ')}</code>
-              {!proofText.trim() ? null : unformal.length === 0 ? (
-                <>
-                  <textarea
-                    value={proofText}
-                    placeholder={T.panel.groupProofPlaceholder}
-                    onChange={(e) =>
-                      change(
-                        (s) => {
-                          if (e.target.value) s.proofs[key] = e.target.value
-                          else delete s.proofs[key]
-                        },
-                        { render: false },
-                      )
-                    }
-                  />
-                  {st.err && <div className="error">{st.err}</div>}
-                </>
-              ) : (
-                <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
-              )}
-              <SentenceSelect
-                label={T.panel.addToGroup}
-                options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
-                onPick={(id, el) => {
-                  commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: gi }, id))
-                  backToEditor(el)
-                }}
-              />
-            </div>
-          )
-        })}
-        <SentenceSelect
-          label={sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
-          options={sentenceOptions.filter((s) => s.id !== sel.id)}
-          onPick={(id, el) => {
-            commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: sel.froms.length }, id))
-            backToEditor(el)
-          }}
-        />
+            )
+          })}
+          <SentenceSelect
+            label={sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
+            options={sentenceOptions.filter((s) => s.id !== sel.id)}
+            onPick={(id, el) => {
+              commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: sel.froms.length }, id))
+              backToEditor(el)
+            }}
+          />
+        </div>
       </div>
-      <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
-      <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
+      <div className="panel-group">
+        <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
+        <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
+      </div>
     </>
   )
 }

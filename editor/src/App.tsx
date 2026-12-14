@@ -991,6 +991,7 @@ export default function App() {
   /** Lean のソースの欄に出すファイル：カーソルの文の置き場 */
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
 
+  const problemCount = problems.length + otherDiags.length + store.layout.warnings.length + cycles.length
   return (
     <div className="app">
       {palette && (
@@ -1131,7 +1132,7 @@ export default function App() {
           </div>
         </div>
         <aside>
-          <section>
+          <section className="selected">
             <h3>{T.app.selected}</h3>
             {editor && cur && sel ? (
               <SentencePanel
@@ -1147,11 +1148,12 @@ export default function App() {
               <div className="muted">{T.app.putCursor}</div>
             )}
           </section>
-          <section>
-            <h3>{T.app.problems}</h3>
-            {problems.length === 0 && otherDiags.length === 0 && store.layout.warnings.length === 0 && cycles.length === 0 && (
-              <div className="muted">{T.app.noProblems}</div>
-            )}
+          <section className="problems">
+            <h3>
+              {T.app.problems}
+              {problemCount > 0 && <span className="count">{problemCount}</span>}
+            </h3>
+            {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
             {store.layout.warnings.map((w, i) => (
               <div key={`w${i}`} className="problem warning">
                 {w}
@@ -1173,7 +1175,7 @@ export default function App() {
               </div>
             ))}
           </section>
-          <section>
+          <section className="lean-source">
             <h3>
               <button className="link" onClick={() => setShowLean((s) => !s)}>
                 {showLean ? '▾' : '▸'} {T.app.leanSource}
