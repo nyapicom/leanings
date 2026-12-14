@@ -84,6 +84,23 @@ pub(crate) fn repoint_lakefile(text: &str, lib: &Path) -> Option<String> {
     Some(if changed { out.join("\n") + "\n" } else { text.to_string() })
 }
 
+/// lake-manifest.json の leanings（path で require したもの）の dir を lib に書き直したもの。変わらなければ None。
+/// Lake は lakefile の path を変えても manifest の dir を使い続けるので、両方を書き直す（ADR 0081 で見つけた）
+pub(crate) fn repoint_manifest(text: &str, lib: &Path) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let new = lib.to_string_lossy().to_string();
+    let mut changed = false;
+    for p in v.get_mut("packages")?.as_array_mut()? {
+        if p.get("name").and_then(|n| n.as_str()) == Some("leanings") && p.get("type").and_then(|t| t.as_str()) == Some("path") {
+            if p.get("dir").and_then(|d| d.as_str()) != Some(new.as_str()) {
+                p["dir"] = serde_json::Value::String(new.clone());
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| serde_json::to_string_pretty(&v).unwrap_or_default() + "\n")
+}
+
 /// ワークスペースを今のライブラリに向ける（ADR 0066）。Leanings を path で require しているワークスペースだけを書き直す
 #[tauri::command]
 pub fn fix_workspace(app: AppHandle, dir: String) -> Result<(), String> {
@@ -96,6 +113,10 @@ pub fn fix_workspace(app: AppHandle, dir: String) -> Result<(), String> {
     }
     let Some(new) = repoint_lakefile(&text, &lib) else { return Ok(()) };
     write_if_changed(&lakefile, new.as_bytes())?;
+    let manifest = root.join("lake-manifest.json");
+    if let Some(m) = std::fs::read_to_string(&manifest).ok().and_then(|t| repoint_manifest(&t, &lib)) {
+        write_if_changed(&manifest, m.as_bytes())?;
+    }
     if let Ok(tc) = std::fs::read(lib.join("lean-toolchain")) {
         write_if_changed(&root.join("lean-toolchain"), &tc)?;
     }
@@ -170,6 +191,14 @@ mod tests {
         assert!(new.contains("path = \"/new place/lean\"") && !new.contains("/old/lean"));
         assert_eq!(repoint_lakefile(&new, Path::new("/new place/lean")).unwrap(), new);
         assert!(repoint_lakefile("name = \"leanings\"\n[[lean_lib]]\nname = \"Leanings\"\n", Path::new("/x")).is_none());
+    }
+
+    #[test]
+    fn repoint_manifest_dir() {
+        let text = r#"{"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [{"type": "path", "scope": "", "name": "leanings", "manifestFile": "lake-manifest.json", "inherited": false, "dir": "/old/lean", "configFile": "lakefile.toml"}, {"url": "u", "type": "git", "name": "mathlib", "rev": "r"}], "name": "workspace", "lakeDir": ".lake"}"#;
+        let new = repoint_manifest(text, Path::new("/new place/lean")).unwrap();
+        assert!(new.contains("\"/new place/lean\"") && !new.contains("/old/lean") && new.contains("mathlib"));
+        assert!(repoint_manifest(&new, Path::new("/new place/lean")).is_none());
     }
 
     #[test]
