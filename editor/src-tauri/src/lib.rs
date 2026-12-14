@@ -44,6 +44,8 @@ pub fn run() {
             lean::doc_root,
             workspace::list_docs,
             workspace::create_doc,
+            workspace::create_workspace,
+            workspace::new_doc_path,
             workspace::read_file,
             workspace::write_file,
             lsp::lsp_start,

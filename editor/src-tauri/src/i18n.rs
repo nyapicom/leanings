@@ -4,6 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static EN: AtomicBool = AtomicBool::new(false);
 
+/// 英語で表示しているか
+pub fn is_en() -> bool {
+    EN.load(Ordering::Relaxed)
+}
+
 /// 今の言語の文言
 pub fn tr(ja: &str, en: &str) -> String {
     if EN.load(Ordering::Relaxed) { en } else { ja }.to_string()

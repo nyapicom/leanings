@@ -221,6 +221,8 @@ export interface WorkspaceSectionProps {
   path: string
   docCount: number
   onOpen: () => void
+  /** 新しいワークスペースを作る（ADR 0065） */
+  onNew: () => void
   onRefresh: () => void
 }
 
@@ -232,6 +234,7 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
       <div className="muted">{T.settings.wsDocs(props.docCount)}</div>
       <div className="settings-actions">
         <button onClick={props.onOpen}>{T.settings.openFolder}</button>
+        <button onClick={props.onNew}>{T.cmd.newWorkspace}</button>
         <button onClick={props.onRefresh} disabled={!props.path}>
           {T.cmd.refreshDocs}
         </button>

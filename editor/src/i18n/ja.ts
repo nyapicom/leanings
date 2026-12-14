@@ -40,8 +40,10 @@ export const ja = {
   app: {
     starting: '起動中…',
     checking: '確かめ中…',
-    emptyWorkspace: 'このフォルダにはまだ文がない。書き始めると Main.lean に保存する',
+    emptyWorkspace: 'このフォルダにはまだ文がない。書き始めると保存する',
     chooseWorkspace: 'ワークスペース（フォルダ）を選ぶ',
+    newWorkspace: '新しいワークスペースの場所と名前',
+    newWorkspaceName: 'Leanings',
     sentenceDetail: '文',
     noWorkspace: 'ワークスペースを開いていない',
     commandFile: (p: string) => `コマンド：${p}（書き換えたら、設定の「読み直す」かパレットを開き直す）`,
@@ -85,6 +87,7 @@ export const ja = {
   cmd: {
     openDoc: '文を探す…',
     openWorkspace: 'ワークスペース（フォルダ）を開く…',
+    newWorkspace: '新しいワークスペース…',
     refreshDocs: 'ワークスペースを読み直す',
     reloadLean: 'Lean で確かめ直す（ワークスペースを読み直す）',
     aiSuffix: (title: string) => `${title}（AI）`,

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { open as openDialog } from '@tauri-apps/plugin-dialog'
+import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
 import { dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
@@ -378,7 +378,8 @@ export default function App() {
         const list: string[] = await invoke('list_docs', { dir })
         lakeRoot.current = (await invoke<string | null>('doc_root', { path: list[0] ?? `${dir}/Main.lean` })) ?? dir
         if (!list.length) {
-          store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: `${dir}/Main.lean`, header: 'import Leanings' }], home: {} })
+          const first: string = await invoke('new_doc_path', { dir })
+          store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
           return setStatus(T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
@@ -439,6 +440,19 @@ export default function App() {
   const chooseWorkspace = async () => {
     const dir = await openDialog({ directory: true, defaultPath: workspace || undefined, title: T.app.chooseWorkspace })
     if (typeof dir === 'string') await openWorkspace(dir)
+  }
+
+  /** 新しいワークスペース（ADR 0065）：Leanings を使う Lake プロジェクトを作り、説明の文書を入れて開く */
+  const newWorkspace = async () => {
+    const parent = workspace ? workspace.slice(0, workspace.lastIndexOf('/')) : undefined
+    const dir = await saveDialog({ title: T.app.newWorkspace, defaultPath: parent ? `${parent}/${T.app.newWorkspaceName}` : T.app.newWorkspaceName })
+    if (!dir) return
+    try {
+      await invoke('create_workspace', { dir })
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    await openWorkspace(dir)
   }
 
   const cur = editor ? currentOcc(editor) : null
@@ -678,6 +692,7 @@ export default function App() {
   const commands: Command[] = [
     { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
     { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
+    { id: 'workspace.new', title: T.cmd.newWorkspace, run: () => void newWorkspace() },
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
@@ -874,6 +889,7 @@ export default function App() {
             path: workspace,
             docCount: o.files?.length ?? 0,
             onOpen: () => void chooseWorkspace(),
+            onNew: () => void newWorkspace(),
             onRefresh: () => workspace && void openWorkspace(workspace),
           }}
           commands={{

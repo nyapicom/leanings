@@ -39,8 +39,10 @@ export const en: typeof ja = {
   app: {
     starting: 'Starting…',
     checking: 'Checking…',
-    emptyWorkspace: 'No sentences in this folder yet. What you write is saved to Main.lean.',
+    emptyWorkspace: 'No sentences in this folder yet. What you write will be saved.',
     chooseWorkspace: 'Choose a workspace (folder)',
+    newWorkspace: 'Location and name of the new workspace',
+    newWorkspaceName: 'Leanings',
     sentenceDetail: 'sentence',
     noWorkspace: 'No workspace is open',
     commandFile: (p: string) => `Command: ${p} (after editing, press “Reload” in Settings or reopen the palette)`,
@@ -85,6 +87,7 @@ export const en: typeof ja = {
   cmd: {
     openDoc: 'Find a sentence…',
     openWorkspace: 'Open workspace (folder)…',
+    newWorkspace: 'New workspace…',
     refreshDocs: 'Reload the workspace',
     reloadLean: 'Check again with Lean (reload the workspace)',
     aiSuffix: (title: string) => `${title} (AI)`,
