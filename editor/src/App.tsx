@@ -96,6 +96,15 @@ export default function App() {
   const [diags, setDiags] = useState<{ path: string; d: Diagnostic }[]>([])
   const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
+  // 右の欄（選択中の文・問題・Lean のソース）は証明を書くときだけ要るので出し入れする。既定は隠す（ADR 0074）
+  const [panelOpen, setPanelOpenState] = useState(() => recall('panel') === 'open')
+  const setPanelOpen = useCallback((f: (open: boolean) => boolean) => {
+    setPanelOpenState((o) => {
+      const n = f(o)
+      remember('panel', n ? 'open' : 'closed')
+      return n
+    })
+  }, [])
   /** コマンドパレット（ADR 0022） */
   const [palette, setPalette] = useState<'commands' | 'docs' | 'pick' | null>(null)
   const [pick, setPick] = useState<{ placeholder: string; items: PaletteItem[] }>()
@@ -325,6 +334,8 @@ export default function App() {
       // ⌘O でワークスペースを開き、⌘⇧N で新しく作る（ADR 0072）
       else if (mod && !e.shiftKey && !e.altKey && key === 'o') take(() => void workspaceKeysRef.current.open())
       else if (mod && e.shiftKey && !e.altKey && key === 'n') take(() => void workspaceKeysRef.current.create())
+      // ⌥⌘B で右の欄を出し入れする（VS Code の副サイドバーと同じ。ADR 0074）。⌥ で文字が変わるので物理キーで見る
+      else if (mod && e.altKey && !e.shiftKey && e.code === 'KeyB') take(() => setPanelOpen((o) => !o))
       // VS Code と同じく ⌃- で移動の履歴を戻り、⌃⇧- で進む（ADR 0039）。JIS 配列では ⇧- の文字が = になり、
       // キーの名前では拾えないので、物理キー（code）で見る
       else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Minus')
@@ -346,7 +357,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [editor])
+  }, [editor, setPanelOpen])
 
   // Esc を画面の中で使い切る。止めないと、macOS の全画面表示で Esc がウィンドウに届き、全画面が解除される
   // （欄を閉じた Esc でも）。ほかの処理が済んだ後（泡立ちの最後）に止める。変換中の Esc は IME に任せる
@@ -866,6 +877,7 @@ export default function App() {
         void detectAi()
       },
     },
+    { id: 'panel.toggle', title: panelOpen ? T.cmd.hidePanel : T.cmd.showPanel, keys: '⌥⌘B', run: () => setPanelOpen((o) => !o) },
     { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
     {
       id: 'settings.language',
@@ -1079,6 +1091,15 @@ export default function App() {
         <span className={`status${loading ? ' loading' : ''}`} title={status}>
           {status}
         </span>
+        <button
+          className={`ws icon panel-toggle${panelOpen ? ' on' : ''}`}
+          onClick={() => setPanelOpen((o) => !o)}
+          title={panelOpen ? T.app.hidePanel : T.app.showPanel}
+          aria-label={T.app.panelLabel}
+          aria-pressed={panelOpen}
+        >
+          ◨{!panelOpen && problemCount > 0 && <span className="count">{problemCount}</span>}
+        </button>
         <button className="ws icon" onClick={() => openSettings()} title={T.app.settings} aria-label={T.app.settingsLabel}>
           ⚙
         </button>
@@ -1131,64 +1152,66 @@ export default function App() {
             <EditorContent editor={editor} className="editor" />
           </div>
         </div>
-        <aside>
-          <section className="selected">
-            <h3>{T.app.selected}</h3>
-            {editor && cur && sel ? (
-              <SentencePanel
-                editor={editor}
-                cur={cur}
-                sel={sel}
-                outline={o}
-                doc={lastDoc.current}
-                extraErrors={extraErrors}
-                backToEditor={backToEditor}
-              />
-            ) : (
-              <div className="muted">{T.app.putCursor}</div>
-            )}
-          </section>
-          <section className="problems">
-            <h3>
-              {T.app.problems}
-              {problemCount > 0 && <span className="count">{problemCount}</span>}
-            </h3>
-            {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
-            {store.layout.warnings.map((w, i) => (
-              <div key={`w${i}`} className="problem warning">
-                {w}
-              </div>
-            ))}
-            {cycles.map((c, i) => (
-              <div key={`c${i}`} className="problem">
-                {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
-              </div>
-            ))}
-            {problems.map((p, i) => (
-              <div key={i} className="problem">
-                {p}
-              </div>
-            ))}
-            {otherDiags.map(({ path, d }, i) => (
-              <div key={i} className="problem">
-                {T.app.fileLine(relativeTo(workspace, path), d.range.start.line + 1, d.message)}
-              </div>
-            ))}
-          </section>
-          <section className="lean-source">
-            <h3>
-              <button className="link" onClick={() => setShowLean((s) => !s)}>
-                {showLean ? '▾' : '▸'} {T.app.leanSource}
-              </button>
-            </h3>
-            {showLean && sourceFile && (
-              <>
-                <div className="muted">{relativeTo(workspace, sourceFile)}</div>
-                <pre className="lean">{lastTexts.current.get(sourceFile) ?? ''}</pre>
-              </>
-            )}
-          </section>
-        </aside>
+        {panelOpen && (
+          <aside>
+            <section className="selected">
+              <h3>{T.app.selected}</h3>
+              {editor && cur && sel ? (
+                <SentencePanel
+                  editor={editor}
+                  cur={cur}
+                  sel={sel}
+                  outline={o}
+                  doc={lastDoc.current}
+                  extraErrors={extraErrors}
+                  backToEditor={backToEditor}
+                />
+              ) : (
+                <div className="muted">{T.app.putCursor}</div>
+              )}
+            </section>
+            <section className="problems">
+              <h3>
+                {T.app.problems}
+                {problemCount > 0 && <span className="count">{problemCount}</span>}
+              </h3>
+              {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
+              {store.layout.warnings.map((w, i) => (
+                <div key={`w${i}`} className="problem warning">
+                  {w}
+                </div>
+              ))}
+              {cycles.map((c, i) => (
+                <div key={`c${i}`} className="problem">
+                  {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
+                </div>
+              ))}
+              {problems.map((p, i) => (
+                <div key={i} className="problem">
+                  {p}
+                </div>
+              ))}
+              {otherDiags.map(({ path, d }, i) => (
+                <div key={i} className="problem">
+                  {T.app.fileLine(relativeTo(workspace, path), d.range.start.line + 1, d.message)}
+                </div>
+              ))}
+            </section>
+            <section className="lean-source">
+              <h3>
+                <button className="link" onClick={() => setShowLean((s) => !s)}>
+                  {showLean ? '▾' : '▸'} {T.app.leanSource}
+                </button>
+              </h3>
+              {showLean && sourceFile && (
+                <>
+                  <div className="muted">{relativeTo(workspace, sourceFile)}</div>
+                  <pre className="lean">{lastTexts.current.get(sourceFile) ?? ''}</pre>
+                </>
+              )}
+            </section>
+          </aside>
+        )}
       </main>
     </div>
   )

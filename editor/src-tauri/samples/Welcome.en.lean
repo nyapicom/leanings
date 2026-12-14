@@ -16,7 +16,7 @@ sentence s_w0212 "There are puddles"
 sentence s_w0220 "Fruit" ∋ s_w0221 ∋ s_w0222
 sentence s_w0221 "Apple"
 sentence s_w0222 "Orange"
-sentence s_w0300 "Formalize in Lean only the sentences that must not be misread, in “Formalization” on the right panel. When you write a proof, the sentences it uses appear below as premises" • s_w0310
+sentence s_w0300 "Formalize in Lean only the sentences that must not be misread, in “Formalization” on the right panel (⌥⌘B shows it). When you write a proof, the sentences it uses appear below as premises" • s_w0310
 sentence s_w0310 "e.g. 4 + 4 is even (a green ✓ means a theorem)" ⊢ ⇐ s_w0311 s_w0312
 sentence s_w0311 "The sum of two even numbers is even"
 sentence s_w0312 "4 is even"
