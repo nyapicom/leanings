@@ -150,21 +150,112 @@ pub fn set_mathlib_modules(dir: String, modules: Vec<String>) -> Result<(), Stri
     Ok(())
 }
 
-/// Mathlib を取ってくる（`lake update mathlib`。ビルド済みのファイルも取ってくる）
-pub(crate) fn fetch_mathlib(root: &Path) -> Result<(), String> {
-    let out = Command::new(lake_path())
+/// 取ってくる進み具合（ADR 0071）。phase：`clone`（Mathlib と依存先の git clone。detail は依存先の名前）・
+/// `build`（cache の道具のビルド）・`download`（ビルド済みのファイル）・`decompress`（展開）。done/total は分かるときだけ
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(crate) struct Progress {
+    pub phase: &'static str,
+    pub done: u64,
+    pub total: u64,
+    /// 今の段階の出力の行（clone では依存先の名前）
+    pub detail: String,
+}
+
+/// `lake update mathlib` の出力の1行から進み具合を読む。読めない行は None（前の段階のまま）
+pub(crate) fn parse_progress(line: &str) -> Option<Progress> {
+    let line = line.trim();
+    let p = |phase, done, total| Some(Progress { phase, done, total, detail: line.to_string() });
+    // Mathlib の cache：`Downloading: 12 file(s) [attempted 34/9116 = 0%, 1234 KB/s]`
+    if let Some(i) = line.find("[attempted ") {
+        let rest = &line[i + "[attempted ".len()..];
+        let (d, rest) = rest.split_once('/')?;
+        let t: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        return p("download", d.trim().parse().ok()?, t.parse().ok()?);
+    }
+    if line.contains("ecompress") {
+        return p("decompress", 0, 0);
+    }
+    // Lake：`info: aesop: fetching revision '…' from …`。detail は依存先の名前
+    if ["materializing", "fetching revision", "checking out", "cloning"].iter().any(|w| line.contains(w)) {
+        let name = line.trim_start_matches("info: ").split(':').next().unwrap_or("").trim();
+        return Some(Progress { phase: "clone", done: 0, total: 0, detail: name.to_string() });
+    }
+    // cache の道具のビルド：`✔ [12/61] Built Cache.Infra (151ms)`
+    if line.contains("Built ") {
+        let inner = line.split_once('[')?.1.split_once(']')?.0;
+        let (d, n) = inner.split_once('/')?;
+        return p("build", d.trim().parse().ok()?, n.trim().parse().ok()?);
+    }
+    None
+}
+
+/// Mathlib を取ってくる（`lake update mathlib`。Mathlib の後処理でビルド済みのファイルも取ってくる）。
+/// 出力を読みながら進み具合を on に渡す（ADR 0071）
+pub(crate) fn fetch_mathlib(root: &Path, on: impl Fn(Progress)) -> Result<(), String> {
+    use std::io::Read;
+    let mut child = Command::new(lake_path())
         .args(["update", "mathlib"])
         .current_dir(root)
         .env("PATH", crate::env::full_path())
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| e.to_string())?;
-    if out.status.success() {
+    // stdout と stderr を行（`\r` でも区切る。cache は `\r` で同じ行を書き直す）に分けて1つの流れにする
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let mut readers = Vec::new();
+    let streams: Vec<Box<dyn Read + Send>> = vec![Box::new(child.stdout.take().unwrap()), Box::new(child.stderr.take().unwrap())];
+    for mut r in streams {
+        let tx = tx.clone();
+        readers.push(std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            let mut line = Vec::new();
+            while let Ok(n) = r.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                for &b in &buf[..n] {
+                    if b == b'\n' || b == b'\r' {
+                        if !line.is_empty() {
+                            let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+                            line.clear();
+                        }
+                    } else {
+                        line.push(b);
+                    }
+                }
+            }
+            if !line.is_empty() {
+                let _ = tx.send(String::from_utf8_lossy(&line).into_owned());
+            }
+        }));
+    }
+    drop(tx);
+    let mut tail: Vec<String> = Vec::new();
+    let mut last: Option<Progress> = None;
+    for line in rx {
+        if let Some(p) = parse_progress(&line) {
+            if last.as_ref() != Some(&p) {
+                on(p.clone());
+                last = Some(p);
+            }
+        }
+        if !line.contains("[attempted ") {
+            tail.push(line);
+            if tail.len() > 5 {
+                tail.remove(0);
+            }
+        }
+    }
+    for r in readers {
+        let _ = r.join();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
         return Ok(());
     }
-    let msg = String::from_utf8_lossy(&out.stderr);
-    let tail: Vec<&str> = msg.trim().lines().rev().take(5).collect();
-    let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+    let tail = tail.join("\n");
     Err(tr(&format!("Mathlib を取ってこられない：{tail}"), &format!("Cannot fetch Mathlib: {tail}")))
 }
 
@@ -173,11 +264,14 @@ pub(crate) fn fetch_mathlib(root: &Path) -> Result<(), String> {
 /// 失敗したら lakefile を元に戻す
 #[tauri::command]
 pub async fn set_mathlib(app: tauri::AppHandle, dir: String, on: bool) -> Result<(), String> {
+    use tauri::Emitter;
     let lib = crate::library::library_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || set_mathlib_with(&lib, &dir, on)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || set_mathlib_with(&lib, &dir, on, |p| drop(app.emit("mathlib-progress", p))))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-pub(crate) fn set_mathlib_with(lib: &Path, dir: &str, on: bool) -> Result<(), String> {
+pub(crate) fn set_mathlib_with(lib: &Path, dir: &str, on: bool, progress: impl Fn(Progress)) -> Result<(), String> {
     let root = root_of(dir);
     if root.canonicalize().ok() == lib.canonicalize().ok() {
         return Err(tr(
@@ -191,7 +285,7 @@ pub(crate) fn set_mathlib_with(lib: &Path, dir: &str, on: bool) -> Result<(), St
         let tc = std::fs::read_to_string(root.join("lean-toolchain")).map_err(|e| e.to_string())?;
         let rev = mathlib_rev(&tc).ok_or_else(|| tr(&format!("Lean の版が分からない：{tc}"), &format!("Unknown Lean version: {tc}")))?;
         std::fs::write(&lakefile, with_mathlib(&text, &rev)).map_err(|e| e.to_string())?;
-        if let Err(e) = fetch_mathlib(&root) {
+        if let Err(e) = fetch_mathlib(&root, progress) {
             let _ = std::fs::write(&lakefile, &text);
             return Err(e);
         }
@@ -215,7 +309,7 @@ pub(crate) fn follow_toolchain(root: &Path) -> Result<(), String> {
         return Ok(());
     }
     std::fs::write(&lakefile, new).map_err(|e| e.to_string())?;
-    fetch_mathlib(root)
+    fetch_mathlib(root, |_| {})
 }
 
 #[cfg(test)]
@@ -234,6 +328,18 @@ mod tests {
         assert!(up.contains("rev = \"v4.37.0\"") && !up.contains("v4.36.0"));
         assert_eq!(without_mathlib(&on), LAKEFILE);
         assert_eq!(mathlib_rev("leanprover/lean4:v4.36.0\n").as_deref(), Some("v4.36.0"));
+    }
+
+    #[test]
+    fn progress_lines() {
+        let d = parse_progress("Downloading: 12 file(s) [attempted 34/9116 = 0%, 1234 KB/s]").unwrap();
+        assert_eq!((d.phase, d.done, d.total), ("download", 34, 9116));
+        let c = parse_progress("info: plausible: fetching revision '054b' from https://github.com/x").unwrap();
+        assert_eq!((c.phase, c.detail.as_str()), ("clone", "plausible"));
+        let b = parse_progress("✔ [12/61] Built Cache.Infra (151ms)").unwrap();
+        assert_eq!((b.phase, b.done, b.total), ("build", 12, 61));
+        assert_eq!(parse_progress("Decompressing 9116 file(s)").unwrap().phase, "decompress");
+        assert!(parse_progress("Using cache from origin").is_none());
     }
 
     #[test]

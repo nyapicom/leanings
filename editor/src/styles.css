@@ -217,6 +217,8 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .ws-path { font: 12px ui-monospace, Menlo, monospace; word-break: break-all; }
 .mathlib-modules { list-style: none; padding: 0; margin: 6px 0; }
 .mathlib-modules li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; font-size: 12px; }
+.mathlib-progress { margin: 6px 0; }
+.mathlib-progress progress { width: 100%; }
 .ai-row:focus { outline: 2px solid var(--follows); outline-offset: -1px; }
 .settings-backdrop { background: rgba(0, 0, 0, 0.6); }
 /* AI のコマンドの実行中は操作できないので、設定の画面と同じくらい暗くする */

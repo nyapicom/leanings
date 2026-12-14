@@ -4,6 +4,7 @@ import { langNames, langSetting, setLangSetting, T, type Lang, type LangSetting 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
 import { targetLabels, type AiCommand } from './commands.ts'
+import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace'
 
@@ -226,6 +227,8 @@ export interface WorkspaceSectionProps {
   onRefresh: () => void
   /** Mathlib を使うなら import するモジュール（ADR 0069・0070） */
   mathlib: string[] | null
+  /** Mathlib を取ってきている間の進み具合（ADR 0071） */
+  progress: MathlibProgress | null
   onMathlib: () => void
   onAddModule: () => void
   onRemoveModule: (m: string) => void
@@ -257,9 +260,16 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
           ))}
         </ul>
       )}
+      {props.progress && (
+        <div className="mathlib-progress">
+          <div className="muted">{mathlibProgressText(props.progress)}</div>
+          {/* 割合が分からない段階（clone・展開）は value を渡さず、動き続ける棒にする */}
+          <progress max={props.progress.total || undefined} value={props.progress.total ? props.progress.done : undefined} />
+        </div>
+      )}
       <div className="settings-actions">
         {props.mathlib && <button onClick={props.onAddModule}>{T.cmd.addMathlibModule}</button>}
-        <button onClick={props.onMathlib} disabled={!props.path}>
+        <button onClick={props.onMathlib} disabled={!props.path || !!props.progress}>
           {props.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib}
         </button>
       </div>

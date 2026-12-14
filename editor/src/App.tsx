@@ -12,6 +12,7 @@ import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
+import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { Result, type ResultState } from './Result.tsx'
 import { SentencePanel } from './SentencePanel.tsx'
 import { useSearch } from './SearchBar.tsx'
@@ -84,6 +85,8 @@ export default function App() {
   /** ワークスペースが Mathlib を使うなら、import するモジュール（ADR 0069・0070）。文書のファイルはすべて同じモジュールを import する */
   const mathlibRef = useRef<string[] | null>(null)
   const [mathlib, setMathlib] = useState<string[] | null>(null)
+  /** Mathlib を取ってきている間の進み具合（ADR 0071）。取ってきていなければ null */
+  const [mathlibProgress, setMathlibProgress] = useState<MathlibProgress | null>(null)
   /** 循環するので import にしなかった参照（ADR 0064） */
   const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
@@ -499,10 +502,22 @@ export default function App() {
     clearTimeout(timer.current)
     await sync()
     setStatus(on ? T.app.fetchingMathlib : T.app.checking)
+    // 取ってくる進み具合を、設定の Mathlib の節と状態の欄に出す（ADR 0071）
+    const start: MathlibProgress = { phase: 'start', done: 0, total: 0, detail: '' }
+    if (on) setMathlibProgress(start)
+    const off = on
+      ? await listen<MathlibProgress>('mathlib-progress', (e) => {
+          setMathlibProgress(e.payload)
+          setStatus(mathlibProgressText(e.payload))
+        }).catch(() => undefined)
+      : undefined
     try {
       await invoke('set_mathlib', { dir: workspace, on })
     } catch (e) {
       return setStatus(T.common.error(String(e)))
+    } finally {
+      off?.()
+      setMathlibProgress(null)
     }
     lean.current.restart()
     await openWorkspace(workspace)
@@ -987,6 +1002,7 @@ export default function App() {
             onNew: () => void newWorkspace(),
             onRefresh: () => workspace && void openWorkspace(workspace),
             mathlib,
+            progress: mathlibProgress,
             onMathlib: () => void toggleMathlib(),
             onAddModule: () => void addMathlibModule(),
             onRemoveModule: (m) => void setMathlibModules((mathlib ?? []).filter((x) => x !== m)),
