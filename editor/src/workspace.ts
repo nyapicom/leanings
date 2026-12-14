@@ -179,26 +179,32 @@ export function headerWithImports(header: string, imports: string[], workspaceMo
   return lines.join('\n')
 }
 
+const isMathlibImport = (l: string) => /^import\s+Mathlib(\.\S+)?\s*$/.test(l.trim())
+
+/** 先頭が import している Mathlib のモジュール */
+export function mathlibImports(header: string): string[] {
+  return header.split('\n').filter(isMathlibImport).map((l) => l.trim().slice('import'.length).trim())
+}
+
 /**
- * `import Mathlib` を付け外しした先頭（ADR 0069）。Mathlib を使うワークスペースでは、文書のファイルはすべて Mathlib を import する。
- * 付けるときは `import Leanings` の前
+ * Mathlib の import を modules（並べた順）にした先頭（ADR 0069・0070）。Mathlib を使うワークスペースでは、
+ * 文書のファイルはすべて書き手が選んだモジュールを import する。`import Leanings` の前に置く（Rust の source_with_modules と同じ形）
  */
-export function headerWithMathlib(header: string, on: boolean): string {
-  const lines = header.split('\n')
-  const had = lines.some((l) => l.trim() === 'import Mathlib')
-  if (had === on) return header
-  if (!on) return lines.filter((l) => l.trim() !== 'import Mathlib').join('\n')
+export function headerWithMathlib(header: string, modules: readonly string[]): string {
+  const now = mathlibImports(header)
+  if (now.length === modules.length && now.every((m, i) => m === modules[i])) return header
+  const lines = header.split('\n').filter((l) => !isMathlibImport(l))
   const at = lines.findIndex((l) => l.trim() === 'import Leanings')
-  lines.splice(Math.max(at, 0), 0, 'import Mathlib')
+  lines.splice(Math.max(at, 0), 0, ...modules.map((m) => `import ${m}`))
   return lines.join('\n')
 }
 
-/** ファイルごとの正本の元（import を木に合わせた1ファイルの文書）。mathlib はワークスペースが Mathlib を使うか（ADR 0069） */
+/** ファイルごとの正本の元（import を木に合わせた1ファイルの文書）。mathlib は import する Mathlib のモジュール（ADR 0070） */
 export function fileOutlines(
   o: Outline,
   root: string,
   derived?: ReadonlyMap<string, string[]>,
-  mathlib = false,
+  mathlib: readonly string[] = [],
 ): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
   const { imports, cycles } = scopeGraph(o, derived)
   const modules = new Set((o.files ?? []).map((f) => moduleOf(f.path, root)))

@@ -63,6 +63,8 @@ pub fn run() {
             library::install_elan,
             mathlib::workspace_mathlib,
             mathlib::set_mathlib,
+            mathlib::mathlib_modules,
+            mathlib::set_mathlib_modules,
             i18n::set_lang
         ])
         .run(tauri::generate_context!())

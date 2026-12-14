@@ -5,6 +5,9 @@ import { T } from './i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
 
+/** 出す項目の上限（Mathlib のモジュールは数千ある。打って絞る） */
+const MAX_ITEMS = 500
+
 export interface Command {
   id: string
   title: string
@@ -56,6 +59,7 @@ export function Palette(props: {
       .map((it) => ({ it, s: fuzzyScore(q, 'match' in it && it.match !== undefined ? it.match : it.title + (it.detail ? ' ' + it.detail : '')) }))
       .filter((x) => x.s !== null)
       .sort((a, b) => a.s! - b.s!)
+      .slice(0, MAX_ITEMS)
       .map((x) => x.it)
   }, [query, isCmd, isPick, props.commands, props.docs, props.pick])
 

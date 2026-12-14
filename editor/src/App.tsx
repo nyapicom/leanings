@@ -81,9 +81,9 @@ export default function App() {
   const fileDiags = useRef(new Map<string, Diagnostic[]>())
   /** ワークスペースの Lake プロジェクトの根（ファイルのモジュール名に使う） */
   const lakeRoot = useRef('')
-  /** ワークスペースが Mathlib を使うか（ADR 0069）。文書のファイルはすべて Mathlib を import する */
-  const mathlibRef = useRef(false)
-  const [usesMathlib, setUsesMathlib] = useState(false)
+  /** ワークスペースが Mathlib を使うなら、import するモジュール（ADR 0069・0070）。文書のファイルはすべて同じモジュールを import する */
+  const mathlibRef = useRef<string[] | null>(null)
+  const [mathlib, setMathlib] = useState<string[] | null>(null)
   /** 循環するので import にしなかった参照（ADR 0064） */
   const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
@@ -249,7 +249,7 @@ export default function App() {
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
     const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived, mathlibRef.current)
+    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived, mathlibRef.current ?? [])
     setCycles(cycles)
     const changed = new Map<string, string>()
     for (const [p, part] of files) {
@@ -382,8 +382,8 @@ export default function App() {
       try {
         // ワークスペースを今の Leanings のライブラリに向け、Lean を用意する（初回は取ってくるので数分。ADR 0066）
         await invoke('fix_workspace', { dir })
-        mathlibRef.current = await invoke<boolean>('workspace_mathlib', { dir })
-        setUsesMathlib(mathlibRef.current)
+        mathlibRef.current = await invoke<string[] | null>('workspace_mathlib', { dir })
+        setMathlib(mathlibRef.current)
         setStatus(T.app.preparingLean)
         try {
           await invoke('prepare_lean', { dir })
@@ -489,8 +489,8 @@ export default function App() {
   }
 
   /**
-   * このワークスペースで Mathlib を使う・使わない（ADR 0069）。使うときは取ってくる（数 GB）ので先に確かめる。
-   * lakefile が変わるので言語サーバーを起動し直す
+   * このワークスペースで Mathlib を使う・使わない（ADR 0069）。使うときは取ってくる（数 GB）ので先に確かめ、
+   * 取ってきたら import するモジュールを選んでもらう（ADR 0070）。lakefile が変わるので言語サーバーを起動し直す
    */
   const toggleMathlib = async () => {
     if (!workspace) return
@@ -506,6 +506,41 @@ export default function App() {
     }
     lean.current.restart()
     await openWorkspace(workspace)
+    if (on) await addMathlibModule()
+  }
+
+  /** import する Mathlib のモジュールを変える（ADR 0070）。文書のファイルすべての先頭を書き換え、ワークスペースを読み直す */
+  const setMathlibModules = async (mods: string[]) => {
+    if (!workspace) return
+    clearTimeout(timer.current)
+    await sync()
+    try {
+      await invoke('set_mathlib_modules', { dir: workspace, modules: [...new Set(mods)].sort() })
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    await openWorkspace(workspace)
+  }
+
+  /** 取ってきた Mathlib のモジュールから選んで足す */
+  const addMathlibModule = async () => {
+    if (!workspace || !mathlibRef.current) return
+    const now = mathlibRef.current
+    const all = await invoke<string[]>('mathlib_modules', { dir: workspace })
+    showPick(
+      T.app.pickMathlibModule,
+      all
+        .filter((m) => !now.includes(m))
+        .map((m) => ({ key: m, title: m, detail: m === 'Mathlib' ? T.app.mathlibWhole : undefined, run: () => void setMathlibModules([...now, m]) })),
+    )
+  }
+
+  const removeMathlibModule = () => {
+    const now = mathlibRef.current ?? []
+    showPick(
+      T.app.pickMathlibRemove,
+      now.map((m) => ({ key: m, title: m, run: () => void setMathlibModules(now.filter((x) => x !== m)) })),
+    )
   }
 
   const cur = editor ? currentOcc(editor) : null
@@ -653,7 +688,7 @@ export default function App() {
     const range = ids
     // AI には対象の最初の文の置き場のファイルを正本として渡し、案もそのファイルで確かめる（ADR 0063）
     const toSource = (x: Outline) => {
-      const part = fileOutlines(x, lakeRoot.current, store.derived, mathlibRef.current).files.get(p)
+      const part = fileOutlines(x, lakeRoot.current, store.derived, mathlibRef.current ?? []).files.get(p)
       return part ? outlineToLean(part) : ''
     }
     const source = toSource(o)
@@ -747,7 +782,13 @@ export default function App() {
     { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
     { id: 'workspace.new', title: T.cmd.newWorkspace, run: () => void newWorkspace() },
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
-    { id: 'workspace.mathlib', title: usesMathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
+    { id: 'workspace.mathlib', title: mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
+    ...(mathlib
+      ? [
+          { id: 'workspace.mathlib.add', title: T.cmd.addMathlibModule, run: () => void addMathlibModule() },
+          { id: 'workspace.mathlib.remove', title: T.cmd.removeMathlibModule, disabled: mathlib.length ? undefined : T.app.noMathlibModules, run: removeMathlibModule },
+        ]
+      : []),
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
       title: T.cmd.aiSuffix(commandTitle(c, t)),
@@ -945,8 +986,10 @@ export default function App() {
             onOpen: () => void chooseWorkspace(),
             onNew: () => void newWorkspace(),
             onRefresh: () => workspace && void openWorkspace(workspace),
-            mathlib: usesMathlib,
+            mathlib,
             onMathlib: () => void toggleMathlib(),
+            onAddModule: () => void addMathlibModule(),
+            onRemoveModule: (m) => void setMathlibModules((mathlib ?? []).filter((x) => x !== m)),
           }}
           commands={{
             commands: aiCommands,

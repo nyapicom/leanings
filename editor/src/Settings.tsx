@@ -224,9 +224,11 @@ export interface WorkspaceSectionProps {
   /** 新しいワークスペースを作る（ADR 0065） */
   onNew: () => void
   onRefresh: () => void
-  /** Mathlib を使うか（ADR 0069） */
-  mathlib: boolean
+  /** Mathlib を使うなら import するモジュール（ADR 0069・0070） */
+  mathlib: string[] | null
   onMathlib: () => void
+  onAddModule: () => void
+  onRemoveModule: (m: string) => void
 }
 
 function WorkspaceSection(props: WorkspaceSectionProps) {
@@ -243,8 +245,20 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
         </button>
       </div>
       <h3>Mathlib</h3>
-      <div className="muted">{T.settings.mathlib(props.mathlib)}</div>
+      <div className="muted">{T.settings.mathlib(!!props.mathlib)}</div>
+      {props.mathlib && (
+        <ul className="mathlib-modules">
+          {props.mathlib.length === 0 && <li className="muted">{T.app.noMathlibModules}</li>}
+          {props.mathlib.map((m) => (
+            <li key={m}>
+              <code>{m}</code>
+              <button onClick={() => props.onRemoveModule(m)}>{T.settings.removeModule}</button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="settings-actions">
+        {props.mathlib && <button onClick={props.onAddModule}>{T.cmd.addMathlibModule}</button>}
         <button onClick={props.onMathlib} disabled={!props.path}>
           {props.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib}
         </button>

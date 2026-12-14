@@ -1,9 +1,10 @@
 //! Mathlib をワークスペースごとに使う（ADR 0069）。
 //!
-//! - 使うワークスペースは `lakefile.toml` で Mathlib を require し（版は `lean-toolchain` の Lean に合うタグ）、
-//!   文書のファイルはすべて `import Mathlib` する（書き手は import を見ない。ADR 0064）。
+//! - 使うワークスペースは `lakefile.toml` で Mathlib を require する（版は `lean-toolchain` の Lean に合うタグ）。
+//! - import するのは書き手が選んだモジュールだけ（全体は重い。ADR 0070）。文書のファイルはすべて同じモジュールを import する。
+//!   選んだモジュールは文書の先頭の `import Mathlib…` が正本（ほかに設定は持たない）。
 //! - 取ってくるのは `lake update mathlib`（Mathlib の後処理でビルド済みのファイルも取ってくる。初回は数 GB・数分）。
-//! - 使わなくするときは require と `import Mathlib` を外すだけ。取ってきたもの（`.lake/packages`）は残す（また使うときに速い）。
+//! - 使わなくするときは require と `import Mathlib…` を外すだけ。取ってきたもの（`.lake/packages`）は残す（また使うときに速い）。
 
 use crate::env::lake_path;
 use crate::i18n::tr;
@@ -59,26 +60,32 @@ pub(crate) fn without_mathlib(text: &str) -> String {
     out.join("\n") + "\n"
 }
 
-/// 文書の `import Mathlib` を付け外ししたもの（付けるときは `import Leanings` の前）
-pub(crate) fn source_with_mathlib(source: &str, on: bool) -> String {
-    let had = source.lines().any(|l| l.trim() == "import Mathlib");
-    if had == on {
-        return source.to_string();
-    }
-    if !on {
-        return source.lines().filter(|l| l.trim() != "import Mathlib").collect::<Vec<_>>().join("\n") + if source.ends_with('\n') { "\n" } else { "" };
-    }
-    let mut out = Vec::new();
+fn is_mathlib_import(line: &str) -> Option<&str> {
+    let m = line.trim().strip_prefix("import ")?.trim();
+    (m == "Mathlib" || m.starts_with("Mathlib.")).then_some(m)
+}
+
+/// 文書が import している Mathlib のモジュール
+pub(crate) fn imported_modules(source: &str) -> Vec<String> {
+    source.lines().filter_map(is_mathlib_import).map(String::from).collect()
+}
+
+/// 文書の Mathlib の import を modules（並べた順）にしたもの。`import Leanings` の前に置く（画面の headerWithMathlib と同じ形）
+pub(crate) fn source_with_modules(source: &str, modules: &[String]) -> String {
+    let mut out: Vec<String> = Vec::new();
     let mut done = false;
     for l in source.lines() {
+        if is_mathlib_import(l).is_some() {
+            continue;
+        }
         if !done && l.trim() == "import Leanings" {
-            out.push("import Mathlib");
+            out.extend(modules.iter().map(|m| format!("import {m}")));
             done = true;
         }
-        out.push(l);
+        out.push(l.to_string());
     }
     if !done {
-        out.insert(0, "import Mathlib");
+        out.splice(0..0, modules.iter().map(|m| format!("import {m}")));
     }
     out.join("\n") + if source.ends_with('\n') { "\n" } else { "" }
 }
@@ -87,10 +94,60 @@ fn root_of(dir: &str) -> PathBuf {
     crate::lean::lake_root(&Path::new(dir).join("_")).unwrap_or_else(|| PathBuf::from(dir))
 }
 
-/// このワークスペースは Mathlib を使うか
+/// このワークスペースが Mathlib を使うなら、文書が import しているモジュール（重ねず並べる）。使わなければ None
 #[tauri::command]
-pub fn workspace_mathlib(dir: String) -> bool {
-    std::fs::read_to_string(root_of(&dir).join("lakefile.toml")).is_ok_and(|t| uses_mathlib(&t))
+pub fn workspace_mathlib(dir: String) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(root_of(&dir).join("lakefile.toml")).ok()?;
+    if !uses_mathlib(&text) {
+        return None;
+    }
+    let mut mods: Vec<String> = crate::workspace::list_docs(dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .flat_map(|s| imported_modules(&s))
+        .collect();
+    mods.sort();
+    mods.dedup();
+    Some(mods)
+}
+
+/// 取ってきた Mathlib のモジュールの一覧（`Mathlib` 全体も含む）。選ぶ候補（ADR 0070）
+#[tauri::command]
+pub fn mathlib_modules(dir: String) -> Vec<String> {
+    fn walk(d: &Path, prefix: &str, out: &mut Vec<String>) {
+        let Ok(rd) = std::fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, &format!("{prefix}.{name}"), out);
+            } else if let Some(stem) = name.strip_suffix(".lean") {
+                out.push(format!("{prefix}.{stem}"));
+            }
+        }
+    }
+    let base = root_of(&dir).join(".lake/packages/mathlib");
+    let mut out = Vec::new();
+    if base.join("Mathlib.lean").is_file() {
+        out.push("Mathlib".to_string());
+    }
+    walk(&base.join("Mathlib"), "Mathlib", &mut out);
+    out.sort();
+    out
+}
+
+/// 文書のファイルすべての Mathlib の import を modules にする（ADR 0070）
+#[tauri::command]
+pub fn set_mathlib_modules(dir: String, modules: Vec<String>) -> Result<(), String> {
+    for p in crate::workspace::list_docs(dir)? {
+        let src = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
+        let new = source_with_modules(&src, &modules);
+        if new != src {
+            std::fs::write(&p, new).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Mathlib を取ってくる（`lake update mathlib`。ビルド済みのファイルも取ってくる）
@@ -112,6 +169,7 @@ pub(crate) fn fetch_mathlib(root: &Path) -> Result<(), String> {
 }
 
 /// ワークスペースで Mathlib を使う・使わない（ADR 0069）。使うときは取ってくる（初回は数 GB・数分）。
+/// 使うようにしただけでは何も import しない（モジュールは書き手が選ぶ。ADR 0070）。
 /// 失敗したら lakefile を元に戻す
 #[tauri::command]
 pub async fn set_mathlib(app: tauri::AppHandle, dir: String, on: bool) -> Result<(), String> {
@@ -137,17 +195,11 @@ pub(crate) fn set_mathlib_with(lib: &Path, dir: &str, on: bool) -> Result<(), St
             let _ = std::fs::write(&lakefile, &text);
             return Err(e);
         }
+        Ok(())
     } else {
         std::fs::write(&lakefile, without_mathlib(&text)).map_err(|e| e.to_string())?;
+        set_mathlib_modules(dir.to_string(), vec![])
     }
-    for p in crate::workspace::list_docs(dir.to_string())? {
-        let src = std::fs::read_to_string(&p).map_err(|e| e.to_string())?;
-        let new = source_with_mathlib(&src, on);
-        if new != src {
-            std::fs::write(&p, new).map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
 }
 
 /// Leanings の版が変わって Lean の版が変わったら、Mathlib の版も合わせて取ってき直す（ADR 0069）
@@ -185,11 +237,14 @@ mod tests {
     }
 
     #[test]
-    fn source_import_mathlib() {
+    fn source_mathlib_modules() {
         let src = "import Leanings\n\nsentence s_a \"a\"\n";
-        let on = source_with_mathlib(src, true);
-        assert_eq!(on, "import Mathlib\nimport Leanings\n\nsentence s_a \"a\"\n");
-        assert_eq!(source_with_mathlib(&on, true), on);
-        assert_eq!(source_with_mathlib(&on, false), src);
+        let mods = vec!["Mathlib.Data.Real.Basic".to_string(), "Mathlib.Order.Basic".to_string()];
+        let on = source_with_modules(src, &mods);
+        assert_eq!(on, "import Mathlib.Data.Real.Basic\nimport Mathlib.Order.Basic\nimport Leanings\n\nsentence s_a \"a\"\n");
+        assert_eq!(imported_modules(&on), mods);
+        assert_eq!(source_with_modules(&on, &mods), on);
+        assert_eq!(source_with_modules(&on, &[]), src);
+        assert_eq!(imported_modules("import Mathlibx\nimport Mathlib\n"), vec!["Mathlib"]);
     }
 }

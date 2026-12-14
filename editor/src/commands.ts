@@ -8,6 +8,7 @@
 //   edits: formal, proof          # edits のとき、何を書き換えてよいか（text：本文・formal：形式化・proof：証明）
 //   ---
 //   手順…
+import { mathlibImports } from './workspace.ts'
 import { displayText, proofKey, type Outline, type Sentence } from './model.ts'
 import { get } from './ops.ts'
 import { allScopes, type EditScope } from './edits.ts'
@@ -167,7 +168,7 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     if (cmd.edits.some((x) => x === 'text' || x === 'children' || x === 'arrange')) parts.push(P.textSpec)
     if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec)
     else if (cmd.edits.includes('children')) parts.push(P.childrenSpec)
-    if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec(/^import Mathlib\s*$/m.test(source)))
+    if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec(mathlibImports(source)))
     parts.push(editsSpec(cmd.edits))
   }
   if (ids.length) {

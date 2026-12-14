@@ -47,7 +47,11 @@ export const ja = {
     installingLean: 'Lean（elan）を入れている…',
     chooseOrCreate: 'ワークスペースを開いていない。新しく作るか、フォルダを開く',
     emptyWorkspace: 'このフォルダにはまだ文がない。書き始めると保存する',
-    mathlibAsk: 'Mathlib（Lean の数学のライブラリ）を github.com/leanprover-community/mathlib4 から取ってきて、このワークスペースの文書で使えるようにする。初回は数 GB を取ってくるので数分かかり、ワークスペースに約 7 GB を使う。ファイルを開き直すたびに Mathlib を読むので、別のファイルの文を形式化・証明で使う編集は確かめに数秒〜かかる（ファイルの中の編集は変わらない）。使う？',
+    mathlibAsk: 'Mathlib（Lean の数学のライブラリ）を github.com/leanprover-community/mathlib4 から取ってきて、このワークスペースの文書で使えるようにする。初回は数 GB を取ってくるので数分かかり、ワークスペースに約 7 GB を使う。取ってきたら、import するモジュールを選ぶ（例：実数なら Mathlib.Data.Real.Basic）。選んだモジュールだけを読むので、ファイルを開くのは 1〜数秒で済む。使う？',
+    pickMathlibModule: 'import する Mathlib のモジュール（例：Mathlib.Data.Real.Basic。文書のファイルすべてが import する）',
+    pickMathlibRemove: '外す Mathlib のモジュール',
+    mathlibWhole: '全体。重い（開くのに数十秒かかることがある）',
+    noMathlibModules: 'Mathlib のモジュールをまだ選んでいない',
     fetchingMathlib: 'Mathlib を取ってきている（初回は数分）…',
     chooseWorkspace: 'ワークスペース（フォルダ）を選ぶ',
     newWorkspace: '新しいワークスペースの場所と名前',
@@ -98,6 +102,8 @@ export const ja = {
     newWorkspace: '新しいワークスペース…',
     useMathlib: 'このワークスペースで Mathlib を使う…',
     stopMathlib: 'このワークスペースで Mathlib を使わない',
+    addMathlibModule: 'Mathlib のモジュールを足す…',
+    removeMathlibModule: 'Mathlib のモジュールを外す…',
     refreshDocs: 'ワークスペースを読み直す',
     reloadLean: 'Lean で確かめ直す（ワークスペースを読み直す）',
     aiSuffix: (title: string) => `${title}（AI）`,
@@ -166,8 +172,9 @@ export const ja = {
     add: '足す',
     mathlib: (on: boolean): string =>
       on
-        ? 'このワークスペースは Mathlib を使う（文書のファイルはすべて Mathlib を import する）。使わなくしても、取ってきたもの（.lake/packages）は残る。'
+        ? 'このワークスペースは Mathlib を使う。文書のファイルはすべて、次のモジュールを import する（その依存先も使える）。使わなくしても、取ってきたもの（.lake/packages）は残る。'
         : 'このワークスペースは Lean の標準ライブラリだけを使う。Mathlib を使うと、数学の定義と定理を形式化・証明で使える（数 GB を取ってくる）。',
+    removeModule: '外す',
     wsHead: 'ワークスペース（文書を探すフォルダ）',
     wsNotOpen: '（開いていない）',
     wsDocs: (n: number) => `ファイル（import Leanings を含む .lean。まとめて1つの文書として見せる）：${n} 件`,
@@ -349,8 +356,8 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
   },
   /** AI に渡すプロンプト（commands.ts）。書き方の説明はこの言語で渡す */
   prompt: {
-    /** mathlib：文書が Mathlib を import している（ADR 0069） */
-    leaningsSpec: (mathlib: boolean) => `## Leanings の形式化と証明
+    /** mathlib：文書が import している Mathlib のモジュール（ADR 0070） */
+    leaningsSpec: (mathlib: readonly string[]) => `## Leanings の形式化と証明
 
 - 文 \`<ID>\` は同名の定数になる。未形式化の文は中身のない命題（\`Stmt "…"\`）。
 - \`sentence <ID> ≝ <項>\`：文の形式化。命題なら \`Prop\` の項、名詞・概念なら述語（例：\`fun n : Nat => …\`）でよい。項の中でほかの文の ID を定数として使える（名詞・概念の文を述語として形式化し、ほかの文から使うとよい）。
@@ -359,7 +366,7 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
 - \`sentence <ID> ⇐ <前提の ID …> := <証明>\`：文書に書いてある前提の組の証明（\`<前提1> → … → <ID>\` の項）。文書にある組の証明を直すときだけ使う。新しく書くときは \`:=\` の形。
 - 本文の \`[[ID]]\` はリンク先の文を指す（意味はリンク先の本文で読む）。
 - 量化・範囲・条件・否定・主張の強さを本文どおりに写す。「典型的には」「ふつうは」は \`→\` にしない（形式化しないか、\`Typically\` を使う）。限定（\`∖\`）の子を持つ文も典型的に言える文：例外を列挙できるなら条件から除いて形式化し（\`∀ x, 鳥 x → ¬ ペンギン x → 飛ぶ x\`）、例外なく言えるようには形式化しない。経験則・価値判断・曖昧な文は無理に形式化しない。
-- ${mathlib ? 'Lean 4 の標準ライブラリと Mathlib を使える（文書は \`import Mathlib\` している。数学の概念は Mathlib の定義を使う）。' : 'Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。'}\`sorry\`・\`axiom\` は使わない。
+- ${mathlib.length ? `Lean 4 の標準ライブラリと、Mathlib のうち文書が import しているモジュール（${mathlib.map((m) => `\`${m}\``).join('・')}）とその依存先を使える。数学の概念は Mathlib の定義を使う。ほかのモジュールにしかない定義・定理は使えない（要るなら、どのモジュールを足せばよいかを書き手に伝える）。` : 'Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。'}\`sorry\`・\`axiom\` は使わない。
 - 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`,
     textSpec: `## Leanings の文の本文
 
