@@ -19,7 +19,7 @@ const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
   const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
-  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true, basis: ['s_d', 's_e'] })
+  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true, defs: [], basis: ['s_d', 's_e'] })
   assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
   // 証明が使った前提（書いていない組）もたどる。循環しても止まる
   const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
@@ -111,4 +111,17 @@ test('結論の前に出す前提と、論証の途中の文（ADR 0080）', asy
   const f = foundation(o, 'C', new Map(), new Set(['a']), () => [])
   assert.deepEqual(f.basis, ['d', 'b'])
   assert.deepEqual([...argumentSteps(o)], ['M'])
+})
+
+test('定義で使った文（ADR 0081）：前提の先の定義もたどり、結論の前に定義、前提の順で出す', async () => {
+  const { definedUsers, foundation } = await import('./foundation.ts')
+  const { emptySentence } = await import('./model.ts')
+  const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
+  // L は名前（∷）。P「とする」は L を使い、C は P を前提に L を使う
+  const o = { header: '', rawAfter: {}, sentences: [s('L', { formal: '∷ Nat → Prop' }), s('P', { formal: '∀ n, L n' }), s('C', { formal: 'L 0' })] }
+  const refs = new Map([['P', ['L']], ['C', ['L']]])
+  const f = foundation(o, 'C', new Map([['C', ['P']]]), new Set(), () => [['P']], new Map([['C', ['P']]]), refs)
+  assert.deepEqual(f.defs, ['L'])
+  assert.deepEqual(f.basis, ['L', 'P'])
+  assert.deepEqual(definedUsers(o, 'L', refs), ['P', 'C'])
 })

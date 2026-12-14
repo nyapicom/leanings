@@ -262,3 +262,11 @@ sentence s_x "x"
   assert.deepEqual(o.sentences[0].items[0], { kind: '⟨stage⟩', id: 's_1' })
   assert.equal(outlineToLean(o), src)
 })
+
+test('名前を置く文（∷。ADR 0081）は形式化として頭に書く', async () => {
+  const { outlineToLean, emptySentence } = await import('./model.ts')
+  const o = { header: 'import Leanings', rawAfter: {}, sentences: [{ ...emptySentence('s_p', 'P'), formal: '∀ n, s_l n' }, { ...emptySentence('s_l', 'L'), formal: '∷ Nat → Prop' }] }
+  const src = outlineToLean(o)
+  assert.ok(src.indexOf('sentence s_l ∷ Nat → Prop') < src.indexOf('sentence s_p ≝ ∀ n, s_l n'), src)
+  assert.ok(!src.includes('sentence s_l "L"\nsentence s_l ∷'))
+})

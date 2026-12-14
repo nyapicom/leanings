@@ -233,6 +233,8 @@ export const en: typeof ja = {
     newCommand: 'Create a new command from a template',
   },
   panel: {
+    defs: 'Uses the definitions of (names and definitions; if they change, so does the meaning)',
+    usedBy: 'Sentences using this one’s definition (changing this formalization changes them)',
     relLabels: {
       premise: '∵ Premise (derives the parent)',
       '+': '+ Support (backs the parent without deriving it)',
@@ -244,7 +246,7 @@ export const en: typeof ja = {
     locked: (name: string) => `“${name}” is running, so this sentence cannot be edited`,
     claim: 'Claim',
     theorem: 'Theorem (all premises proved, all the way down). Shown with a green ⊢ even when not claimed',
-    formalTitle: 'A Lean term. For a noun, a predicate is fine',
+    formalTitle: 'A Lean term. For a noun, a predicate is fine. `∷ type` introduces a name (ADR 0081)',
     formal: 'Formalization',
     formalPlaceholder: 'e.g. ∀ x, Dish x → Durable x',
     proofTitle: 'A Lean term. Checked with the document’s sentences as hypotheses h_<ID>; the sentences used become the premise group',
@@ -364,6 +366,7 @@ export const en: typeof ja = {
       `“${p}” ${sym} “${c}”: “${c}” is derived from “${p}”, so it makes no sense as ${example ? 'an example' : 'a support'}`,
   },
   editor: {
+    basisDefs: 'Uses the definitions of',
     basis: 'Given',
     basisJump: 'Go to this sentence (shown in the argument)',
     lockedRange: (name: string) => `In the range of running “${name}”; cannot be edited`,
@@ -406,6 +409,8 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 
 - Sentence \`<ID>\` becomes a constant of the same name. An unformalized sentence is an opaque proposition (\`Stmt "…"\`).
 - \`sentence <ID> ≝ <term>\`: formalizes the sentence. A \`Prop\` for a proposition; for a noun or concept, a predicate (e.g. \`fun n : Nat => …\`) is fine. The term may use other sentences' IDs as constants (formalize noun/concept sentences as predicates and use them from other sentences).
+- \`sentence <ID> ∷ <type>\`: a sentence that introduces a name (ADR 0081): something unknown shared by several sentences, such as "a certain relation" or "a certain person" in a scenario (e.g. \`sentence s_abc ∷ Fin 3 → Fin 3 → Prop\`). Do not introduce names directly with Lean \`def\`, \`opaque\` and the like (they can clash across files).
+- For a conditional claim (a sentence under "suppose …" or "if …"), do not write the condition into its formalization. Formalize the condition as the condition's own sentence, and prove the conclusion using that sentence as the hypothesis \`h_<ID>\` (it then appears as a premise group in the document; a condition buried in the formalization makes the conclusion look like an unconditional theorem).
 - \`sentence <ID> := <proof>\`: proves the sentence (ADR 0019). The formalization is proved in a context where every other sentence of the document is a hypothesis \`h_<ID>\` (e.g. \`h_s_abc\`). Hypotheses of formalized sentences are unfolded. The hypotheses actually used become the premise group and the document's arrows. Neither the goal nor the premises used can be proved unless formalized. A proof using no hypotheses is fine (it shows a fact without premises).
 - Theorems (ADR 0020, 0054): a sentence with a proof that uses no premises, or whose premises are all theorems, is a theorem. A formalized sentence without a proof stays an assumption; sentences resting on it are conditional (not theorems).
 - \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.

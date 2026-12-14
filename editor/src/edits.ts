@@ -100,7 +100,8 @@ export function parseEdits(answer: string, scopes: EditScope[] = ['text', 'child
   for (const b of bs) {
     // `sentence ` で始まる行ごとに区切る
     for (const c of b.split(/\r?\n(?=sentence\s)/)) {
-      const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/)
+      // 名前を置く文（`∷ 型`。ADR 0081）も形式化として持つ（本文は `∷ 型`）
+      const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/) ?? c.match(/^\s*sentence\s+(\S+)\s*(∷\s*[\s\S]*)$/)
       const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
       const p = c.match(/^\s*sentence\s+(\S+)\s*:=\s*([\s\S]*)$/)
       const t = c.match(/^\s*sentence\s+(\S+)\s*"((?:[^"\\]|\\.)*)"([^]*)$/)
@@ -443,9 +444,9 @@ export function editLineKeys(e: Edit): string[] {
 export function commandKeys(source: string): string[] {
   let cur = 'other'
   return source.split('\n').map((l) => {
-    const m = l.match(/^sentence\s+(\S+)\s*(≝|⇐|:=|")?/)
+    const m = l.match(/^sentence\s+(\S+)\s*(≝|∷|⇐|:=|")?/)
     if (m) {
-      const kind = m[2] === '≝' ? 'formal' : m[2] === '"' ? 'sentence' : 'proof'
+      const kind = m[2] === '≝' || m[2] === '∷' ? 'formal' : m[2] === '"' ? 'sentence' : 'proof'
       cur = `${kind}:${m[1]}`
     } else if (/^\S/.test(l) && !/^\s*$/.test(l)) cur = 'other'
     return cur

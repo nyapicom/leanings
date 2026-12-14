@@ -34,7 +34,12 @@ export interface Foundation {
   normal: string[]
   /** たどった文のどこかに組が複数ある（どれか1つの組が成り立てばよいので、すべてが要るとは限らない） */
   alternatives: boolean
-  /** 根拠のない前提すべて（normal・assumed・unformal）をたどった順に。結論の前に出す前提（ADR 0080） */
+  /**
+   * 形式化・証明が定義で使った文（ADR 0081）：この文と、たどった前提が仮定を通さずに使った文（名前・定義）と、その先の定義。
+   * 前提としてたどった文は除く。近い順
+   */
+  defs: string[]
+  /** 結論の前に出すもの（ADR 0080・0081）：定義で使う文、根拠のない前提（normal・assumed・unformal）の順 */
   basis: string[]
 }
 
@@ -49,10 +54,11 @@ export function foundation(
   established: ReadonlySet<string>,
   doneGroups: (id: string) => string[][],
   used: Used = new Map(),
+  refs: Derived = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
-  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false, basis: [] }
-  if (out.established) return out
+  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false, defs: [], basis: [] }
+  if (out.established) return withDefs(out, id, [id], refs, byIdHas(o))
   const seen = new Set([id])
   const queue = [id]
   while (queue.length) {
@@ -83,6 +89,26 @@ export function foundation(
           queue.push(p)
         }
   }
+  return withDefs(out, id, [id, ...seen], refs, byIdHas(o))
+}
+
+const byIdHas = (o: Outline) => {
+  const ids = new Set(o.sentences.map((s) => s.id))
+  return (x: string) => ids.has(x)
+}
+
+/** 定義で使った文をたどって defs に入れ、basis の頭に置く（ADR 0081）。from はたどった文（前提の文は defs にしない） */
+function withDefs(out: Foundation, id: string, from: string[], refs: Derived, has: (x: string) => boolean): Foundation {
+  const seen = new Set(from)
+  const queue = [...from]
+  while (queue.length)
+    for (const r of refs.get(queue.shift()!) ?? [])
+      if (!seen.has(r) && r !== id && has(r)) {
+        seen.add(r)
+        out.defs.push(r)
+        queue.push(r)
+      }
+  out.basis = [...out.defs, ...out.basis]
   return out
 }
 
@@ -143,4 +169,22 @@ export function argumentSteps(o: Outline): Set<string> {
     for (const i of s.items) elsewhere.add(i.id)
   }
   return new Set(o.sentences.filter((s) => s.froms.some((g) => g.length) && asPremise.has(s.id) && !elsewhere.has(s.id)).map((s) => s.id))
+}
+
+/** この文を定義で使っている文（ADR 0081）：形式化・証明がこの文を仮定を通さずに使う文と、さらにそれを使う文。近い順 */
+export function definedUsers(o: Outline, id: string, refs: Derived): string[] {
+  const ids = new Set(o.sentences.map((s) => s.id))
+  const out: string[] = []
+  const seen = new Set([id])
+  const queue = [id]
+  while (queue.length) {
+    const cur = queue.shift()!
+    for (const [x, rs] of refs)
+      if (!seen.has(x) && ids.has(x) && rs.includes(cur)) {
+        seen.add(x)
+        out.push(x)
+        queue.push(x)
+      }
+  }
+  return out
 }

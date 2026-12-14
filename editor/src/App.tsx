@@ -21,7 +21,7 @@ import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
 import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
-import { derivedOf, errorsOf, provedGroups, usedOf } from './leanResult.ts'
+import { derivedOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
 import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
 import {
@@ -232,7 +232,7 @@ export default function App() {
     }
     setExtraErrors(errors.extra)
     whenNotComposing(editor, () => {
-      store.setDerived(derivedOf(doc))
+      store.setDerived(derivedOf(doc), refsOf(doc))
       editor.view.dispatch(
         editor.state.tr
           .setMeta(statusKey, errors.sentences)
@@ -454,7 +454,7 @@ export default function App() {
           }),
         )
         if (workspaceRef.current !== dir) return
-        store.load(outlineFromFiles(loaded), derivedOf(mergeDocs(loaded.map((l) => l.doc))))
+        store.load(outlineFromFiles(loaded), derivedOf(mergeDocs(loaded.map((l) => l.doc))), refsOf(mergeDocs(loaded.map((l) => l.doc))))
         applyAll()
         setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {

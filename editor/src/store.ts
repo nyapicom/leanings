@@ -34,6 +34,8 @@ class DocStore {
   trail: string[] = []
   /** 証明が使った前提（Lean の結果。ADR 0019）。表示の層のもの */
   derived: Derived = new Map()
+  /** 形式化・証明が定義で使った文（Lean の結果。ADR 0081）。表示の層のもの */
+  refs: Derived = new Map()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
@@ -234,18 +236,20 @@ class DocStore {
   }
 
   /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
-  setDerived(d: Derived) {
+  setDerived(d: Derived, refs: Derived = this.refs) {
     const key = (m: Derived) => JSON.stringify([...m].sort())
-    if (key(d) === key(this.derived)) return
+    if (key(d) === key(this.derived) && key(refs) === key(this.refs)) return
     this.derived = d
+    this.refs = refs
     this.relayout()
     this.renderer?.()
     this.notify()
   }
 
-  load(o: Outline, derived: Derived = new Map()) {
+  load(o: Outline, derived: Derived = new Map(), refs: Derived = new Map()) {
     this.outline = o
     this.derived = derived
+    this.refs = refs
     this.clip = null
     this.open = new Set()
     this.shown = new Set()

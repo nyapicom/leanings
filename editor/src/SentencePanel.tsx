@@ -4,7 +4,7 @@ import type { Editor } from '@tiptap/react'
 import { coversGroup, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
-import { dependents, foundation } from './foundation.ts'
+import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
 import { provedGroups, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
@@ -304,6 +304,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
   const f = foundation(o, id, store.derived, established, (x) =>
     (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.premises),
     usedOf(doc),
+    store.refs,
   )
   const go = (x: string) => {
     store.jump({ id: x, end: true })
@@ -333,6 +334,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
         self && isTypical(self) && <div className="qualified">{T.panel.typicalFormal}</div>
       )}
       {normalOf.length > 0 && <div className="qualified">{T.panel.normalSelf(normalOf.join(T.common.sep))}</div>}
+      {list(T.panel.defs, f.defs)}
       {f.established ? (
         <div className="proved">{T.panel.theoremPlain}</div>
       ) : roots === 0 && !f.settled.length ? (
@@ -357,6 +359,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
 function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label: (id: string) => string; editor: Editor }) {
   const { o, id, doc, label, editor } = props
   const d = dependents(o, id, store.derived, usedOf(doc))
+  const users = definedUsers(o, id, store.refs)
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   // カーソルを乗せている間、本文の行にも印を付ける（表示の層だけ）
   const mark = (marks: Record<string, string>) => editor.view.dispatch(editor.state.tr.setMeta(highlightKey, marks))
@@ -379,7 +382,7 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
         ))}
       </div>
     )
-  const none = !d.fallen.length && !d.shaken.length && !d.lessSupport.length
+  const none = !d.fallen.length && !d.shaken.length && !d.lessSupport.length && !users.length
   return (
     <div className="froms dependents" onMouseEnter={() => !none && mark(all)} onMouseLeave={() => mark({})}>
       <div className="sub">{T.panel.dependents}</div>
@@ -390,6 +393,7 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
           {list(T.panel.fallen, d.fallen, 'hl-fallen')}
           {list(T.panel.shaken, d.shaken, 'hl-shaken')}
           {list(T.panel.lessSupport, d.lessSupport, 'hl-less')}
+          {list(T.panel.usedBy, users, 'hl-shaken')}
         </>
       )}
     </div>

@@ -49,6 +49,13 @@ export function provedGroups(doc: DocJson): string[] {
   )
 }
 
+/** 定義で使った文（ADR 0081）：文の ID → 形式化・証明が仮定を通さずに使った文 */
+export function refsOf(doc: DocJson | null): Map<string, string[]> {
+  const m = new Map<string, string[]>()
+  for (const s of doc?.sentences ?? []) if (s.refs?.length) m.set(s.id, s.refs)
+  return m
+}
+
 /** 済んだ証明（ADR 0019）が使った前提：結論の ID → 前提の ID（前提なしなら空の並び）。たどる組を絞るのに使う（ADR 0057） */
 export function usedOf(doc: DocJson | null): Map<string, string[]> {
   const m = new Map<string, string[]>()

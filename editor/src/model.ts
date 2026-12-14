@@ -57,6 +57,8 @@ export interface SentenceJson {
   items: { kind: string; id: string }[]
   formal: string | null
   proofs: { premises: string[]; text: string; done: boolean; derived?: boolean }[]
+  /** 形式化と証明が、前提の仮定を通さずに使った文（定義・名前・定理。ADR 0081） */
+  refs?: string[]
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 
@@ -262,6 +264,12 @@ export function sentenceCommand(s: Sentence): string {
   return line
 }
 
+/** 形式化のコマンド。`∷ 型` で始まれば名前を置く文（ADR 0081） */
+export function formalCommand(id: string, formal: string): string {
+  const f = formal.trim()
+  return f.startsWith('∷') ? `sentence ${id} ∷ ${indent(f.slice(1).trim())}` : `sentence ${id} ≝ ${indent(f)}`
+}
+
 /** 文書を正本の Lean ソースにする。同じ文書からは常に同じソースになる */
 export function outlineToLean(o: Outline): string {
   const out: string[] = []
@@ -274,7 +282,7 @@ export function outlineToLean(o: Outline): string {
   const hoisted = new Set(head.filter((c) => c.kind === 'sentence').map((c) => c.s.id))
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const formals = head.map((c) =>
-    c.kind === 'formal' ? `sentence ${c.s.id} ≝ ${indent(c.s.formal!.trim())}` : sentenceCommand(byId.get(c.s.id)!),
+    c.kind === 'formal' ? formalCommand(c.s.id, c.s.formal!) : sentenceCommand(byId.get(c.s.id)!),
   )
   if (formals.length) out.push(...formals, '')
   const used = new Set<string>()

@@ -45,6 +45,8 @@ structure SentenceJson where
   /-- 形式化の項のソース（`sentence <ID> ≝ …`）。未形式化なら none -/
   formal   : Option String
   proofs   : Array ProofJson
+  /-- 形式化と証明が、前提の仮定（`h_<ID>`）を通さずに使った文（定義・名前・定理。ADR 0081）。文書の順 -/
+  refs     : Array String := #[]
   range    : Lsp.Range
   deriving ToJson, FromJson
 
@@ -142,6 +144,26 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
       | some v => !v.hasSorry
       | none => false
     | none => false
+  -- 定義で使った文（ADR 0081）：形式化の定数の型と値、証明の定理の型と値に出てくる文の定数（`s_x.«⇐ …»` は s_x）。
+  -- 自分と、その証明の前提（仮定として使ったもの。組として出る）は除く。import した文書の文も数える
+  let allIds : Std.HashSet Name := (importedEntries sentenceExt env).foldl (fun s e => s.insert e.id) ids
+  let sentenceOf (n : Name) : Option Name :=
+    if allIds.contains n then some n else if allIds.contains n.getPrefix then some n.getPrefix else none
+  let constsOf (n : Name) (withValue : Bool) : Array Name := match env.find? n with
+    | some ci =>
+      let v := if withValue then (ci.value? (allowOpaque := false)).map (·.getUsedConstants) |>.getD #[] else #[]
+      ci.type.getUsedConstants ++ v
+    | none => #[]
+  let refsOf (e : SentenceEntry) : Array String := Id.run do
+    let mut out : Array Name := #[]
+    let add (out : Array Name) (cs : Array Name) (skip : Array Name) : Array Name :=
+      cs.foldl (fun o c => match sentenceOf c with
+        | some x => if x == e.id || skip.contains x || o.contains x then o else o.push x
+        | none => o) out
+    if formals.any (·.id == e.id) then out := add out (constsOf e.id true) #[]
+    for p in proofs.filter (·.id == e.id) do
+      unless p.thm.isAnonymous do out := add out (constsOf p.thm true) p.premises
+    return out.map (·.toString)
   let sentences := entries.map fun e =>
     let r : Lsp.Range := rangeOf e.startPos e.stopPos
     { id := e.id.toString, text := e.text
@@ -150,6 +172,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
       formal := (formals.find? (·.id == e.id)).map (·.text)
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
         { premises := p.premises.map (·.toString), text := p.text, done := done p.thm, derived := p.derived }
+      refs := refsOf e
       range := r : SentenceJson }
   let relations := (relationExt.getState env).map fun r =>
     { name := r.name.toString, label := r.label, symbol := r.symbol, style := r.style, range := rangeOf r.startPos r.stopPos : RelationJson }

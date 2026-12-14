@@ -181,21 +181,22 @@ export const Proved = Extension.create({
  * 結論の前の前提（ADR 0080）：前提の組を持つ文の最初の出現の直前に、たどった先の確立していない土台（定理でない葉）を出す。
  * 文書の中でそれより前に出た文は出さない（読み手はもう読んだ）。押すとその文へ移る。表示の層だけ
  */
-let basisCache: { o: unknown; st: unknown; derived: unknown; map: Map<string, string[]> } | null = null
-function basisMap(st: ProvedState | undefined): Map<string, string[]> {
+type BasisOf = { defs: string[]; premises: string[] }
+let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
+function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
-  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.derived === store.derived) return basisCache.map
+  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.derived === store.derived && basisCache.refs === store.refs) return basisCache.map
   const est = new Set(st?.established ?? [])
   const done = st?.done ?? []
   const used = new Map(Object.entries(st?.used ?? {}))
   const doneGroups = (x: string) => done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
-  const map = new Map<string, string[]>()
+  const map = new Map<string, BasisOf>()
   for (const s of o.sentences)
-    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
-      const b = foundation(o, s.id, store.derived, est, doneGroups, used).basis
-      if (b.length) map.set(s.id, b)
+    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length || store.refs.get(s.id)?.length) {
+      const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
+      if (f.basis.length) map.set(s.id, { defs: f.defs, premises: f.basis.filter((x) => !f.defs.includes(x)) })
     }
-  basisCache = { o, st, derived: store.derived, map }
+  basisCache = { o, st, derived: store.derived, refs: store.refs, map }
   return map
 }
 
@@ -220,17 +221,22 @@ export const Basis = Extension.create({
               if (!id) return true
               const first = !seen.has(id)
               seen.add(id)
-              const b = first ? (map.get(id) ?? []).filter((x) => !seen.has(x)) : []
+              const bo = first ? map.get(id) : undefined
+              const defs = (bo?.defs ?? []).filter((x) => !seen.has(x))
+              const premises = (bo?.premises ?? []).filter((x) => !seen.has(x))
+              const b = [...defs, ...premises]
               if (!b.length) return true
               b.forEach((x) => seen.add(x))
               const box = document.createElement('div')
               box.className = 'basis'
               box.contentEditable = 'false'
-              const head = document.createElement('div')
-              head.className = 'basis-head'
-              head.textContent = T.editor.basis
-              box.append(head)
               for (const x of b) {
+                if (x === defs[0] || x === premises[0]) {
+                  const head = document.createElement('div')
+                  head.className = 'basis-head'
+                  head.textContent = x === defs[0] ? T.editor.basisDefs : T.editor.basis
+                  box.append(head)
+                }
                 const row = document.createElement('div')
                 row.className = 'basis-item'
                 row.textContent = displayText(get(o, x)?.text ?? '', label) || T.common.empty

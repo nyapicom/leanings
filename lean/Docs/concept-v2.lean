@@ -1,7 +1,7 @@
 import Leanings
 
 sentence s_a54d97 "Leanings概要" • s_d299bc • s_963c5b
-sentence s_9e0bf4 "Leanings考え書き出し" • s_838839 • s_d53328 • s_5538e7 • s_ac6f9d • s_b98136 • s_971062 • s_f9c099 • s_b66bbf
+sentence s_9e0bf4 "Leanings考え書き出し" • s_838839 • s_d53328 • s_5538e7 • s_ac6f9d • s_b98136 • s_971062 • s_f9c099
 sentence s_963c5b "→の同値類をまとめてDAGにしたときの極大を根として文章を表示する方式"
 sentence s_d299bc "Leaningsでは論理と表示を分けている"
 sentence s_0028dd "今は文章の表示方法は固定（[[s_963c5b]]）だが、[[s_d299bc]]ので、読者ごとに表示方法をカスタムするなり複数プリセットの中から気に入ったものを選ぶなりして、読み手ごとに読みやすい様式に読み替えられるようにするのはどうだろうか？"
@@ -9,7 +9,6 @@ sentence s_ac6f9d "「Leaningsで書いた文書」を指す名前が欲しい�
 sentence s_b98136 "今の仕様や設計は最適か？"
 sentence s_971062 "Guide.leanのような紹介文書はプロジェクト作成時に付けたい。"
 sentence s_f9c099 "AIで紹介動画を作ってYouTubeに上げたい"
-sentence s_b66bbf "こんな感じで、別のファイルへの参照を作れる" • s_ug0100
 sentence s_838839 "とにかく書くことに集中できる仕組みがほしい" • s_6de5fd
 sentence s_62493f "裏側で複数のLeanファイルで構成されていても、表示の上では巨大な１つのファイルかのようにスムーズに引用・参照・検索をしたい"
 sentence s_6de5fd "ファイルを意識したくない。どのファイルに書くかを考えずに書き始めたい" • s_62493f

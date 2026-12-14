@@ -145,6 +145,22 @@ syntax (name := sentenceFormalCmd) "sentence " ident " ≝ " term : command
     id := idStx.getId, text := sourceOf stx[3]
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
+/--
+名前を置く文（ADR 0081）：`sentence s_x ∷ 型` は、中身の分からない定数 `s_x : 型` を置く（`opaque`。axiom ではなく、
+矛盾を持ち込まない）。場面の「ある関係」「ある人」など、複数の文で共有する名前は文として置き、名前は文の ID にする
+（書き手が Lean で直接置く名前は、そのファイルを import する全体で衝突しうる）。形式化の記録では `∷ 型` とする
+-/
+syntax (name := sentenceDeclCmd) "sentence " ident " ∷ " term : command
+
+@[command_elab sentenceDeclCmd] def elabSentenceDecl : CommandElab := fun stx => do
+  let idStx : Ident := ⟨stx[1]⟩
+  let t : Term := ⟨stx[3]⟩
+  elabCommand (← `(opaque $idStx : $t))
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  modifyEnv fun env => formalExt.addEntry env {
+    id := idStx.getId, text := "∷ " ++ sourceOf stx[3]
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
 syntax (name := sentenceProofCmd) "sentence " ident " ⇐" (ppSpace ident)+ " := " term : command
 
 @[command_elab sentenceProofCmd] def elabSentenceProof : CommandElab := fun stx => do
