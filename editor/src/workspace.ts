@@ -232,3 +232,63 @@ export function dependentsOf(imports: Map<string, string[]>, changed: Iterable<s
   }
   return out
 }
+
+// ---- 循環の直し方（ADR 0075）----
+
+/** 文が Lean の項で参照する文（形式化・証明・組の証明の前提・証明が使った前提） */
+function refsOf(o: Outline, id: string, ids: Set<string>, derived: ReadonlyMap<string, string[]>): string[] {
+  const s = o.sentences.find((x) => x.id === id)
+  if (!s) return []
+  const out = new Set<string>()
+  for (const t of [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs)]) for (const r of termRefs(t, ids)) out.add(r)
+  for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) out.add(p)
+  for (const p of derived.get(id) ?? []) out.add(p)
+  out.delete(id)
+  return [...out]
+}
+
+/** 循環を直す案：文 moved を置き場 to へ移す。created は新しく作るファイル */
+export interface CycleFix {
+  outline: Outline
+  moved: string[]
+  to: string
+  created?: string
+}
+
+const needKey = (n: ScopeNeed) => `${n.by}\u0000${n.uses}`
+
+/**
+ * 循環になる参照 need を直す案（ADR 0075）。次の順に試し、移した後で need が使えるようになり、
+ * 新しい循環を生まない最初の案を返す。ないときは null。
+ * 1. 使われる文を、使う文の置き場へ移す　2. 使う文を、使われる文の置き場へ移す
+ * 3. 使われる文と、それが同じ置き場で（間接に）参照する文を、新しいファイル newPath へ移す（両方が import する共通のファイル）
+ * 書き手の Lean（rawAfter）を持つ文は、何を参照しているか分からないので動かさない
+ */
+export function cycleFix(o: Outline, need: ScopeNeed, newPath: string, derived: ReadonlyMap<string, string[]> = new Map()): CycleFix | null {
+  const home = homesOf(o)
+  const before = new Set(scopeGraph(o, derived).cycles.map(needKey))
+  before.delete(needKey(need))
+  const ids = new Set(o.sentences.map((s) => s.id))
+  // need.uses と、それが need.to の中で参照する文（間接も）
+  const closure: string[] = []
+  const st = [need.uses]
+  while (st.length) {
+    const id = st.pop()!
+    if (closure.includes(id)) continue
+    closure.push(id)
+    for (const r of refsOf(o, id, ids, derived)) if (home[r] === need.to) st.push(r)
+  }
+  const tries: { moved: string[]; to: string; created?: string }[] = [
+    { moved: [need.uses], to: need.from },
+    { moved: [need.by], to: need.to },
+    { moved: closure, to: newPath, created: newPath },
+  ]
+  for (const t of tries) {
+    if (t.moved.some((id) => id in o.rawAfter)) continue
+    const files = t.created && !o.files?.some((f) => f.path === t.created) ? [...(o.files ?? []), { path: t.created, header: 'import Leanings' }] : o.files
+    const next: Outline = { ...o, files, home: { ...home, ...Object.fromEntries(t.moved.map((id) => [id, t.to])) } }
+    const after = scopeGraph(next, derived).cycles.map(needKey)
+    if (after.every((k) => before.has(k))) return { outline: next, ...t }
+  }
+  return null
+}

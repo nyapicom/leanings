@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, mathlibImports, mergeOutlines, withHomes } from './workspace.ts'
+import { cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, mathlibImports, mergeOutlines, scopeGraph, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -87,4 +87,30 @@ test('headerWithMathlib：選んだ Mathlib のモジュールだけを import �
   assert.equal(headerWithMathlib(`import Mathlib\nimport Leanings`, [R]), `import ${R}\nimport Leanings`)
   assert.equal(headerWithMathlib(`import ${R}\nimport Leanings`, []), 'import Leanings')
   assert.deepEqual(mathlibImports(`import ${R}\nimport Mathlibx\nimport Leanings`), [R])
+})
+
+test('循環は、使う文を使われる文の置き場へ移して直す（書き手の Lean を持つ文は動かさない）', () => {
+  const o = clone(ws())
+  get(o, 'b1')!.proof = 'by exact h_a2'
+  get(o, 'a1')!.formal = 'b2'
+  const [need] = scopeGraph(o).cycles
+  const fix = cycleFix(o, need, '/w/f_1.lean')!
+  assert.deepEqual([fix.moved, fix.to, fix.created], [['b1'], '/w/A.lean', undefined])
+  assert.equal(scopeGraph(fix.outline).cycles.length, 0)
+})
+
+test('移すだけで直らなければ、使われる文とそれが参照する文を共通のファイルへ移す', () => {
+  const o = mergeOutlines([
+    { path: '/w/A.lean', outline: doc(s('a1', { formal: 'b1 ∧ a2' }), s('a2', { formal: 'a3' }), s('a3')) },
+    { path: '/w/B.lean', outline: doc(s('b1', { formal: 'b2' }), s('b2', { formal: 'a2' })) },
+  ])
+  const { cycles } = scopeGraph(o)
+  assert.deepEqual(cycles.map((c) => [c.by, c.uses]), [['b2', 'a2']])
+  const fix = cycleFix(o, cycles[0], '/w/f_1.lean')!
+  assert.deepEqual([fix.moved.sort(), fix.to, fix.created], [['a2', 'a3'], '/w/f_1.lean', '/w/f_1.lean'])
+  const g = scopeGraph(fix.outline)
+  assert.equal(g.cycles.length, 0)
+  assert.deepEqual(g.imports.get('/w/A.lean'), ['/w/B.lean', '/w/f_1.lean'])
+  assert.deepEqual(g.imports.get('/w/B.lean'), ['/w/f_1.lean'])
+  assert.deepEqual(fileOutline(fix.outline, '/w/f_1.lean').sentences.map((x) => x.id), ['a2', 'a3'])
 })

@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
-import { dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
+import { cycleFix, dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -272,6 +272,9 @@ export default function App() {
       if (prev === undefined && !part.sentences.length) continue
       changed.set(p, text)
     }
+    // 文書から消えたファイル（循環を直して作ったファイルを ⌘Z で戻したとき。ADR 0075）は空にする。
+    // `import Leanings` がなくなるので、次に開くときは文書として読まない
+    for (const p of lastTexts.current.keys()) if (!files.has(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
     if (!changed.size) return
     // 書き換えたファイルを（間接に）import しているファイル。書き換えたファイルどうしでも、import 先が変われば開き直す
     const reopen = new Set<string>()
@@ -691,6 +694,19 @@ export default function App() {
     } catch (e) {
       setStatus(T.common.error(String(e)))
     }
+  }
+
+  /** 循環になる参照を、文の置き場を移して直す（ADR 0075）。押すことが書き手の確認。⌘Z で戻せる */
+  const fixCycle = (c: ScopeNeed) => {
+    const o = store.outline
+    const dir = c.to.slice(0, c.to.lastIndexOf('/'))
+    const taken = new Set((o.files ?? []).map((f) => f.path))
+    let path = ''
+    do path = `${dir}/f_${Math.random().toString(16).slice(2, 8)}.lean`
+    while (taken.has(path) || lastTexts.current.has(path))
+    const fix = cycleFix(o, c, path, store.derived)
+    if (!fix) return setStatus(T.app.noCycleFix)
+    if (store.commit(fix.outline, { render: false })) setStatus(T.app.cycleFixed(fix.moved.length))
   }
 
   /** AI のコマンドを動かす。書きかけを正本に書いてから、文書と今の Lean のエラーを渡す。ai を省くと優先順位の最初 */
@@ -1182,11 +1198,19 @@ export default function App() {
                   {w}
                 </div>
               ))}
-              {cycles.map((c, i) => (
-                <div key={`c${i}`} className="problem">
-                  {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
-                </div>
-              ))}
+              {cycles.map((c, i) => {
+                const fix = cycleFix(o, c, '', store.derived)
+                return (
+                  <div key={`c${i}`} className="problem">
+                    {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
+                    {fix && (
+                      <button className="fix" onClick={() => fixCycle(c)} title={T.app.fixCycleTitle(short(label(fix.moved[0]), 30), fix.moved.length)}>
+                        {T.app.fixCycle}
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
               {problems.map((p, i) => (
                 <div key={i} className="problem">
                   {p}

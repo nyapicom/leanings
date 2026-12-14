@@ -184,6 +184,8 @@ aside select { width: 100%; margin-top: 0; padding: 3px 6px; background: var(--b
 .problem { color: var(--error); margin: 4px 0; white-space: pre-wrap; }
 aside .problem { margin: 0; padding: 4px 8px; font-size: 12px; word-break: break-word; border-left: 2px solid currentColor; background: var(--bg); border-radius: 0 4px 4px 0; }
 aside .problem + .problem { margin-top: 6px; }
+aside .problem button.fix { display: block; margin-top: 4px; padding: 1px 8px; font: inherit; color: var(--fg); background: none; border: 1px solid var(--muted); border-radius: 4px; cursor: pointer; }
+aside .problem button.fix:hover { border-color: var(--fg); }
 pre.lean { margin: 4px 0 0; max-height: 50vh; overflow: auto; font-size: 11px; white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); padding: 8px; border-radius: 4px; }
 .suggest { position: fixed; z-index: 10; min-width: 240px; max-width: 420px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); padding: 4px; }
 .suggest-item { padding: 4px 8px; border-radius: 4px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
