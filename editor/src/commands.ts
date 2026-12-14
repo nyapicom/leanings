@@ -3,7 +3,7 @@
 //
 //   ---
 //   title: 誤訳を直す
-//   output: edits                 # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめる）
+//   output: edits                 # report（報告）・edits（書き換え案。エディタが Lean で確かめる）・place（移す先の候補。ADR 0078）
 //   targets: sentence, subtree    # 何について頼むか（パレットに対象ごとに出る）
 //   edits: formal, proof          # edits のとき、何を書き換えてよいか（text：本文・formal：形式化・proof：証明）
 //   ---
@@ -15,7 +15,8 @@ import { allScopes, type EditScope } from './edits.ts'
 import { childrenOf, type Derived } from './layout.ts'
 import { T } from './i18n/index.ts'
 
-export type CommandOutput = 'report' | 'edits'
+/** report：報告、edits：書き換え案、place：対象の文を移す先の候補（ADR 0078） */
+export type CommandOutput = 'report' | 'edits' | 'place'
 /**
  * sentence：カーソルの文（行をまたいで選んでいればその文たち）。
  * subtree：カーソルの文とその下（配置の木の子孫。前提・裏付け・例・その他の子と、そのさらに下）
@@ -56,7 +57,7 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
   const body = (m ? m[2] : text).trim()
   const errs: string[] = []
   const output = (meta.output || 'report') as CommandOutput
-  if (output !== 'report' && output !== 'edits') errs.push(T.commands.badOutput(meta.output))
+  if (output !== 'report' && output !== 'edits' && output !== 'place') errs.push(T.commands.badOutput(meta.output))
   const written = (meta.targets || meta.target || '')
     .split(/[,\s]+/)
     .filter((t) => t && t !== 'document') as CommandTarget[]
@@ -187,6 +188,12 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     })
     parts.push(tag(P.targets, `${P.targetsNote}\n${lines.join('\n')}`))
   }
+  if (cmd.output === 'place') {
+    // 移す先はワークスペースのどの文でもよいので、ファイルの正本でなく文書全体の木を ID つきで渡す
+    parts.push(P.placeSpec)
+    parts.push(tag(P.documentTree, idTree(o)))
+    return parts.join('\n\n') + '\n'
+  }
   parts.push(tag(P.leanErrors, errors.length ? errors.join('\n') : T.common.none))
   parts.push(`<${P.document} path="${path}">\n${source}\n</${P.document}>`)
   return parts.join('\n\n') + '\n'
@@ -205,4 +212,40 @@ export function retryPrompt(first: string, answer: string, errors: string[]): st
 /** プロンプトの区切り（<名前>…</名前>） */
 function tag(name: string, body: string): string {
   return `<${name}>\n${body}\n</${name}>`
+}
+
+/** 文書全体の木（根から、関係の記号と ID つき。2回目以降の出現は子を出さない） */
+export function idTree(o: Outline): string {
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const kids = new Set(o.sentences.flatMap((s) => [...s.froms.flat(), ...s.items.map((i) => i.id)]))
+  const seen = new Set<string>()
+  const out: string[] = []
+  const walk = (id: string, mark: string, depth: number) => {
+    const s = byId.get(id)
+    if (!s) return
+    const again = seen.has(id)
+    out.push(`${'  '.repeat(depth)}${mark}${id}: ${displayText(s.text, (x) => byId.get(x)?.text ?? x)}${again ? ' ⋯' : ''}`)
+    if (again) return
+    seen.add(id)
+    s.froms.forEach((g) => g.forEach((c) => walk(c, '⇐ ', depth + 1)))
+    for (const i of s.items) walk(i.id, `${i.kind} `, depth + 1)
+  }
+  for (const s of o.sentences) if (!kids.has(s.id)) walk(s.id, '', 0)
+  // 循環だけでできていて根のない文
+  for (const s of o.sentences) if (!seen.has(s.id)) walk(s.id, '', 0)
+  return out.join('\n')
+}
+
+/** 移す先の候補（ADR 0078）：対象の文 id を dest の子にする。reason は AI の添えた理由 */
+export type PlaceCandidate = { id: string; dest: string; reason: string }
+
+/** AI の答えの ```leanings-place ブロックから、移す先の候補を読む（`対象 → 先 理由`。上ほど良い） */
+export function parsePlaces(text: string): PlaceCandidate[] {
+  const out: PlaceCandidate[] = []
+  for (const m of text.matchAll(/```leanings-place[^\n]*\n([\s\S]*?)```/g))
+    for (const line of m[1].split('\n')) {
+      const x = line.trim().match(/^(?:[-*]\s*)?([A-Za-z_][\w.]*)\s*(?:→|->)\s*([A-Za-z_][\w.]*)\s*(.*)$/)
+      if (x && !out.some((c) => c.id === x[1] && c.dest === x[2])) out.push({ id: x[1], dest: x[2], reason: x[3].replace(/^[-—:：\s]+/, '').trim() })
+    }
+  return out
 }

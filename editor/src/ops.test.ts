@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { dropUnusedPremises, get, setRels, unusedPremises } from './ops.ts'
+import { dropUnusedPremises, get, placeUnder, setRels, unusedPremises } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -51,4 +51,19 @@ test('前提なしで証明できれば組ごと外す。ほかの組や子に�
   const n = dropUnusedPremises(o, 'P', [])
   assert.deepEqual(get(n, 'P')!.froms, [])
   assert.deepEqual(get(n, 'P')!.items, [{ kind: '+', id: 'a' }, { kind: '•', id: 'b' }])
+})
+
+test('文を選んだ文の子に移す・参照を置く（ADR 0078）', () => {
+  const o = doc(s('P', { froms: [['a']], items: [{ kind: '+', id: 'b' }] }), s('a'), s('b'), s('Q', { items: [{ kind: '•', id: 'x' }] }), s('x'), s('r'))
+  // 移す：関係は引き継ぐ（前提・根はその他）。先の子の末尾
+  const m = placeUnder(o, [{ id: 'a', parent: 'P', rel: { kind: 'premise', group: 0 } }, { id: 'b', parent: 'P', rel: { kind: '+' } }, { id: 'r', parent: null, rel: { kind: 'root' } }], 'Q', 'move')
+  assert.deepEqual(get(m, 'P')!.froms, [])
+  assert.deepEqual(get(m, 'P')!.items, [])
+  assert.deepEqual(get(m, 'Q')!.items, [{ kind: '•', id: 'x' }, { kind: '•', id: 'a' }, { kind: '+', id: 'b' }, { kind: '•', id: 'r' }])
+  // 参照：今の場所に残す
+  const r = placeUnder(o, [{ id: 'b', parent: 'P', rel: { kind: '+' } }], 'Q', 'ref')
+  assert.deepEqual(get(r, 'P')!.items, [{ kind: '+', id: 'b' }])
+  assert.deepEqual(get(r, 'Q')!.items, [{ kind: '•', id: 'x' }, { kind: '+', id: 'b' }])
+  // 同じ親へ移すのは何もしない
+  assert.deepEqual(placeUnder(o, [{ id: 'x', parent: 'Q', rel: { kind: '•' } }], 'Q', 'move'), o)
 })

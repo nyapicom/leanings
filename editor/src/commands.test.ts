@@ -296,3 +296,23 @@ test('案の関係に、宣言した関係の子（⟨名前⟩ ID）を書け�
     items: [{ kind: '⟨stage⟩', id: 's_1' }, { kind: '⟨stage⟩', id: 's_2' }],
   })
 })
+
+test('移す先の候補を読む（ADR 0078）', async () => {
+  const { parsePlaces } = await import('./commands.ts')
+  const ps = parsePlaces('説明\n```leanings-place\ns_a → s_b 例だから\n- s_a -> s_c: 補足\ns_a → s_b 重複\n```\n')
+  assert.deepEqual(ps, [
+    { id: 's_a', dest: 's_b', reason: '例だから' },
+    { id: 's_a', dest: 's_c', reason: '補足' },
+  ])
+})
+
+test('移す先のコマンドには文書全体の木を ID つきで渡す（ADR 0078）', async () => {
+  const { idTree } = await import('./commands.ts')
+  const { emptySentence } = await import('./model.ts')
+  const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
+  const o = { header: '', rawAfter: {}, sentences: [s('P', { froms: [['a']], items: [{ kind: '∋' as const, id: 'b' }] }), s('a'), s('b'), s('Q', { items: [{ kind: '•' as const, id: 'a' }] })] }
+  assert.equal(idTree(o), 'P: P\n  ⇐ a: a\n  ∋ b: b\nQ: Q\n  • a: a ⋯')
+  const cmd = parseCommand('x', 'place', '---\noutput: place\ntargets: sentence\n---\n手順')
+  const p = buildPrompt(cmd, o, 'Main.lean', 'SOURCE', ['b'])
+  assert.ok(p.includes('P: P') && !p.includes('SOURCE'))
+})

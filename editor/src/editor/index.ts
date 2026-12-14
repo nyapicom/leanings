@@ -16,6 +16,7 @@ import { Search } from '../search.ts'
 export { currentOcc, hintHere, labelOf, pullTexts, render, type Current } from './view.ts'
 export { whenNotComposing } from './compose.ts'
 export { dropUnshown, targetSentenceIds } from './selection.ts'
+export { placeAt, placements, unplaceable } from './clipboard.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
 export { highlightKey, provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 

@@ -4,7 +4,7 @@
 import { T } from './i18n/index.ts'
 import { displayText, outlineToLean, type Outline } from './model.ts'
 import { get } from './ops.ts'
-import { retryPrompt, type AiCommand } from './commands.ts'
+import { descendants, parsePlaces, retryPrompt, type AiCommand } from './commands.ts'
 import {
   applyEdits,
   commandKeys,
@@ -25,7 +25,7 @@ import {
   unchanged,
   type Edit,
 } from './edits.ts'
-import type { EditRow, ResultState } from './Result.tsx'
+import type { EditRow, PlaceRow, ResultState } from './Result.tsx'
 
 /** 書き換え案が Lean で通らないとき、エラーを渡して AI にやり直させる回数（ADR 0028） */
 export const RETRIES = 2
@@ -70,6 +70,7 @@ export async function runAiCommand(
   } catch (e) {
     return show({ title, text: T.common.error(String(e)), busy: false })
   }
+  if (cmd.output === 'place') return show({ title, text, busy: false, places: placeRows(o, text, ids, deps.label) })
   if (cmd.output !== 'edits') return show({ title, text, busy: false })
 
   /** 対象の外の文の子の並びの案（ADR 0040。除いて、報告の頭に書く） */
@@ -229,4 +230,12 @@ export function rowOfEdit(o: Outline, e: Edit, all: Edit[], label: (id: string) 
     errors: problem ?? '',
     accept: false,
   }
+}
+
+/** AI の答えから、移す先の候補の行を作る（ADR 0078）。対象の外の文・ない文・対象の子孫（置くと循環する）は除く */
+export function placeRows(o: Outline, text: string, ids: string[], label: (id: string) => string): PlaceRow[] {
+  const show = (id: string) => displayText(get(o, id)?.text ?? '', label)
+  return parsePlaces(text)
+    .filter((c) => ids.includes(c.id) && get(o, c.dest) && !descendants(o, [c.id]).includes(c.dest))
+    .map((c) => ({ key: `${c.id}>${c.dest}`, ...c, text: show(c.id), destText: show(c.dest) }))
 }

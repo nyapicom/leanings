@@ -28,6 +28,19 @@ export interface EditRow {
   accept: boolean
 }
 
+/** 移す先の候補（ADR 0078）：対象の文 id を dest の子に移す */
+export interface PlaceRow {
+  key: string
+  id: string
+  dest: string
+  reason: string
+  /** 対象の文と移す先の文の本文（表示用） */
+  text: string
+  destText: string
+  /** 移した（同じ対象のほかの候補は選べなくなる） */
+  done?: boolean
+}
+
 export interface ResultState {
   title: string
   text: string
@@ -41,6 +54,8 @@ export interface ResultState {
   note?: string
   /** 選んだ案を入れる前と後の、対象の下の木（子を足す・並べ替える案。ADR 0040） */
   compare?: (chosen: Edit[]) => { before: string; after: string }
+  /** 移す先の候補（output が place のとき） */
+  places?: PlaceRow[]
 }
 
 export function Result(props: {
@@ -50,6 +65,8 @@ export function Result(props: {
   onClose: () => void
   /** 動いているものをやめる（ADR 0041） */
   onCancel: () => void
+  /** 移す先の候補を選ぶ（ADR 0078） */
+  onPlace: (p: PlaceRow) => void
 }) {
   const r = props.result
   const rows = useRef<(HTMLDivElement | null)[]>([])
@@ -57,9 +74,10 @@ export function Result(props: {
   const checking = r.edits?.some((e) => e.status === 'checking')
   const chosen = r.edits?.filter((e) => e.accept) ?? []
   // 案が出たら最初の案に焦点を置く（↑↓・Space・⌘Enter で操作できるように）
+  const hasPlaces = !!r.places?.length
   useEffect(() => {
-    if (hasEdits && !r.busy) rows.current[0]?.focus()
-  }, [hasEdits, r.busy])
+    if ((hasEdits || hasPlaces) && !r.busy) rows.current[0]?.focus()
+  }, [hasEdits, hasPlaces, r.busy])
   const toggle = (i: number) => props.onChange({ ...r, edits: toggleRows(r.edits!, i) })
   const usable = chosen.filter((e) => e.status !== 'unknown').map((e) => e.edit)
   const cmp = hasEdits && r.compare && !checking ? r.compare(usable) : null
@@ -155,6 +173,46 @@ export function Result(props: {
                   ))}
                 </div>
               )}
+            </div>
+          )}
+          {hasPlaces && (
+            <div className="edits">
+              <div className="muted">{T.result.placesHelp}</div>
+              {r.places!.map((p, i) => {
+                const moved = r.places!.some((x) => x.id === p.id && x.done)
+                return (
+                  <div
+                    key={p.key}
+                    ref={(el) => void (rows.current[i] = el)}
+                    tabIndex={0}
+                    className={`edit-row place-row${p.done ? ' ok' : ''}${moved && !p.done ? ' unknown' : ''}`}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                        ev.preventDefault()
+                        rows.current[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
+                      } else if (ev.key === 'Enter' && !moved) {
+                        ev.preventDefault()
+                        props.onPlace(p)
+                      }
+                    }}
+                  >
+                    <div className="edit-head">
+                      <span className="edit-kind">{T.common.quote(p.text.length > 30 ? p.text.slice(0, 30) + '…' : p.text)}</span>
+                      <span className="edit-text">→ {p.destText}</span>
+                      <span className="edit-status">
+                        {p.done ? (
+                          T.result.placed
+                        ) : (
+                          <button className="link" disabled={moved} onClick={() => props.onPlace(p)}>
+                            {T.result.placeHere}
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                    {p.reason && <div className="muted">{p.reason}</div>}
+                  </div>
+                )
+              })}
             </div>
           )}
           <pre>{r.text}</pre>

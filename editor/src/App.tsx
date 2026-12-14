@@ -43,7 +43,11 @@ import {
   zoomOut,
   targetSentenceIds,
   whenNotComposing,
+  placements,
+  placeAt,
+  unplaceable,
 } from './editor/index.ts'
+import type { Placement } from './ops.ts'
 
 const DEBOUNCE_MS = 400
 
@@ -66,6 +70,8 @@ interface Job {
   result: ResultState
   /** 範囲の重なるコマンドが終わるのを待っている（ADR 0043）。動き出すときに使うもの */
   waiting?: { cmd: AiCommand; target: CommandTarget; use: AiEntry; cursor: string[] }
+  /** 頼んだときの対象の行の出現（移す先の候補を選んだとき、ここから外す。ADR 0078） */
+  at: Placement[]
 }
 
 /** 実行中か待っている（範囲を押さえている）コマンド */
@@ -339,6 +345,8 @@ export default function App() {
       else if (mod && e.shiftKey && !e.altKey && key === 'n') take(() => void workspaceKeysRef.current.create())
       // ⌥⌘B で右の欄を出し入れする（VS Code の副サイドバーと同じ。ADR 0074）。⌥ で文字が変わるので物理キーで見る
       else if (mod && e.altKey && !e.shiftKey && e.code === 'KeyB') take(() => setPanelOpen((o) => !o))
+      // ⌘⇧M で移す先を選んで移し、⌘⇧R で参照を置く先を選ぶ（ADR 0078）
+      else if (mod && e.shiftKey && !e.altKey && (e.code === 'KeyM' || e.code === 'KeyR')) take(() => pickPlaceRef.current(e.code === 'KeyM' ? 'move' : 'ref'))
       // VS Code と同じく ⌃- で移動の履歴を戻り、⌃⇧- で進む（ADR 0039）。JIS 配列では ⇧- の文字が = になり、
       // キーの名前では拾えないので、物理キー（code）で見る
       else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Minus')
@@ -636,6 +644,32 @@ export default function App() {
         }
       })
 
+  /**
+   * カーソルの文（選んだ行）を、選んだ文の子に移す（move）か、その子に参照を置く（ref。ADR 0078）。
+   * 移す先は ⌘P と同じ候補から、対象とその子孫（置くと循環する）を除いたもの
+   */
+  const pickPlace = (mode: 'move' | 'ref', at?: Placement[]) => {
+    if (!editor) return
+    pullTexts(editor)
+    const from = at ?? placements(editor)
+    if (!from.length) return setStatus(T.common.noCursor)
+    const no = unplaceable(from)
+    showPick(
+      mode === 'move' ? T.app.pickMoveTo : T.app.pickRefTo,
+      sentenceItems()
+        .filter((it) => !no.has(it.key.slice('sentence:'.length)))
+        .map((it) => ({ ...it, run: () => placeTo(from, it.key.slice('sentence:'.length), mode) })),
+    )
+  }
+  const placeTo = (at: Placement[], dest: string, mode: 'move' | 'ref') => {
+    if (!editor) return
+    const ok = placeAt(editor, at, dest, mode)
+    setStatus(ok ? (mode === 'move' ? T.app.movedTo : T.app.refPlaced)(short(label(dest), 20)) : T.app.cannotPlace)
+    backToEditor()
+  }
+  const pickPlaceRef = useRef(pickPlace)
+  pickPlaceRef.current = pickPlace
+
   /** カーソルのある文の「主張」を切り替える */
   const toggleClaim = () => {
     if (!editor || !cur) return
@@ -728,7 +762,7 @@ export default function App() {
     const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, use.name)
     // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
     const clash = jobsRef.current.find((j) => active(j) && rangesOverlap(j.range, range))
-    const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor } }
+    const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
     jobsRef.current = [...jobsRef.current, job]
     setJobs((js) => [...js, job])
     setStatus(clash ? T.app.queued(clash.name) : '')
@@ -909,6 +943,13 @@ export default function App() {
           })),
         ),
     },
+    ...(['move', 'ref'] as const).map((mode) => ({
+      id: `sentence.${mode}To`,
+      title: mode === 'move' ? T.cmd.moveTo : T.cmd.refTo,
+      keys: mode === 'move' ? '⌘⇧M' : '⌘⇧R',
+      disabled: sel ? undefined : T.common.noCursor,
+      run: () => setTimeout(() => pickPlace(mode)),
+    })),
     {
       id: 'sentence.claim',
       title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
@@ -1074,6 +1115,15 @@ export default function App() {
           result={report}
           onChange={(r) => updateJob(openJob, () => r)}
           onApply={applyChosen}
+          onPlace={(p) => {
+            const job = jobs.find((j) => j.id === openJob)
+            if (!job || !editor) return
+            const at = job.at.filter((x) => x.id === p.id)
+            const ok = placeAt(editor, at.length ? at : [{ id: p.id, parent: null, rel: { kind: 'root' } }], p.dest, 'move')
+            if (!ok) return setStatus(T.app.cannotPlace)
+            updateJob(job.id, (r) => ({ ...r, places: r.places?.map((x) => (x.key === p.key ? { ...x, done: true } : x)) }))
+            setStatus(T.app.movedTo(short(p.destText, 20)))
+          }}
           onClose={() => {
             closeJob(openJob)
             backToEditor()

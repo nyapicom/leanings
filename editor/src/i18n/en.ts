@@ -37,6 +37,11 @@ export const en: typeof ja = {
     subtree: 'sentence at cursor and below',
   },
   app: {
+    pickMoveTo: 'Move under which sentence',
+    pickRefTo: 'Place a reference under which sentence',
+    movedTo: (t: string) => `Moved under “${t}”`,
+    refPlaced: (t: string) => `Placed a reference under “${t}”`,
+    cannotPlace: 'Cannot place a sentence under its own descendants',
     starting: 'Starting…',
     checking: 'Checking…',
     preparingLean: 'Setting up Lean (a new version is downloaded first, which takes a few minutes)…',
@@ -115,6 +120,8 @@ export const en: typeof ja = {
     leanSource: 'Lean source',
   },
   cmd: {
+    moveTo: 'Move to a sentence…',
+    refTo: 'Place a reference under a sentence…',
     openDoc: 'Find a sentence…',
     openWorkspace: 'Open workspace (folder)…',
     newWorkspace: 'New workspace…',
@@ -293,6 +300,9 @@ export const en: typeof ja = {
     lessSupport: 'Loses support (supports derive nothing, so it stops here)',
   },
   result: {
+    placesHelp: 'Candidate destinations (best first). Use ↑↓ and press Enter or “Move here” to move the sentence under it (⌘Z undoes)',
+    placeHere: 'Move here',
+    placed: 'Moved',
     apply: (n: number) => `Apply ${n} selected (⌘Enter)`,
     discardTitle: 'Discard the result',
     discard: 'Discard',
@@ -367,14 +377,14 @@ export const en: typeof ja = {
     typical: 'typically',
   },
   commands: {
-    badOutput: (x: string) => `output must be report or edits (${x})`,
+    badOutput: (x: string) => `output must be report, edits or place (${x})`,
     badTargets: (xs: string, all: string) => `Unknown targets: ${xs} (${all})`,
     badEdits: (xs: string, all: string) => `Unknown edits: ${xs} (${all})`,
     emptyBody: 'The instructions (body) are empty',
     errSep: '. ',
     template: `---
 title: New command
-output: report                # report (show a report) or edits (suggested rewrites; the editor checks them with Lean and shows a diff)
+output: report                # report (show a report), edits (suggested rewrites; the editor checks them with Lean and shows a diff) or place (candidate destinations for the target sentence)
 targets: sentence, subtree    # sentence (the sentence at the cursor, or the selected rows) · subtree (the sentence at the cursor and below)
 # edits: formal, proof        # when output is edits, what may be rewritten: text · children (add child sentences) · arrange (replace the order of children; existing text is kept) · formal · proof. Default: formal, proof
 ---
@@ -473,6 +483,14 @@ Do not write what you do not change. You cannot change ${fixed}.${canAdd ? '' : 
       'Work only on these sentences (only read the others; but you may formalize other sentences if the targets’ formalizations or proofs need them).',
     leanErrors: 'lean-errors',
     document: 'document',
+    placeSpec: `Answer format: for each target sentence, give up to 3 candidate destinations (sentences under which the target would fit the flow of the document), best first. Choose candidates from the sentence IDs in the "document tree" below; do not choose the target itself or its descendants. If its current parent is best, you may list it. Write one candidate per line in this block:
+
+\`\`\`leanings-place
+s_target → s_destination reason (short)
+\`\`\`
+
+Nothing else is needed outside the block. The user picks a candidate, and the editor moves the sentence under it (keeping its relation; premises become “other”).`,
+    documentTree: 'document-tree',
     prevAnswer: 'previous-answer',
     newErrorsNote: 'Applying all suggestions from the previous answer and checking with Lean gave these errors (errors that existed before are excluded).',
     newErrors: 'new-errors',

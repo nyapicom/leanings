@@ -1,9 +1,11 @@
 // 文ごとの切り取り・写し・貼り付け（⌘X・⌘C・⌘V）。
 import type { Editor } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { deleteSentence, addRel, get, moveAfter, removeRel } from '../ops.ts'
+import { deleteSentence, addRel, get, moveAfter, placeUnder, removeRel, type Placement } from '../ops.ts'
+import { descendants } from '../commands.ts'
+import { relOf } from './schema.ts'
 import { store, type Clip, type Hint } from '../store.ts'
-import { currentOcc, idOf, pullTexts } from './view.ts'
+import { currentOcc, hintHere, idOf, parentOf, pullTexts } from './view.ts'
 import { crossing, dropUnshown, landing, removeRows, selHint, targets } from './selection.ts'
 
 /** 行の見えている本文（リンクは表示名） */
@@ -132,4 +134,27 @@ export function pasteClip(editor: Editor): boolean {
   const hint: Hint = ids.length > 1 ? { id: ids[0], parent: c.parent, offset: 0, to: last } : last
   store.commit(o, { hint, ...(cl.mode === 'move' ? { clip: null } : {}) })
   return true
+}
+
+/** 操作の対象の行（カーソルの行か、またいで選んだ行）の出現 */
+export function placements(editor: Editor): Placement[] {
+  return targets(editor).map((r) => ({ id: idOf(r), parent: parentOf(r), rel: relOf(r.node.attrs) }))
+}
+
+/** 文 dest の子に置けないもの：対象の文とその子孫（置くと関係が循環する） */
+export function unplaceable(at: Placement[]): Set<string> {
+  return new Set(descendants(store.outline, [...new Set(at.map((p) => p.id))], store.derived))
+}
+
+/**
+ * 対象の文を dest の子に移す（move）か、dest の子に参照を置く（ref。ADR 0078）。カーソルは移すなら外した後の行、参照ならその場。
+ * 置けない（dest が対象かその子孫）なら false
+ */
+export function placeAt(editor: Editor, at: Placement[], dest: string, mode: 'move' | 'ref'): boolean {
+  pullTexts(editor)
+  if (!at.length || unplaceable(at).has(dest)) return false
+  const ts = targets(editor)
+  const same = ts.length === at.length && ts.every((r, i) => idOf(r) === at[i].id && parentOf(r) === at[i].parent)
+  const hint = mode === 'move' && same ? (landing(editor, ts, 0) ?? undefined) : hintHere(editor)
+  return store.commit(placeUnder(store.outline, at, dest, mode), { hint })
 }

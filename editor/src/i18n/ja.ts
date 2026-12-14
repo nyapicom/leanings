@@ -38,6 +38,11 @@ export const ja = {
     subtree: 'カーソルの文とその下',
   },
   app: {
+    pickMoveTo: 'どの文の子に移すか',
+    pickRefTo: 'どの文の子に参照を置くか',
+    movedTo: (t: string) => `「${t}」の子に移した`,
+    refPlaced: (t: string) => `「${t}」の子に参照を置いた`,
+    cannotPlace: '移す文の子孫には置けない',
     starting: '起動中…',
     checking: '確かめ中…',
     preparingLean: 'Lean を用意している（初めての版は取ってくるので数分かかる）…',
@@ -115,6 +120,8 @@ export const ja = {
     leanSource: 'Lean のソース',
   },
   cmd: {
+    moveTo: '移す先の文を選んで移す…',
+    refTo: '選んだ文の子に参照を置く…',
     openDoc: '文を探す…',
     openWorkspace: 'ワークスペース（フォルダ）を開く…',
     newWorkspace: '新しいワークスペース…',
@@ -291,6 +298,9 @@ export const ja = {
     lessSupport: '裏付けが減る（導かないので、ここで止まる）',
   },
   result: {
+    placesHelp: '移す先の候補（上ほど良い）。↑↓ で選び、Enter か「ここへ移す」でその文の子に移す（⌘Z で戻せる）',
+    placeHere: 'ここへ移す',
+    placed: '移した',
     apply: (n: number) => `選んだ ${n} 件を入れる（⌘Enter）`,
     discardTitle: '結果を捨てる',
     discard: 'やめる',
@@ -365,14 +375,14 @@ export const ja = {
     typical: '典型的に',
   },
   commands: {
-    badOutput: (x: string) => `output は report か edits（${x}）`,
+    badOutput: (x: string) => `output は report・edits・place のどれか（${x}）`,
     badTargets: (xs: string, all: string) => `知らない targets：${xs}（${all}）`,
     badEdits: (xs: string, all: string) => `知らない edits：${xs}（${all}）`,
     emptyBody: '手順（本文）が空',
     errSep: '。',
     template: `---
 title: 新しいコマンド
-output: report                # report（報告を出す）か edits（形式化・証明の書き換え案。エディタが Lean で確かめ、差分を見せる）
+output: report                # report（報告を出す）・edits（書き換え案。エディタが Lean で確かめ、差分を見せる）・place（対象の文を移す先の候補）
 targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
 # edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof
 ---
@@ -471,6 +481,14 @@ ${example}
     targetsNote: 'この文だけを扱う（ほかの文は読むだけ。ただし対象の文の形式化・証明に要るなら、ほかの文を形式化してもよい）。',
     leanErrors: 'Lean のエラー',
     document: '文書',
+    placeSpec: `答えの形：対象の文ごとに、移す先（その文の子にすると文書の筋が通る文）の候補を、良い順に3つまで出す。候補は下の「文書の木」の文の ID から選び、対象の文自身とその子孫は選ばない。今の親が一番よければ、それを候補にしてよい。次のブロックに1行1候補で書く：
+
+\`\`\`leanings-place
+s_対象 → s_移す先 理由（短く）
+\`\`\`
+
+ブロックの外には何も書かなくてよい。ユーザーが候補から選び、エディタがその文の子（今の関係のまま。前提はその他）に移す。`,
+    documentTree: '文書の木',
     prevAnswer: '前の答え',
     newErrorsNote: '前の答えの案をすべて入れて Lean で確かめたら、次のエラーが出た（前からあったエラーは除いてある）。',
     newErrors: '新しいエラー',

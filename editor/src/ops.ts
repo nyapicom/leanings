@@ -208,3 +208,20 @@ export function unusedPremises(s: Sentence, used: string[] | undefined): string[
   if (!used) return []
   return [...new Set(s.froms.flatMap((g) => (coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : [])))]
 }
+
+/** 文の出現（親とその関係）。親が null なら根 */
+export type Placement = { id: string; parent: string | null; rel: Rel }
+
+/**
+ * 文たちを dest の子に置く（ADR 0078）。move なら今の場所（at の親との関係）から外して移し、ref なら今の場所に残して参照を足す。
+ * 関係は今のものを引き継ぐ（前提・同値・根からは、その他にする。前提の組は移した先の論理を変えるので）。dest の子の末尾に足す
+ */
+export function placeUnder(o: Outline, at: Placement[], dest: string, mode: 'move' | 'ref'): Outline {
+  if (mode === 'move') for (const p of [...at].reverse()) if (!(p.parent === dest)) o = removeRel(o, p.parent, p.rel, p.id)
+  for (const p of at) {
+    const kind: ItemKind = p.rel.kind === 'root' || p.rel.kind === 'premise' || p.rel.kind === '⇔' ? '•' : p.rel.kind
+    if (p.parent === dest && mode === 'move') continue
+    o = addRel(o, dest, { kind }, p.id)
+  }
+  return o
+}
