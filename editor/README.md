@@ -74,9 +74,9 @@ Rust（`src-tauri/src/`）：
 ## 開発
 
 - Leanings（`lean/`）を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
-- 開発時は `window.editor`・`window.store` で触れる。`npx vite --port 1421` をヘッドレスのブラウザで開けば、Tauri なしでエディタの操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。Lean の文書を入れるには、`Leanings.buildDoc` の JSON を `#eval` で出し、`outlineFromLean` → `store.load`。
+- 開発時は `window.editor`・`window.store` で触れる。`npx vite --port 1421` をヘッドレスのブラウザで開けば、Tauri なしで操作を確かめられる（Lean とは繋がらない。`store.load(outline)` で文書を入れる）。Lean の文書を入れるには、`Leanings.buildDoc` の JSON を `#eval` で出し、`outlineFromLean` → `store.load`。
 - WKWebView に近い動きは Playwright の WebKit で（空の文での上下キーなど、Chrome で再現しないもの）。
-- Tauri のコマンドを使う画面（AI の結果の欄など）は、`Page.enable` の後に `addScriptToEvaluateOnNewDocument` で `window.__TAURI_INTERNALS__`（`invoke` の差し替え）を置けば、ブラウザで確かめられる。
+- Tauri のコマンドを使う画面（AI の結果の欄など）は、`addScriptToEvaluateOnNewDocument` で `window.__TAURI_INTERNALS__`（`invoke` の差し替え）を置けばブラウザで確かめられる。
 - 実際に AI・Lean を呼ぶテスト：`cargo test ai_run_real -- --ignored`・`cargo test lean_check_real -- --ignored`（`src-tauri/`）。
 - WKWebView の日本語入力・音声入力には癖がある（文節を分けた確定で二重に入る、音声入力の return が段落を足す、など）。直し方とその理由は `src/editor/compose.ts`・`keys.ts`・`structure.ts`（`splitStray`）のコメントにある。触るときはアプリで日本語入力と音声入力を確かめる。入力のイベントを記録する道具が要るときは、e89af49 の `src/imelog.ts`。
 
