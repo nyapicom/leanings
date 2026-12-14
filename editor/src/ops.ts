@@ -5,6 +5,7 @@ import { equivClasses, type Rel } from './layout.ts'
 
 export function clone(o: Outline): Outline {
   return {
+    ...o,
     header: o.header,
     rawAfter: { ...o.rawAfter },
     sentences: o.sentences.map((s) => ({

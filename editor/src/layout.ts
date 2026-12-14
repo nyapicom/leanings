@@ -323,6 +323,12 @@ export function layout(
   }
   roots.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
 
+  // 指す文がない関係（関係はファイルをまたいでよいので、Lean ではなくここで確かめる。ADR 0063）
+  for (const s of o.sentences) {
+    for (const g of s.froms) for (const f of g) if (!exists(f)) warnings.push(T.layout.missing(name(s.id), '⇐', f))
+    for (const it of s.items) if (!exists(it.id)) warnings.push(T.layout.missing(name(s.id), it.kind, it.id))
+  }
+
   // ∋・+ の親が子から導かれる（子 →* 親）なら警告
   const reaches = (from: string, to: string) => {
     const seen = new Set<string>()

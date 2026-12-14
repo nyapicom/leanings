@@ -6,9 +6,9 @@ sentence s_ug0413 ≝ ∀ k l : Nat, 2 * k + 2 * l = 2 * (k + l)
 sentence s_ug0414 ≝ (2 : Nat) ∣ 2 + 4
 sentence s_ug0421 ≝ ∀ a b : Nat, a % 2 = 1 → b % 2 = 1 → 2 ∣ a + b
 sentence s_ug0422 ≝ ∀ a : Nat, a % 2 = 1 → ∃ k, a = 2 * k + 1
+sentence s_ug0451 ≝ (2 : Nat) ∣ 8
 sentence s_ug0452 ≝ (8 : Nat) = 2 * 4
 sentence s_ug0453 ≝ (4 : Nat) ∣ 8
-sentence s_ug0451 ≝ (2 : Nat) ∣ 8
 
 sentence s_ug0000 "Leanings の使い方" • s_ug0100 • s_ug0200 • s_ug0300 • s_ug0400 • s_ug0500 • s_ug0600
 sentence s_ug0100 "Leanings とは" • s_ug0110 • s_ug0120 • s_ug0130
@@ -96,7 +96,7 @@ sentence s_ug0600 "そのほかの機能" • s_ug0610 • s_ug0615 • s_ug0617
 sentence s_ug0610 "⌘F で文書の中を探す。文ごとに1回、最初の出現で止まる。Enter・⌘G で次、⇧ を足すと前、Esc で閉じる"
 sentence s_ug0615 "⌘. でカーソルの文にズームする。その文の下だけが出て、上にたどってきた道（パンくず）が出る。⌘⇧. で1段戻る。行頭の点（記号）を押してもズームする"
 sentence s_ug0617 "⌃- で前にいた場所（ズームと文）へ戻り、⌃⇧- で進む。⌘P・右の欄・ズームで別の場所へ移ると履歴に残る"
-sentence s_ug0620 "⌘P で文書を開く（今の文書の文も探して飛べる）。ワークスペースはフォルダで、その中の import Leanings を含む .lean ファイルが文書として一覧に出る"
+sentence s_ug0620 "⌘P でワークスペースの文を探して飛ぶ。ワークスペースはフォルダで、その中の import Leanings を含む .lean ファイルをまとめて1つの文書として見せる。どのファイルに書くかは考えなくてよい（新しい文は親と同じファイルに入る）"
 sentence s_ug0630 "入力が止まって 0.4 秒たつと、Lean ファイルを書き換えて Lean に確かめさせる。右上に確かめ終わるまでの時間が出る"
 sentence s_ug0640 "右の欄の「問題」に、Lean のエラーと配置の警告（関係の循環、論理的におかしい ∋・+）が出る"
 sentence s_ug0650 "設定（⌘,）はキーボードだけで操作できる。↑↓ で節、Tab で中へ"

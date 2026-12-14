@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
-import { establishedOf, outlineFromLean, outlineToLean, type DocJson, type Outline } from './model.ts'
+import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
+import { fileOutline, homeOf, mergeDocs, outlineFromFiles } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -55,7 +56,7 @@ interface Job {
   name: string
   /** 対象の最初の文の本文の頭（上の印に出す） */
   where: string
-  /** 頼んだ文書 */
+  /** 対象の最初の文の置き場のファイル（AI に正本として渡し、案を確かめる。ADR 0063） */
   path: string
   /** 対象の文。null は文書全体 */
   range: string[] | null
@@ -71,13 +72,18 @@ const active = (j: Job) => j.result.busy || !!j.waiting
 
 export default function App() {
   const lean = useRef(new LeanClient())
-  const path = useRef('')
-  const lastText = useRef('')
+  /** 開いているワークスペース（ADR 0063。ワークスペースのファイルを1つの文書として見せる） */
+  const workspaceRef = useRef('')
+  /** ファイルごとの、最後に書いた正本・確かめに出した最新の版・RPC の結果・診断 */
+  const lastTexts = useRef(new Map<string, string>())
+  const latest = useRef(new Map<string, number>())
+  const fileDocs = useRef(new Map<string, DocJson>())
+  const fileDiags = useRef(new Map<string, Diagnostic[]>())
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
   const [status, setStatus] = useState(T.app.starting)
   const [problems, setProblems] = useState<string[]>([])
-  const [diags, setDiags] = useState<Diagnostic[]>([])
+  const [diags, setDiags] = useState<{ path: string; d: Diagnostic }[]>([])
   const [, setTick] = useState(0)
   const [showLean, setShowLean] = useState(false)
   /** コマンドパレット（ADR 0022） */
@@ -131,7 +137,6 @@ export default function App() {
   /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const lastDoc = useRef<DocJson | null>(null)
-  const diagsRef = useRef<Diagnostic[]>([])
   const searchOpen = useRef(false)
 
   const editor = useEditor({
@@ -167,7 +172,6 @@ export default function App() {
     store.locked = new Map()
     const st: RunningState = { lines: {}, labels: [] }
     for (const j of jobs) {
-      if (j.path !== path.current) continue
       const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : '*'
       if (j.waiting) st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobWaiting(j.name) })
       else if (j.result.busy) {
@@ -187,46 +191,73 @@ export default function App() {
     whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, st)))
   }, [editor, jobs])
 
-  /** Lean の結果を画面に反映する */
-  const applyDoc = useCallback(
-    (doc: DocJson, ds: Diagnostic[]) => {
-      lastDoc.current = doc
-      setProblems(doc.problems)
-      if (!editor) return
-      const errors = errorsOf(doc, ds)
-      setExtraErrors(errors.extra)
-      whenNotComposing(editor, () => {
-        store.setDerived(derivedOf(doc))
-        editor.view.dispatch(
-          editor.state.tr
-            .setMeta(statusKey, errors.sentences)
-            .setMeta(provedKey, { done: provedGroups(doc), established: [...establishedOf(doc)], used: Object.fromEntries(usedOf(doc)) }),
-        )
-      })
-    },
-    [editor],
-  )
+  /** ファイルごとの Lean の結果をまとめて画面に反映する */
+  const applyAll = useCallback(() => {
+    const files = [...fileDocs.current.entries()]
+    const doc = mergeDocs(files.map(([, d]) => d))
+    lastDoc.current = doc
+    setProblems(doc.problems)
+    if (!editor) return
+    const each = files.map(([p, d]) => errorsOf(d, fileDiags.current.get(p) ?? []))
+    const errors = {
+      sentences: Object.assign({}, ...each.map((e) => e.sentences)) as Record<string, string>,
+      extra: Object.assign({}, ...each.map((e) => e.extra)) as Record<string, string>,
+    }
+    setExtraErrors(errors.extra)
+    whenNotComposing(editor, () => {
+      store.setDerived(derivedOf(doc))
+      editor.view.dispatch(
+        editor.state.tr
+          .setMeta(statusKey, errors.sentences)
+          .setMeta(provedKey, { done: provedGroups(doc), established: [...establishedOf(doc)], used: Object.fromEntries(usedOf(doc)) }),
+      )
+    })
+  }, [editor])
 
-  /** 文書を正本（Lean ファイル）に書き、Lean に確かめさせる */
+  /** ファイルを書き、言語サーバーで確かめ、結果を覚える（版が古くなっていたら覚えない） */
+  const check = useCallback(async (p: string, text: string) => {
+    lastTexts.current.set(p, text)
+    const v = ++version.current
+    latest.current.set(p, v)
+    await invoke('write_file', { path: p, content: text })
+    await lean.current.start(p)
+    lean.current.change(p, text, v)
+    await lean.current.waitDone(p, v)
+    if (latest.current.get(p) !== v) return
+    const doc = await lean.current.getDoc(p)
+    if (latest.current.get(p) !== v) return
+    fileDocs.current.set(p, doc)
+  }, [])
+
+  /** 文書を正本（ワークスペースのファイル）に書き、書き換えたファイルを Lean に確かめさせる（ADR 0063） */
   const sync = useCallback(async () => {
-    if (!path.current) return
+    if (!workspaceRef.current) return
+    // 新しい文の置き場を決める（取り消しの単位にしない）
+    store.settleHomes()
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
-    const text = outlineToLean(cut ? dropUnshown(store.outline, cut, []) : store.outline)
-    if (text === lastText.current) return
-    lastText.current = text
-    const v = ++version.current
+    const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
+    const changed: [string, string][] = []
+    for (const f of o.files ?? []) {
+      const part = fileOutline(o, f.path)
+      const text = outlineToLean(part)
+      const prev = lastTexts.current.get(f.path)
+      if (text === prev) continue
+      // まだないファイル（空のワークスペースの Main.lean）は、文ができてから作る
+      if (prev === undefined && !part.sentences.length) continue
+      changed.push([f.path, text])
+    }
+    if (!changed.length) return
     const t0 = performance.now()
     setStatus(T.app.checking)
-    await invoke('write_file', { path: path.current, content: text })
-    lean.current.change(text, v)
-    await lean.current.waitDone(v)
-    if (v !== version.current) return // もっと新しい版がある
-    const doc = await lean.current.getDoc()
-    if (v !== version.current) return
-    applyDoc(doc, diagsRef.current)
+    try {
+      await Promise.all(changed.map(([p, text]) => check(p, text)))
+    } catch (e) {
+      return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+    }
+    applyAll()
     setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
-  }, [applyDoc])
+  }, [applyAll, check])
 
   // 文書が変わったら、画面を更新し、少し待って Lean に確かめさせる
   useEffect(() => {
@@ -241,13 +272,13 @@ export default function App() {
   }, [editor, sync])
 
   useEffect(() => {
-    lean.current.onDiagnostics = (d) => {
-      diagsRef.current = d
-      setDiags(d)
+    lean.current.onDiagnostics = (p, d) => {
+      fileDiags.current.set(p, d)
+      setDiags([...fileDiags.current].flatMap(([path, ds]) => ds.map((d) => ({ path, d }))))
       // 診断は確かめ終わりの後に届くこともあるので、届くたびに文への表示を更新する
-      if (lastDoc.current) applyDoc(lastDoc.current, d)
+      if (lastDoc.current) applyAll()
     }
-  }, [applyDoc])
+  }, [applyAll])
 
   // 窓全体のキー：⌘⇧P・F1 でコマンド、⌘P で文書を開く（ADR 0022）、⌘F・⌘G で検索、⌘, で設定、Esc で欄を閉じる。
   // エディタより先に受ける
@@ -298,78 +329,59 @@ export default function App() {
     return () => window.removeEventListener('keydown', onEsc)
   }, [])
 
-  // ---- ワークスペースと文書（ADR 0018） ----
+  // ---- ワークスペース（ADR 0063） ----
 
-  /** ワークスペース（文書を探すフォルダ）と、その中の文書 */
+  /** ワークスペース（フォルダ）。中の文書（import Leanings を含む .lean）をすべて1つの文書として見せる */
   const [workspace, setWorkspace] = useState('')
-  const [docs, setDocs] = useState<string[]>([])
 
-  const refreshDocs = useCallback(async (dir: string) => {
-    try {
-      setDocs(await invoke('list_docs', { dir }))
-    } catch (e) {
-      setDocs([])
-      setStatus(T.common.error(String(e)))
-    }
-  }, [])
-
-  // 外で足した・消した文書を一覧に出す：アプリに戻ってきたときに読み直す
-  useEffect(() => {
-    if (!workspace) return
-    const onFocus = () => void refreshDocs(workspace)
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [workspace, refreshDocs])
-
-  /** 文書を開く。開いている文書の書きかけは先に保存する */
-  const openDoc = useCallback(
-    async (p: string) => {
+  /** ワークスペースを開く（開き直す）。書きかけは先に保存する */
+  const openWorkspace = useCallback(
+    async (dir: string) => {
+      clearTimeout(timer.current)
+      if (workspaceRef.current) await sync()
+      workspaceRef.current = dir
+      setWorkspace(dir)
+      remember('workspace', dir)
+      lean.current.closeAll()
+      lastTexts.current.clear()
+      latest.current.clear()
+      fileDocs.current.clear()
+      fileDiags.current.clear()
+      lastDoc.current = null
+      setDiags([])
+      setProblems([])
+      setExtraErrors({})
+      const t0 = performance.now()
+      setStatus(T.app.checking)
       try {
-        clearTimeout(timer.current)
-        if (path.current && path.current !== p) await sync()
-        const text: string = await invoke('read_file', { path: p })
-        path.current = p
-        remember('doc', p)
-        lastText.current = text
-        lastDoc.current = null
-        diagsRef.current = []
-        setDiags([])
-        setProblems([])
-        setExtraErrors({})
-        const t0 = performance.now()
-        setStatus(T.app.checking)
-        const v = ++version.current
-        await lean.current.openDoc(p, text, v)
-        await lean.current.waitDone(v)
-        const doc = await lean.current.getDoc()
-        if (path.current !== p) return
-        store.load(outlineFromLean(text, doc), derivedOf(doc))
-        applyDoc(doc, diagsRef.current)
+        const list: string[] = await invoke('list_docs', { dir })
+        if (!list.length) {
+          store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: `${dir}/Main.lean`, header: 'import Leanings' }], home: {} })
+          return setStatus(T.app.emptyWorkspace)
+        }
+        await lean.current.start(list[0])
+        const loaded = await Promise.all(
+          list.map(async (p) => {
+            const source: string = await invoke('read_file', { path: p })
+            const v = ++version.current
+            latest.current.set(p, v)
+            lastTexts.current.set(p, source)
+            lean.current.open(p, source, v)
+            await lean.current.waitDone(p, v)
+            const doc = await lean.current.getDoc(p)
+            fileDocs.current.set(p, doc)
+            return { path: p, source, doc }
+          }),
+        )
+        if (workspaceRef.current !== dir) return
+        store.load(outlineFromFiles(loaded), derivedOf(mergeDocs(loaded.map((l) => l.doc))))
+        applyAll()
         setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
       }
     },
-    [applyDoc, sync],
-  )
-
-  /** ワークスペースを選ぶ。前に開いていた文書がその中にあれば開き、なければ最初の文書を開く */
-  const openWorkspace = useCallback(
-    async (dir: string, doc?: string) => {
-      setWorkspace(dir)
-      remember('workspace', dir)
-      let list: string[] = []
-      try {
-        list = await invoke('list_docs', { dir })
-      } catch (e) {
-        setStatus(T.common.error(String(e)))
-      }
-      setDocs(list)
-      const target = doc && list.includes(doc) ? doc : list[0]
-      if (target) await openDoc(target)
-      else setStatus(T.app.noDocsHere)
-    },
-    [openDoc],
+    [applyAll, sync],
   )
 
   // アプリのメニューの「設定…」（ADR 0025）
@@ -398,32 +410,13 @@ export default function App() {
     started.current = true
     ;(async () => {
       const def: string = await invoke('default_doc_path')
-      const ws = recall('workspace') ?? def.slice(0, def.lastIndexOf('/'))
-      await openWorkspace(ws, recall('doc') ?? def)
+      await openWorkspace(recall('workspace') ?? def.slice(0, def.lastIndexOf('/')))
     })()
   }, [editor, openWorkspace])
 
   const chooseWorkspace = async () => {
     const dir = await openDialog({ directory: true, defaultPath: workspace || undefined, title: T.app.chooseWorkspace })
     if (typeof dir === 'string') await openWorkspace(dir)
-  }
-
-  const newDoc = async () => {
-    let p = await saveDialog({
-      defaultPath: workspace ? `${workspace}/Untitled.lean` : undefined,
-      filters: [{ name: 'Lean', extensions: ['lean'] }],
-      title: T.app.newDoc,
-    })
-    if (!p) return
-    if (!p.endsWith('.lean')) p += '.lean'
-    try {
-      await invoke('create_doc', { path: p })
-    } catch (e) {
-      // もうあれば、それを開く
-      if (!String(e).startsWith('EEXIST')) return setStatus(T.common.error(String(e)))
-    }
-    await refreshDocs(workspace)
-    await openDoc(p)
   }
 
   const cur = editor ? currentOcc(editor) : null
@@ -533,8 +526,7 @@ export default function App() {
 
   /** AI のコマンドを動かす。書きかけを正本に書いてから、文書と今の Lean のエラーを渡す。ai を省くと優先順位の最初 */
   const runCommand = (cmd: AiCommand, target: CommandTarget, ai?: AiEntry) => {
-    const p = path.current
-    if (!p || !editor) return
+    if (!workspace || !editor) return
     const use = ai ?? firstAi(ais)
     if (!use) {
       setSettings('ai')
@@ -543,13 +535,14 @@ export default function App() {
     const cursor = targetSentenceIds(editor)
     const ids = targetIds(target, cursor, store.outline, store.derived)
     if (!ids.length) return setStatus(T.common.noCursor)
+    const p = homeOf(store.outline, ids[0]) ?? ''
     const range = ids
     const id = ++jobSeq.current
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
     const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || T.app.emptySentence
-    const title = T.app.jobTitle(cmd.title, baseName(p), targetLabels[target], ids.length, use.name)
+    const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, use.name)
     // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
-    const clash = jobsRef.current.find((j) => j.path === p && active(j) && rangesOverlap(j.range, range))
+    const clash = jobsRef.current.find((j) => active(j) && rangesOverlap(j.range, range))
     const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor } }
     jobsRef.current = [...jobsRef.current, job]
     setJobs((js) => [...js, job])
@@ -569,12 +562,14 @@ export default function App() {
       return setStatus(T.app.targetGone(cmd.title))
     }
     const range = ids
-    const source = outlineToLean(o)
+    // AI には対象の最初の文の置き場のファイルを正本として渡し、案もそのファイルで確かめる（ADR 0063）
+    const toSource = (x: Outline) => outlineToLean(fileOutline(x, p))
+    const source = toSource(o)
     const srcKeys = commandKeys(source)
     // 今の Lean のエラー（正本を書いた版の診断）
     const nowErrors =
-      source === lastText.current
-        ? diagsRef.current.filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message }))
+      source === lastTexts.current.get(p)
+        ? (fileDiags.current.get(p) ?? []).filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message }))
         : []
     const title = job.result.title
     const id = job.id
@@ -585,6 +580,7 @@ export default function App() {
       show: (r) => updateJob(id, () => r),
       patch: (f) => updateJob(id, f),
       label: (id) => labelOf(o, id) || id,
+      toSource,
     }, ids)
     // 最後の結果が描かれてから読む
     await new Promise((r) => setTimeout(r, 0))
@@ -593,7 +589,7 @@ export default function App() {
     if (openJobRef.current !== id) setStatus(T.app.jobDone(cmd.title))
     // アプリを見ていなければ OS の通知で知らせる（ADR 0044）
     const n = done.result.edits?.length
-    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, baseName(p), n, done.result.text.startsWith(T.common.errorPrefix)))
+    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, n, done.result.text.startsWith(T.common.errorPrefix)))
   }
   const startJobRef = useRef(startJob)
   startJobRef.current = startJob
@@ -602,8 +598,8 @@ export default function App() {
   // 待っているコマンドのうち、前に頼んだ実行中・待っているものと範囲が重ならないものを、頼んだ順に動かす（ADR 0043）
   useEffect(() => {
     jobs.forEach((j, i) => {
-      if (!j.waiting || startedJobs.current.has(j.id) || j.path !== path.current) return
-      if (jobs.slice(0, i).some((x) => x.path === j.path && active(x) && rangesOverlap(x.range, j.range))) return
+      if (!j.waiting || startedJobs.current.has(j.id)) return
+      if (jobs.slice(0, i).some((x) => active(x) && rangesOverlap(x.range, j.range))) return
       startedJobs.current.add(j.id)
       void startJobRef.current(j)
     })
@@ -614,7 +610,6 @@ export default function App() {
   const applyChosen = () => {
     const job = jobs.find((j) => j.id === openJob)
     if (!job?.result.edits || !editor) return
-    if (job.path !== path.current) return setStatus(T.app.docNotOpen)
     const o = store.outline
     // 頼んだ後に変わった文への案は入れない（ADR 0041）。ほかのコマンドの実行中の範囲の文への案も入れない（ADR 0042）
     const stale = staleKeys(job.snapshot, o, job.result.edits.filter((e) => e.accept).map((e) => e.edit))
@@ -653,14 +648,12 @@ export default function App() {
         run: () => void runCommand(c, t, a),
       })),
     )
-  const noDoc = path.current ? undefined : T.common.notOpen
+  const noDoc = workspace ? undefined : T.common.notOpen
 
   const commands: Command[] = [
     { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
-    { id: 'docs.new', title: T.cmd.newDoc, run: () => void newDoc() },
     { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
-    { id: 'docs.refresh', title: T.cmd.refreshDocs, run: () => workspace && void refreshDocs(workspace) },
-    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openDoc(path.current) },
+    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
       title: T.cmd.aiSuffix(commandTitle(c, t)),
@@ -822,14 +815,12 @@ export default function App() {
     },
     { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
   ]
-  const docItems: PaletteItem[] = docs.map((d) => {
-    const rel = relativeTo(workspace, d)
-    return { key: d, title: baseName(d), detail: rel === baseName(d) ? undefined : rel, run: () => void openDoc(d) }
-  })
-  // ⌘P では今の文書の文も探せる（ADR 0038）。説明に祖先を出すが、探すのは本文だけ
-  if (palette === 'docs') docItems.push(...sentenceItems())
+  // ⌘P でワークスペースの文を探す（ADR 0038・0063）。説明に祖先を出すが、探すのは本文だけ
+  const docItems: PaletteItem[] = palette === 'docs' ? sentenceItems() : []
 
-  const otherDiags = diags.filter((d) => d.severity === 1)
+  const otherDiags = diags.filter((x) => x.d.severity === 1)
+  /** Lean のソースの欄に出すファイル：カーソルの文の置き場 */
+  const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
 
   return (
     <div className="app">
@@ -856,9 +847,9 @@ export default function App() {
           ai={{ entries: ais, settings: aiSettings, detecting: aiDetecting, onChange: setAiSettings, onDetect: () => void detectAi() }}
           workspace={{
             path: workspace,
-            docCount: docs.length,
+            docCount: o.files?.length ?? 0,
             onOpen: () => void chooseWorkspace(),
-            onRefresh: () => workspace && void refreshDocs(workspace),
+            onRefresh: () => workspace && void openWorkspace(workspace),
           }}
           commands={{
             commands: aiCommands,
@@ -889,23 +880,6 @@ export default function App() {
         <button className="ws" onClick={chooseWorkspace} title={T.app.workspaceTitle(workspace)}>
           {baseName(workspace) || T.app.workspace} ▾
         </button>
-        <select
-          className="docs"
-          value={path.current}
-          title={T.app.docsTitle}
-          onFocus={() => workspace && refreshDocs(workspace)}
-          onChange={(e) => openDoc(e.target.value)}
-        >
-          {!docs.includes(path.current) && path.current && <option value={path.current}>{baseName(path.current)}</option>}
-          {docs.map((d) => (
-            <option key={d} value={d}>
-              {relativeTo(workspace, d)}
-            </option>
-          ))}
-        </select>
-        <button className="ws icon" onClick={newDoc} title={T.app.newDoc} aria-label={T.app.newDoc}>
-          ＋
-        </button>
         <span className="spacer" />
         {jobs.map((j) => (
           <button
@@ -915,7 +889,7 @@ export default function App() {
               // 実行中・待っている間は範囲へ行くだけ（結果の欄は終わってから。ADR 0042）
               if (!active(j)) return setOpenJob(j.id)
               const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : null
-              if (root && j.path === path.current) store.jump({ id: root, end: true })
+              if (root) store.jump({ id: root, end: true })
             }}
             title={active(j) ? T.app.jobChipActive(j.result.title, !!j.waiting) : T.app.jobChipDone(j.result.title)}
           >
@@ -939,7 +913,7 @@ export default function App() {
           {store.focus && (
             <nav className="crumbs" aria-label={T.app.crumbs}>
               <button className="link" {...pressNow(() => zoomTo(null))} title={T.app.crumbsRoot}>
-                {baseName(path.current) || T.app.whole}
+                {baseName(workspace) || T.app.whole}
               </button>
               {store.trail.map((a) => (
                 <span key={a}>
@@ -989,9 +963,9 @@ export default function App() {
                 {p}
               </div>
             ))}
-            {otherDiags.map((d, i) => (
+            {otherDiags.map(({ path, d }, i) => (
               <div key={i} className="problem">
-                {T.app.line(d.range.start.line + 1, d.message)}
+                {T.app.fileLine(relativeTo(workspace, path), d.range.start.line + 1, d.message)}
               </div>
             ))}
           </section>
@@ -1001,7 +975,12 @@ export default function App() {
                 {showLean ? '▾' : '▸'} {T.app.leanSource}
               </button>
             </h3>
-            {showLean && <pre className="lean">{lastText.current}</pre>}
+            {showLean && sourceFile && (
+              <>
+                <div className="muted">{relativeTo(workspace, sourceFile)}</div>
+                <pre className="lean">{lastTexts.current.get(sourceFile) ?? ''}</pre>
+              </>
+            )}
           </section>
         </aside>
       </main>

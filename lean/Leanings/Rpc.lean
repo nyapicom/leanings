@@ -88,17 +88,14 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   for e in entries do
     if seen.contains e.id then problems := problems.push s!"ID が重複している: {e.id}"
     seen := seen.insert e.id
-    for (k, c) in e.items do
-      unless ids.contains c do problems := problems.push s!"{e.id} の子（{k}）{c} がない"
   let mut arrows := #[]
   -- 文に書いた「⇐」
   for e in entries do
     for h : i in [0:e.froms.size] do
       for f in e.froms[i] do
+        -- 指す文がこのファイルにあるかは確かめない（関係はファイルをまたいでよい。エディタがワークスペース全体で確かめる。ADR 0063）
         if ids.contains f then
           arrows := arrows.push { src := f.toString, dst := e.id.toString, kind := "follows", group := some i }
-        else
-          problems := problems.push s!"{e.id} の前提 {f} がない"
   -- 裏付け（`+`）：子から親へ
   for e in entries do
     for (k, c) in e.items do

@@ -76,6 +76,18 @@ export interface Outline {
   header: string
   sentences: Sentence[]
   rawAfter: Record<string, string>
+  /**
+   * ワークスペースのファイル（ADR 0063）。あれば、文はファイルをまたいで1つの文書として持ち、
+   * header はファイルごとにここに持つ。文の置き場は home（文の ID → ファイルのパス）。置き場のない文は workspace.ts の homeOf で決める
+   */
+  files?: FileInfo[]
+  home?: Record<string, string>
+}
+
+/** ワークスペースの1ファイル：パスと、文より前の Lean のコード（import など） */
+export interface FileInfo {
+  path: string
+  header: string
 }
 
 export function emptySentence(id: string, text = ''): Sentence {

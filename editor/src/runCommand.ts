@@ -44,6 +44,8 @@ export interface RunDeps {
   patch: (f: (r: ResultState) => ResultState) => void
   /** リンク先の文の表示 */
   label: (id: string) => string
+  /** 案を入れた文書の正本（確かめるファイル）。省けば文書全体を1ファイルにする（ADR 0063） */
+  toSource?: (o: Outline) => string
 }
 
 /**
@@ -101,7 +103,7 @@ export async function runAiCommand(
     const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
     for (let round = 0; ; round++) {
       const known = edits.filter((e) => !editProblem(o, e, edits))
-      const after = outlineToLean(applyEdits(o, known))
+      const after = (deps.toSource ?? outlineToLean)(applyEdits(o, known))
       const keys = commandKeys(after)
       const cand = await leanCheck(after)
       const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${keys[m.line]}\u0000${m.message}`))

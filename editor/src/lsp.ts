@@ -16,43 +16,55 @@ export function fileUri(path: string): string {
   return 'file://' + path.split('/').map(encodeURIComponent).join('/')
 }
 
+/** 言語サーバーに開いている1ファイルの状態 */
+interface OpenFile {
+  finished: Set<number>
+  waiters: Map<number, () => void>
+  sessionId: string | null
+  keepAlive: number | undefined
+}
+
+/**
+ * 言語サーバーとのやり取り。ワークスペースのファイルを並べて開ける（ADR 0063）。
+ * ファイルはパスで指す
+ */
 export class LeanClient {
   private nextId = 1
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>()
-  private doneVersions = new Map<number, () => void>()
-  private finished = new Set<number>()
-  private sessionId: string | null = null
-  private keepAlive: number | undefined
-  uri = ''
-  onDiagnostics: (d: Diagnostic[]) => void = () => {}
+  private files = new Map<string, OpenFile>()
+  /** 診断が届いたとき（パスと診断） */
+  onDiagnostics: (path: string, d: Diagnostic[]) => void = () => {}
 
   private listening = false
   /** いま動いている言語サーバーの Lake プロジェクトの根 */
   private root = ''
 
   /**
-   * 文書を開く。別の Lake プロジェクトの文書なら言語サーバーを起動し直す。
-   * 同じプロジェクトなら、前の文書を閉じて開き直すだけ
+   * path の Lake プロジェクトの言語サーバーを動かす。別のプロジェクトなら起動し直す（開いていたファイルは閉じる）
    */
-  async openDoc(docPath: string, text: string, version: number): Promise<void> {
+  async start(path: string): Promise<void> {
     if (!this.listening) {
       this.listening = true
       await listen<string>('lsp-message', (e) => this.onMessage(JSON.parse(e.payload)))
     }
-    const root: string | null = await invoke('doc_root', { path: docPath })
-    if (!root) throw T.lsp.notInLake(docPath)
-    clearInterval(this.keepAlive)
-    this.sessionId = null
-    if (root !== this.root) {
-      this.pending.clear()
-      this.root = await invoke('lsp_start', { docPath })
-      await this.request('initialize', { processId: null, rootUri: fileUri(this.root), capabilities: {} })
-      this.notify('initialized', {})
-    } else if (this.uri) {
-      this.notify('textDocument/didClose', { textDocument: { uri: this.uri } })
-    }
-    this.uri = fileUri(docPath)
-    this.open(text, version)
+    const root: string | null = await invoke('doc_root', { path })
+    if (!root) throw T.lsp.notInLake(path)
+    if (root === this.root) return
+    for (const f of this.files.values()) clearInterval(f.keepAlive)
+    this.files.clear()
+    this.pending.clear()
+    this.root = await invoke('lsp_start', { docPath: path })
+    await this.request('initialize', { processId: null, rootUri: fileUri(this.root), capabilities: {} })
+    this.notify('initialized', {})
+  }
+
+  /** 開いているファイルをすべて閉じる */
+  closeAll() {
+    for (const p of [...this.files.keys()]) this.close(p)
+  }
+
+  isOpen(path: string): boolean {
+    return this.files.has(path)
   }
 
   private send(m: object) {
@@ -71,6 +83,11 @@ export class LeanClient {
     this.send({ method, params })
   }
 
+  private pathOf(uri: string): string | undefined {
+    for (const p of this.files.keys()) if (fileUri(p) === uri) return p
+    return undefined
+  }
+
   private onMessage(m: Msg) {
     if (m.id !== undefined && m.method === undefined) {
       const p = this.pending.get(m.id as number)
@@ -85,54 +102,70 @@ export class LeanClient {
       this.send({ id: m.id, result: null })
       return
     }
-    if (m.method === '$/lean/fileProgress' && m.params.textDocument.uri === this.uri) {
-      if (m.params.processing.length === 0) {
+    if (m.method === '$/lean/fileProgress') {
+      const path = this.pathOf(m.params.textDocument.uri)
+      const f = path && this.files.get(path)
+      if (f && m.params.processing.length === 0) {
         const v = m.params.textDocument.version as number
-        this.finished.add(v)
-        this.doneVersions.get(v)?.()
-        this.doneVersions.delete(v)
+        f.finished.add(v)
+        f.waiters.get(v)?.()
+        f.waiters.delete(v)
       }
     }
-    if (m.method === 'textDocument/publishDiagnostics' && m.params.uri === this.uri) {
-      this.onDiagnostics(m.params.diagnostics)
+    if (m.method === 'textDocument/publishDiagnostics') {
+      const path = this.pathOf(m.params.uri)
+      if (path) this.onDiagnostics(path, m.params.diagnostics)
     }
   }
 
-  open(text: string, version: number) {
-    this.notify('textDocument/didOpen', { textDocument: { uri: this.uri, languageId: 'lean4', version, text } })
+  /** ファイルを開く（開いていれば中身を差し替える） */
+  open(path: string, text: string, version: number): void {
+    if (this.files.has(path)) return this.change(path, text, version)
+    this.files.set(path, { finished: new Set(), waiters: new Map(), sessionId: null, keepAlive: undefined })
+    this.notify('textDocument/didOpen', { textDocument: { uri: fileUri(path), languageId: 'lean4', version, text } })
   }
 
-  change(text: string, version: number) {
+  change(path: string, text: string, version: number): void {
+    if (!this.files.has(path)) return this.open(path, text, version)
     this.notify('textDocument/didChange', {
-      textDocument: { uri: this.uri, version },
+      textDocument: { uri: fileUri(path), version },
       contentChanges: [{ text }],
     })
   }
 
+  close(path: string) {
+    const f = this.files.get(path)
+    if (!f) return
+    clearInterval(f.keepAlive)
+    this.files.delete(path)
+    this.notify('textDocument/didClose', { textDocument: { uri: fileUri(path) } })
+  }
+
   /** その版を最後まで確かめ終わるのを待つ */
-  waitDone(version: number): Promise<void> {
-    if (this.finished.has(version)) return Promise.resolve()
-    return new Promise((resolve) => this.doneVersions.set(version, resolve))
+  waitDone(path: string, version: number): Promise<void> {
+    const f = this.files.get(path)
+    if (!f || f.finished.has(version)) return Promise.resolve()
+    return new Promise((resolve) => f.waiters.set(version, resolve))
   }
 
-  private async connect() {
-    const r = await this.request('$/lean/rpc/connect', { uri: this.uri })
-    this.sessionId = r.sessionId
-    clearInterval(this.keepAlive)
-    this.keepAlive = window.setInterval(
-      () => this.notify('$/lean/rpc/keepAlive', { uri: this.uri, sessionId: this.sessionId }),
-      10000,
-    )
+  private async connect(path: string, f: OpenFile) {
+    const uri = fileUri(path)
+    const r = await this.request('$/lean/rpc/connect', { uri })
+    f.sessionId = r.sessionId
+    clearInterval(f.keepAlive)
+    f.keepAlive = window.setInterval(() => this.notify('$/lean/rpc/keepAlive', { uri, sessionId: f.sessionId }), 10000)
   }
 
-  /** 文の木・矢印・問題点を受け取る（Leanings.getDoc） */
-  async getDoc(): Promise<DocJson> {
-    if (!this.sessionId) await this.connect()
+  /** ファイルの文・矢印・問題点を受け取る（Leanings.getDoc） */
+  async getDoc(path: string): Promise<DocJson> {
+    const f = this.files.get(path)
+    if (!f) throw T.lsp.notOpen(path)
+    if (!f.sessionId) await this.connect(path, f)
     const call = () =>
       this.request('$/lean/rpc/call', {
-        textDocument: { uri: this.uri },
+        textDocument: { uri: fileUri(path) },
         position: { line: 0, character: 0 },
-        sessionId: this.sessionId,
+        sessionId: f.sessionId,
         method: 'Leanings.getDoc',
         params: {},
       })
@@ -141,7 +174,7 @@ export class LeanClient {
     } catch (e: any) {
       // セッションが切れていたら繋ぎ直す
       if (e?.code === -32900) {
-        await this.connect()
+        await this.connect(path, f)
         return await call()
       }
       throw e
