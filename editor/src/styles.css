@@ -231,7 +231,7 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .search-count { color: var(--muted); font-size: 12px; min-width: 4.5em; text-align: right; }
 .search-hit { background: rgba(250, 204, 21, 0.35); border-radius: 2px; }
 .search-hit.current { background: rgba(249, 115, 22, 0.55); }
-/* 設定の画面：節（左）ごとに、見出し・説明・操作をまとめたグループを線で区切って並べる */
+/* 設定の画面：節（左）ごとに、見出し・説明・操作をまとめたグループを余白で区切って並べる（横線は引かない） */
 .settings { height: min(600px, calc(100vh - 64px)); }
 .settings-main { flex: 1; display: flex; min-height: 0; }
 .settings-nav { width: 168px; flex: none; border-right: 1px solid var(--line); background: var(--panel); padding: 12px 8px; display: flex; flex-direction: column; gap: 2px; border-bottom-left-radius: 8px; }
@@ -241,7 +241,7 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .settings-body { flex: 1; min-width: 0; overflow: auto; }
 .settings-pane { padding: 20px 24px 28px; display: flex; flex-direction: column; font-size: 13px; line-height: 1.5; }
 .settings-group { display: flex; flex-direction: column; gap: 10px; }
-.settings-group + .settings-group { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
+.settings-group + .settings-group { margin-top: 36px; }
 .settings-group h3 { font-size: 14px; margin: 0; }
 .settings-group select { align-self: flex-start; margin: 0; }
 .settings-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
