@@ -39,6 +39,12 @@ export const en: typeof ja = {
   app: {
     starting: 'Starting…',
     checking: 'Checking…',
+    preparingLean: 'Setting up Lean (a new version is downloaded first, which takes a few minutes)…',
+    noLean: 'Lean (elan) is not installed. Install it to open this workspace.',
+    installLean: 'Install Lean',
+    installLeanAsk: 'Install elan, the Lean version manager, into ~/.elan using the official script (github.com/leanprover/elan)? Lean itself is downloaded the first time it is used (a few hundred MB).',
+    installingLean: 'Installing Lean (elan)…',
+    chooseOrCreate: 'No workspace is open. Create a new one or open a folder.',
     emptyWorkspace: 'No sentences in this folder yet. What you write will be saved.',
     chooseWorkspace: 'Choose a workspace (folder)',
     newWorkspace: 'Location and name of the new workspace',

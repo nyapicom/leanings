@@ -4,7 +4,7 @@
 //! - 正本の Lean ファイルを読み書きする。
 //!
 //! `lsp.rs`（言語サーバー）・`workspace.rs`（文書とコマンドのファイル）・`lean.rs`（Lake と `lake env lean`）・
-//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）に分ける。
+//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）に分ける。
 
 use tauri::Emitter;
 
@@ -12,6 +12,7 @@ mod ai;
 mod env;
 mod i18n;
 mod lean;
+mod library;
 mod lsp;
 mod workspace;
 
@@ -56,6 +57,9 @@ pub fn run() {
             workspace::list_commands,
             workspace::create_command,
             workspace::open_path,
+            library::fix_workspace,
+            library::prepare_lean,
+            library::install_elan,
             i18n::set_lang
         ])
         .run(tauri::generate_context!())

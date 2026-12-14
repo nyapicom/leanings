@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
 import { dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
@@ -353,6 +353,8 @@ export default function App() {
 
   /** ワークスペース（フォルダ）。中の文書（import Leanings を含む .lean）をすべて1つの文書として見せる */
   const [workspace, setWorkspace] = useState('')
+  /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
+  const [needLean, setNeedLean] = useState(false)
 
   /** ワークスペースを開く（開き直す）。書きかけは先に保存する */
   const openWorkspace = useCallback(
@@ -372,9 +374,20 @@ export default function App() {
       setProblems([])
       setExtraErrors({})
       setCycles([])
+      setNeedLean(false)
       const t0 = performance.now()
-      setStatus(T.app.checking)
       try {
+        // ワークスペースを今の Leanings のライブラリに向け、Lean を用意する（初回は取ってくるので数分。ADR 0066）
+        await invoke('fix_workspace', { dir })
+        setStatus(T.app.preparingLean)
+        try {
+          await invoke('prepare_lean', { dir })
+        } catch (e) {
+          if (e !== 'NO_ELAN') throw e
+          setNeedLean(true)
+          return setStatus(T.app.noLean)
+        }
+        setStatus(T.app.checking)
         const list: string[] = await invoke('list_docs', { dir })
         lakeRoot.current = (await invoke<string | null>('doc_root', { path: list[0] ?? `${dir}/Main.lean` })) ?? dir
         if (!list.length) {
@@ -432,8 +445,11 @@ export default function App() {
     if (!editor || started.current) return
     started.current = true
     ;(async () => {
-      const def: string = await invoke('default_doc_path')
-      await openWorkspace(recall('workspace') ?? def.slice(0, def.lastIndexOf('/')))
+      // 前に開いていたワークスペース。なければ、開発中はリポジトリの文書のフォルダ（.app では選んでもらう。ADR 0066）
+      const def: string | null = await invoke('default_doc_path')
+      const ws = recall('workspace') ?? (def ? def.slice(0, def.lastIndexOf('/')) : null)
+      if (ws) await openWorkspace(ws)
+      else setStatus(T.app.chooseOrCreate)
     })()
   }, [editor, openWorkspace])
 
@@ -453,6 +469,18 @@ export default function App() {
       return setStatus(T.common.error(String(e)))
     }
     await openWorkspace(dir)
+  }
+
+  /** Lean（elan）を入れて、ワークスペースを開き直す（ADR 0066）。ネットから取ってくるので先に確かめる */
+  const installLean = async () => {
+    if (!(await ask(T.app.installLeanAsk, { title: T.app.installLean }))) return
+    setStatus(T.app.installingLean)
+    try {
+      await invoke('install_elan')
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    if (workspace) await openWorkspace(workspace)
   }
 
   const cur = editor ? currentOcc(editor) : null
@@ -967,6 +995,21 @@ export default function App() {
               <span className="sep">›</span>
               <span className="here">{short(label(store.focus), 24)}</span>
             </nav>
+          )}
+          {(!workspace || needLean) && (
+            <div className="empty-state">
+              <p>{needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
+              <div className="settings-actions">
+                {needLean ? (
+                  <button onClick={() => void installLean()}>{T.app.installLean}</button>
+                ) : (
+                  <>
+                    <button onClick={() => void newWorkspace()}>{T.cmd.newWorkspace}</button>
+                    <button onClick={() => void chooseWorkspace()}>{T.cmd.openWorkspace}</button>
+                  </>
+                )}
+              </div>
+            </div>
           )}
           <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`}>
             <EditorContent editor={editor} className="editor" />

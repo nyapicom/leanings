@@ -4,11 +4,15 @@ use crate::i18n::{is_en, tr};
 use std::path::Path;
 use std::process::Command;
 
-/// 試作用の既定の文書（リポジトリの lean/Docs/Guide.lean。そのフォルダをワークスペースとして開く）
+/// 開発中の既定の文書（リポジトリの lean/Docs/Guide.lean。そのフォルダをワークスペースとして開く）。
+/// 配布した .app にはない（ADR 0066）
 #[tauri::command]
-pub fn default_doc_path() -> String {
+pub fn default_doc_path() -> Option<String> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/Guide.lean");
-    p.canonicalize().unwrap_or(p).to_string_lossy().into_owned()
+    Some(p.canonicalize().unwrap_or(p).to_string_lossy().into_owned())
 }
 
 /// ワークスペース（フォルダ）の中の Leanings の文書（`import Leanings` を含む .lean ファイル）。
@@ -56,15 +60,15 @@ const WELCOME_EN: &str = include_str!("../samples/Welcome.en.lean");
 /// 文書を置くフォルダ（Lake のライブラリ）。Leanings のリポジトリの `Docs` と名前が重なると import できないので別の名前
 const NOTES: &str = "Notes";
 
-/// TOML の文字列
-fn toml_str(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
-
 /// 新しいワークスペース（ADR 0065）：Leanings を使う Lake プロジェクトを作り、説明の文書を1つ入れる。
 /// フォルダがあれば空のときだけ使う
 #[tauri::command]
-pub fn create_workspace(dir: String) -> Result<(), String> {
+pub fn create_workspace(app: tauri::AppHandle, dir: String) -> Result<(), String> {
+    create_workspace_with(&crate::library::library_dir(&app)?, &dir)
+}
+
+/// lib の Leanings を使う新しいワークスペースを dir に作る
+pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String> {
     let d = Path::new(&dir);
     if d.exists() {
         let busy = std::fs::read_dir(d)
@@ -75,14 +79,12 @@ pub fn create_workspace(dir: String) -> Result<(), String> {
             return Err(tr(&format!("フォルダが空でない：{dir}"), &format!("The folder is not empty: {dir}")));
         }
     }
-    // Leanings のライブラリ（今はこのリポジトリの lean/。配布するときは git の require にする）
-    let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let lib = lib.canonicalize().map_err(|e| e.to_string())?;
+    // Leanings のライブラリ（開発中はリポジトリの lean/、.app では同梱のものを写した場所。開くたびに書き直す。ADR 0066）
     let toolchain = std::fs::read_to_string(lib.join("lean-toolchain")).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(d.join(NOTES)).map_err(|e| e.to_string())?;
     let lakefile = format!(
         "name = \"workspace\"\ndefaultTargets = [\"{NOTES}\"]\n\n[[require]]\nname = \"leanings\"\npath = {}\n\n# 文書（エディタが読み書きする Lean ファイル）\n[[lean_lib]]\nname = \"{NOTES}\"\nglobs = [\"{NOTES}.+\"]\n# 消した文の名前を使うと、変数にせず「ない」と報告させる\nleanOptions = {{ autoImplicit = false }}\n",
-        toml_str(&lib.to_string_lossy())
+        crate::library::toml_str(&lib.to_string_lossy())
     );
     let write = |p: std::path::PathBuf, s: &str| std::fs::write(p, s).map_err(|e| e.to_string());
     write(d.join("lean-toolchain"), &toolchain)?;
@@ -168,10 +170,11 @@ mod workspace_tests {
         let d = std::env::temp_dir().join(format!("leanings-ws-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let dir = d.to_string_lossy().into_owned();
-        create_workspace(dir.clone()).unwrap();
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean").canonicalize().unwrap();
+        create_workspace_with(&lib, &dir).unwrap();
         assert!(d.join("lakefile.toml").is_file() && d.join("lean-toolchain").is_file());
         assert_eq!(list_docs(dir.clone()).unwrap(), vec![d.join("Notes/Welcome.lean").to_string_lossy().into_owned()]);
-        assert!(create_workspace(dir.clone()).is_err(), "空でないフォルダには作らない");
+        assert!(create_workspace_with(&lib, &dir).is_err(), "空でないフォルダには作らない");
         assert_eq!(new_doc_path(dir), d.join("Notes/Main.lean").to_string_lossy().into_owned());
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();

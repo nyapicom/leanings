@@ -40,6 +40,12 @@ export const ja = {
   app: {
     starting: '起動中…',
     checking: '確かめ中…',
+    preparingLean: 'Lean を用意している（初めての版は取ってくるので数分かかる）…',
+    noLean: 'Lean（elan）が入っていない。入れると、このワークスペースを開ける',
+    installLean: 'Lean を入れる',
+    installLeanAsk: 'Lean の版を管理する elan を、公式のスクリプト（github.com/leanprover/elan）で ~/.elan に入れる。Lean 本体は初めて使うときに取ってくる（数百 MB）。入れる？',
+    installingLean: 'Lean（elan）を入れている…',
+    chooseOrCreate: 'ワークスペースを開いていない。新しく作るか、フォルダを開く',
     emptyWorkspace: 'このフォルダにはまだ文がない。書き始めると保存する',
     chooseWorkspace: 'ワークスペース（フォルダ）を選ぶ',
     newWorkspace: '新しいワークスペースの場所と名前',
