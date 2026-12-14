@@ -1227,9 +1227,10 @@ const PanelIcon = () => (
   </svg>
 )
 
+// 8 枚の歯の対称な歯車（計算で作った点）
 const GearIcon = () => (
-  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-    <circle cx="8" cy="8" r="2.1" />
-    <path d="M6.9 1.6h2.2l.35 1.75 1.2.7 1.7-.57 1.1 1.9-1.35 1.18v1.38l1.35 1.18-1.1 1.9-1.7-.57-1.2.7-.35 1.75H6.9l-.35-1.75-1.2-.7-1.7.57-1.1-1.9 1.35-1.18V7.31L2.55 6.13l1.1-1.9 1.7.57 1.2-.7z" strokeLinejoin="round" />
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
+    <path d="M10.79 4.70 L11.02 2.45 L12.98 2.45 L13.21 4.70 L16.30 5.98 L18.06 4.56 L19.44 5.94 L18.02 7.70 L19.30 10.79 L21.55 11.02 L21.55 12.98 L19.30 13.21 L18.02 16.30 L19.44 18.06 L18.06 19.44 L16.30 18.02 L13.21 19.30 L12.98 21.55 L11.02 21.55 L10.79 19.30 L7.70 18.02 L5.94 19.44 L4.56 18.06 L5.98 16.30 L4.70 13.21 L2.45 12.98 L2.45 11.02 L4.70 10.79 L5.98 7.70 L4.56 5.94 L5.94 4.56 L7.70 5.98Z" />
+    <circle cx="12" cy="12" r="3" />
   </svg>
 )
