@@ -19,7 +19,7 @@ const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
   const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
-  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true })
+  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true, basis: ['s_d', 's_e'] })
   assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
   // 証明が使った前提（書いていない組）もたどる。循環しても止まる
   const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
@@ -100,4 +100,15 @@ test('典型性の仮定（¬ 例外 X t）は根拠のない前提と分けて�
   }
   const f = foundation(t, 's_t', new Map(), new Set(), () => [['s_a', 's_n']])
   assert.deepEqual([f.assumed, f.normal, f.typical], [['s_a'], ['s_n'], ['s_a']])
+})
+
+test('結論の前に出す前提と、論証の途中の文（ADR 0080）', async () => {
+  const { argumentSteps, foundation } = await import('./foundation.ts')
+  const { emptySentence } = await import('./model.ts')
+  const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
+  // C ⇐ M, d ／ M ⇐ a, b。a は定理
+  const o = { header: '', rawAfter: {}, sentences: [s('C', { froms: [['M', 'd']] }), s('M', { froms: [['a', 'b']] }), s('a'), s('b'), s('d'), s('R', { items: [{ kind: '•' as const, id: 'C' }] })] }
+  const f = foundation(o, 'C', new Map(), new Set(['a']), () => [])
+  assert.deepEqual(f.basis, ['d', 'b'])
+  assert.deepEqual([...argumentSteps(o)], ['M'])
 })

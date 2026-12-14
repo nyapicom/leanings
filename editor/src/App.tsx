@@ -49,6 +49,7 @@ import {
 } from './editor/index.ts'
 import type { Placement } from './ops.ts'
 import { ranker, recordPick, setPickWorkspace } from './rank.ts'
+import { argumentSteps } from './foundation.ts'
 
 const DEBOUNCE_MS = 400
 
@@ -634,8 +635,10 @@ export default function App() {
   /** ⌘P で探す文（本文のある文。説明は祖先） */
   const sentenceItems = (): PaletteItem[] => {
     const rank = ranker(o, label)
+    // 論証の途中の文は探す対象から外す（結論から開いて読む。ADR 0080）
+    const steps = argumentSteps(o)
     return o.sentences
-      .filter((s) => s.text.trim())
+      .filter((s) => s.text.trim() && !steps.has(s.id))
       .map((s) => {
         const up = store.ancestry(s.id) ?? []
         const t = label(s.id)

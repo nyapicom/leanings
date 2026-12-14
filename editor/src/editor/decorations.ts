@@ -6,7 +6,9 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
 import { provedEquiv } from '../layout.ts'
-import { isUnusedPremise } from '../model.ts'
+import { displayText, isUnusedPremise } from '../model.ts'
+import { foundation } from '../foundation.ts'
+import { get } from '../ops.ts'
 import { pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
@@ -165,6 +167,83 @@ export const Proved = Extension.create({
               // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
               if (n.attrs.rel === '-' && n.attrs.parent && est.has(n.attrs.parent)) cls.push('refutes-theorem')
               if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
+              return true
+            })
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})
+
+/**
+ * 結論の前の前提（ADR 0080）：前提の組を持つ文の最初の出現の直前に、たどった先の確立していない土台（定理でない葉）を出す。
+ * 文書の中でそれより前に出た文は出さない（読み手はもう読んだ）。押すとその文へ移る。表示の層だけ
+ */
+let basisCache: { o: unknown; st: unknown; derived: unknown; map: Map<string, string[]> } | null = null
+function basisMap(st: ProvedState | undefined): Map<string, string[]> {
+  const o = store.outline
+  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.derived === store.derived) return basisCache.map
+  const est = new Set(st?.established ?? [])
+  const done = st?.done ?? []
+  const used = new Map(Object.entries(st?.used ?? {}))
+  const doneGroups = (x: string) => done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
+  const map = new Map<string, string[]>()
+  for (const s of o.sentences)
+    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
+      const b = foundation(o, s.id, store.derived, est, doneGroups, used).basis
+      if (b.length) map.set(s.id, b)
+    }
+  basisCache = { o, st, derived: store.derived, map }
+  return map
+}
+
+export const Basis = Extension.create({
+  name: 'basis',
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    return [
+      new Plugin({
+        key: new PluginKey('basis'),
+        props: {
+          decorations(state) {
+            const map = basisMap(provedKey.getState(state))
+            if (!map.size) return DecorationSet.empty
+            const o = store.outline
+            const label = (x: string) => get(o, x)?.text ?? x
+            const seen = new Set<string>()
+            const decos: Decoration[] = []
+            state.doc.descendants((n, pos) => {
+              if (n.type.name !== 'listItem') return true
+              const id = n.attrs.id as string | null
+              if (!id) return true
+              const first = !seen.has(id)
+              seen.add(id)
+              const b = first ? (map.get(id) ?? []).filter((x) => !seen.has(x)) : []
+              if (!b.length) return true
+              b.forEach((x) => seen.add(x))
+              const box = document.createElement('div')
+              box.className = 'basis'
+              box.contentEditable = 'false'
+              const head = document.createElement('div')
+              head.className = 'basis-head'
+              head.textContent = T.editor.basis
+              box.append(head)
+              for (const x of b) {
+                const row = document.createElement('div')
+                row.className = 'basis-item'
+                row.textContent = displayText(get(o, x)?.text ?? '', label) || T.common.empty
+                row.title = T.editor.basisJump
+                row.onmousedown = (e) => {
+                  e.preventDefault()
+                  pullTexts(editor)
+                  store.jump({ id: x, end: true })
+                  editor.view.focus()
+                }
+                box.append(row)
+              }
+              decos.push(Decoration.widget(pos, box, { side: -1, ignoreSelection: true, key: `basis|${n.attrs.key}|${b.join(' ')}` }))
               return true
             })
             return DecorationSet.create(state.doc, decos)

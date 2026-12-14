@@ -364,6 +364,8 @@ export const en: typeof ja = {
       `“${p}” ${sym} “${c}”: “${c}” is derived from “${p}”, so it makes no sense as ${example ? 'an example' : 'a support'}`,
   },
   editor: {
+    basis: 'Given',
+    basisJump: 'Go to this sentence (shown in the argument)',
     lockedRange: (name: string) => `In the range of running “${name}”; cannot be edited`,
     fold: 'Fold (⌘↑)',
     openHere: 'Open here (⌘↓)',

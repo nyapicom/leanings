@@ -8,7 +8,7 @@
 // - decorations.ts：行に重ねる印（開く・畳む、エラー、証明の状態）。suggest.ts：`[[` の候補
 import StarterKit from '@tiptap/starter-kit'
 import { Doc, LeanLink, SentenceItem } from './schema.ts'
-import { FoldMarks, Highlight, Proved, Running, Status } from './decorations.ts'
+import { Basis, FoldMarks, Highlight, Proved, Running, Status } from './decorations.ts'
 import { SentenceKeys } from './keys.ts'
 import { LinkSuggest } from './suggest.ts'
 import { Search } from '../search.ts'
@@ -49,6 +49,7 @@ export const extensions = [
   Running,
   Highlight,
   FoldMarks,
+  Basis,
   SentenceKeys,
   Search,
 ]

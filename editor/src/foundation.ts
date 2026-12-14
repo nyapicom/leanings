@@ -34,6 +34,8 @@ export interface Foundation {
   normal: string[]
   /** たどった文のどこかに組が複数ある（どれか1つの組が成り立てばよいので、すべてが要るとは限らない） */
   alternatives: boolean
+  /** 根拠のない前提すべて（normal・assumed・unformal）をたどった順に。結論の前に出す前提（ADR 0080） */
+  basis: string[]
 }
 
 /**
@@ -49,7 +51,7 @@ export function foundation(
   used: Used = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
-  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false }
+  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false, basis: [] }
   if (out.established) return out
   const seen = new Set([id])
   const queue = [id]
@@ -66,7 +68,10 @@ export function foundation(
     const real = groups.filter((g) => g.length)
     if (!real.length) {
       // 前提のない文：根拠のない前提（調べる文そのものは除く）
-      if (cur !== id) (normalityOf(s).length ? out.normal : s.formal?.trim() ? out.assumed : out.unformal).push(cur)
+      if (cur !== id) {
+        ;(normalityOf(s).length ? out.normal : s.formal?.trim() ? out.assumed : out.unformal).push(cur)
+        out.basis.push(cur)
+      }
       continue
     }
     if (real.length > 1) out.alternatives = true
@@ -124,4 +129,18 @@ export function dependents(o: Outline, id: string, derived: Derived, used: Used 
   const shaken = [...groupsOf].filter(([x, gs]) => !down.has(x) && gs.some((g) => g.some((p) => down.has(p)))).map(([x]) => x)
   const lessSupport = o.sentences.filter((s) => !down.has(s.id) && s.items.some((i) => i.kind === '+' && down.has(i.id))).map((s) => s.id)
   return { fallen, shaken, lessSupport }
+}
+
+/**
+ * 論証の途中の文（ADR 0080）：自分の前提の組を持ち、ほかの文の前提としてだけ使われている文（その他・例などの子でも根でもない）。
+ * 結論から論証の木を開いたときに読むもので、文を探す対象から外す
+ */
+export function argumentSteps(o: Outline): Set<string> {
+  const asPremise = new Set<string>()
+  const elsewhere = new Set<string>()
+  for (const s of o.sentences) {
+    for (const g of s.froms) for (const p of g) asPremise.add(p)
+    for (const i of s.items) elsewhere.add(i.id)
+  }
+  return new Set(o.sentences.filter((s) => s.froms.some((g) => g.length) && asPremise.has(s.id) && !elsewhere.has(s.id)).map((s) => s.id))
 }

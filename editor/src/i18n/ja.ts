@@ -362,6 +362,8 @@ export const ja = {
       `「${p}」${sym}「${c}」：「${c}」は「${p}」から導かれるので、${example ? '例示' : '裏付け'}としてはおかしい`,
   },
   editor: {
+    basis: '前提',
+    basisJump: 'この文へ移る（論証の中で出す）',
     lockedRange: (name: string) => `「${name}」の実行中の範囲なので書き換えられない`,
     fold: '畳む（⌘↑）',
     openHere: 'ここで開く（⌘↓）',
