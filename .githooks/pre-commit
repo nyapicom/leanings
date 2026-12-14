@@ -1,0 +1,3 @@
+#!/bin/sh
+# 文書の大きさの点検（ADR 0068）。警告だけで、コミットは止めない
+scripts/doc-sizes.sh || true
