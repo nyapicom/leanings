@@ -234,3 +234,31 @@ test('例外の述語：自分の例外で形式化した文は典型的、別�
   assert.deepEqual(normalityOf({ ...e('s_n'), formal: 'b t ∧ ¬ 例外 s_a t' }), ['s_a'])
   assert.deepEqual(normalityOf({ ...e('s_p'), formal: '∀ x, p x → 例外 s_a x' }), [])
 })
+
+test('書き手が宣言した関係：読み込み、頭に書き戻す（ADR 0077）', () => {
+  const src = `import Leanings
+
+sentence ⟨stage⟩ "段階" "→" order
+
+sentence s_p "人生" ⟨stage⟩ s_1 • s_x
+sentence s_1 "子ども"
+sentence s_x "x"
+`
+  const r = rangeIn(src)
+  const d: DocJson = {
+    sentences: [
+      sj('s_p', '人生', { items: [{ kind: '⟨stage⟩', id: 's_1' }, { kind: '•', id: 's_x' }] }, r('sentence s_p')),
+      sj('s_1', '子ども', {}, r('sentence s_1')),
+      sj('s_x', 'x', {}, r('sentence s_x')),
+    ],
+    arrows: [],
+    problems: [],
+    extra: [],
+    relations: [{ name: 'stage', label: '段階', symbol: '→', style: 'order', range: r('sentence ⟨stage⟩') }],
+  }
+  const o = outlineFromLean(src, d)
+  assert.equal(o.header.trim(), 'import Leanings')
+  assert.deepEqual(o.relations, [{ name: 'stage', label: '段階', symbol: '→', style: 'order' }])
+  assert.deepEqual(o.sentences[0].items[0], { kind: '⟨stage⟩', id: 's_1' })
+  assert.equal(outlineToLean(o), src)
+})

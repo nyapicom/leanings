@@ -2,6 +2,7 @@
 import { ListItem } from '@tiptap/extension-list'
 import { Node, mergeAttributes } from '@tiptap/core'
 import type { Rel } from '../layout.ts'
+import { isRelationKind } from '../model.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
 export const Doc = Node.create({ name: 'doc', topNode: true, content: 'bulletList' })
@@ -46,6 +47,10 @@ export const SentenceItem = ListItem.extend({
       formal: dataAttr('formal', false),
       /** 限定（∖）の子を持つ：例外なくではなく典型的に言える（ADR 0049） */
       typical: dataAttr('typical', false),
+      /** 書き手が宣言した関係の子：記号・描き方（tree・order・aside）・列の中の番号（ADR 0077） */
+      symbol: dataAttr('symbol'),
+      relStyle: dataAttr('rel-style'),
+      step: dataAttr('step'),
     }
   },
   // 構造の操作は SentenceKeys が受け持つ
@@ -87,5 +92,6 @@ export function relOf(attrs: Record<string, unknown>): Rel {
   const r = attrs.rel as string
   if (r === 'premise') return { kind: 'premise', group: Number(attrs.group ?? 0) }
   if (r === '∋' || r === '+' || r === '-' || r === '∖' || r === '•' || r === '⇔') return { kind: r }
+  if (isRelationKind(r)) return { kind: r }
   return { kind: 'root' }
 }

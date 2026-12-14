@@ -4,10 +4,44 @@
 
 /** 前提以外の子の種類：∋ 例示、+ 裏付け、- 反証、∖ 限定（ADR 0049）、• その他 */
 import { T } from './i18n/index.ts'
-export type ItemKind = '∋' | '+' | '-' | '∖' | '•'
-export const itemKinds: ItemKind[] = ['∋', '+', '-', '∖', '•']
+export type BuiltinKind = '∋' | '+' | '-' | '∖' | '•'
+/** 子の種類。`⟨名前⟩` は書き手が宣言した関係（ADR 0077） */
+export type ItemKind = BuiltinKind | `⟨${string}⟩`
+export const itemKinds: BuiltinKind[] = ['∋', '+', '-', '∖', '•']
 /** 子の種類の呼び方（ADR 0006・0007） */
-export const itemKindNames: Record<ItemKind, string> = T.rel
+export const itemKindNames: Record<BuiltinKind, string> = T.rel
+
+/** 書き手が宣言した関係の描き方：ふつうの子・書いた順の列（タイムライン）・親に添える小さな子（ADR 0077） */
+export type RelationStyle = 'tree' | 'order' | 'aside'
+export const relationStyles: RelationStyle[] = ['tree', 'order', 'aside']
+
+/** 書き手が宣言した関係（`sentence ⟨name⟩ "label" "symbol" style`。ADR 0077） */
+export interface Relation {
+  name: string
+  label: string
+  symbol: string
+  style: RelationStyle
+}
+
+export const relationKind = (name: string): ItemKind => `⟨${name}⟩`
+export const isRelationKind = (k: string): k is `⟨${string}⟩` => /^⟨.+⟩$/.test(k)
+
+/** 子の種類の宣言（書き手が宣言した関係でなければ undefined） */
+export function relationOf(o: { relations?: Relation[] }, kind: string): Relation | undefined {
+  return isRelationKind(kind) ? o.relations?.find((r) => relationKind(r.name) === kind) : undefined
+}
+
+/** 子の種類の記号と呼び方 */
+export function kindLabel(o: { relations?: Relation[] }, kind: ItemKind): { symbol: string; name: string } {
+  const r = relationOf(o, kind)
+  if (r) return { symbol: r.symbol, name: r.label }
+  if (isRelationKind(kind)) return { symbol: kind, name: kind.slice(1, -1) }
+  return { symbol: kind, name: itemKindNames[kind] }
+}
+
+export function relationCommand(r: Relation): string {
+  return `sentence ⟨${r.name}⟩ ${leanString(r.label)} ${leanString(r.symbol)} ${r.style}`
+}
 
 export interface Item {
   kind: ItemKind
@@ -49,6 +83,8 @@ export interface DocJson {
   problems: string[]
   /** 形式化と証明のコマンド（エディタが作り直す） */
   extra: ExtraJson[]
+  /** 書き手が宣言した関係（エディタが作り直す。ADR 0077） */
+  relations?: (Relation & { range: SentenceJson['range'] })[]
 }
 
 /** 文 */
@@ -82,6 +118,8 @@ export interface Outline {
    */
   files?: FileInfo[]
   home?: Record<string, string>
+  /** 書き手が宣言した関係（ワークスペースで1つ。最初のファイルの頭に書く。ADR 0077） */
+  relations?: Relation[]
 }
 
 /** ワークスペースの1ファイル：パスと、文より前の Lean のコード（import など） */
@@ -173,6 +211,7 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
   const cmds = [
     ...doc.sentences.map((s) => ({ id: s.id, sentence: true, range: s.range })),
     ...(doc.extra ?? []).map((e) => ({ id: e.id, sentence: false, range: e.range })),
+    ...(doc.relations ?? []).map((r) => ({ id: '', sentence: false, range: r.range })),
   ].sort((a, b) => at(a.range.start) - at(b.range.start))
   let header = cmds.length ? source.slice(0, at(cmds[0].range.start)) : source
   const rawAfter: Record<string, string> = {}
@@ -195,7 +234,7 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
         claimed: s.claimed,
         froms: s.froms,
         items: (s.items ?? [])
-          .filter((i) => (itemKinds as string[]).includes(i.kind))
+          .filter((i) => (itemKinds as string[]).includes(i.kind) || isRelationKind(i.kind))
           .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
         formal: s.formal == null ? null : dedent(s.formal),
         proofs: Object.fromEntries((s.proofs ?? []).filter((p) => !p.derived).map((p) => [proofKey(p.premises), dedent(p.text)])),
@@ -205,7 +244,10 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
         })(),
       }),
     )
-  return { header, sentences, rawAfter }
+  const relations = new Map<string, Relation>()
+  for (const r of doc.relations ?? [])
+    relations.set(r.name, { name: r.name, label: r.label, symbol: r.symbol, style: (relationStyles as string[]).includes(r.style) ? (r.style as RelationStyle) : 'tree' })
+  return relations.size ? { header, sentences, rawAfter, relations: [...relations.values()] } : { header, sentences, rawAfter }
 }
 
 export function leanString(s: string): string {
@@ -225,6 +267,7 @@ export function outlineToLean(o: Outline): string {
   const out: string[] = []
   const header = o.header.trim() || 'import Leanings'
   out.push(header, '')
+  if (o.relations?.length) out.push(...o.relations.map(relationCommand), '')
   // 形式化は文より前に（文の定数になる）。証明は文より後に（前提と結論の定数が要る）。
   // 形式化は依存の順に並べる（書いた順や文の並びによらない。ADR 0017）
   const head = formalOrder(o.sentences)

@@ -3,7 +3,7 @@
 import type { Editor, JSONContent } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { isTypical, parsePieces, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
+import { isTypical, parsePieces, relationOf, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
 import type { Occ, Rel } from '../layout.ts'
 import { get, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
@@ -92,8 +92,9 @@ export function foldedLabel(f: { premise: number; plus: number }): string {
   return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : ''].filter(Boolean).join(' ')
 }
 
-function occToJSON(o: Outline, occ: Occ): JSONContent {
+function occToJSON(o: Outline, occ: Occ, step?: number): JSONContent {
   const s = get(o, occ.id)!
+  const decl = relationOf(o, occ.rel.kind)
   return {
     type: 'listItem',
     attrs: {
@@ -113,12 +114,26 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
       typical: isTypical(s),
+      symbol: decl?.symbol ?? null,
+      relStyle: decl?.style ?? null,
+      step: step ?? null,
     },
     content: [
       { type: 'paragraph', content: s.text ? inlineFromText(o, s.text) : [] },
-      ...(occ.children.length ? [{ type: 'bulletList', content: occ.children.map((c) => occToJSON(o, c)) }] : []),
+      ...(occ.children.length ? [{ type: 'bulletList', content: childrenToJSON(o, occ.children) }] : []),
     ],
   }
+}
+
+/** 子の並び。書いた順の列（order）の関係の子には、列の中の番号を振る（ADR 0077） */
+function childrenToJSON(o: Outline, children: Occ[]): JSONContent[] {
+  const steps = new Map<string, number>()
+  return children.map((c) => {
+    if (relationOf(o, c.rel.kind)?.style !== 'order') return occToJSON(o, c)
+    const n = (steps.get(c.rel.kind) ?? 0) + 1
+    steps.set(c.rel.kind, n)
+    return occToJSON(o, c, n)
+  })
 }
 
 /** 今のカーソルの場所（描き直した後に戻すため） */

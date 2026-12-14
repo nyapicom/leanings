@@ -62,6 +62,14 @@ main { flex: 1; display: flex; min-height: 0; }
   position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
 .editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
+/* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order は番号と縦の線でタイムラインのように、aside は小さく添える */
+.editor li[data-symbol] { list-style: none; }
+.editor li[data-symbol]::before { content: attr(data-symbol); position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
+.editor li[data-rel-style="order"]::before { content: attr(data-step); top: 0.3em; left: -21px; width: 16px; height: 16px; line-height: 16px; font-size: 10px; border-radius: 50%; color: var(--bg); background: var(--follows); }
+.editor li[data-rel-style="order"]::after { content: ""; position: absolute; left: -13.75px; top: calc(0.3em + 16px); bottom: calc(-0.3em - 2px); border-left: 1.5px solid var(--follows); opacity: 0.5; }
+.editor li[data-rel-style="order"]:not(:has(+ li[data-rel-style="order"]))::after { display: none; }
+.editor li[data-rel-style="aside"] > p { font-size: 0.82em; color: var(--muted); }
+.editor li[data-rel-style="aside"]::before { font-size: 0.82em; color: var(--muted); }
 .editor li[data-rel="premise"]::before { content: "∵"; }
 .editor li[data-rel="+"]::before { content: "+"; }
 /* ∋ は親から出る向き（橙）。支える向き（∵ +）は青 */
@@ -221,6 +229,9 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .ai-add { display: flex; gap: 8px; align-items: center; }
 .ai-add input { flex: 2; min-width: 0; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .ai-add input.ai-add-name { flex: 1; }
+.ai-add input.rel-symbol { flex: 0 0 3em; text-align: center; }
+.rel-row + .rel-row { margin-top: 6px; }
+.rel-name { color: var(--muted); font-size: 12px; }
 .editor-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* ズームしている場所（ADR 0038） */
 .crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; padding: 10px 48px 0 24px; font-size: 13px; color: var(--muted); }

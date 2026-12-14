@@ -5,14 +5,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
 import { targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
+import { relationStyles, type Relation, type RelationStyle } from './model.ts'
 
-export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace'
+export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
 
 const sections: { id: SettingsSection; title: string }[] = [
   { id: 'general', title: T.settings.general },
   { id: 'ai', title: T.settings.ai },
   { id: 'commands', title: T.settings.commands },
   { id: 'workspace', title: T.settings.workspace },
+  { id: 'relations', title: T.settings.relations },
 ]
 
 export function Settings(props: {
@@ -22,6 +24,7 @@ export function Settings(props: {
   ai: AiSectionProps
   workspace: WorkspaceSectionProps
   commands: CommandsSectionProps
+  relations: RelationsSectionProps
 }) {
   const nav = useRef<HTMLDivElement>(null)
   // 開いたら左の節に置く（↑↓ で節を選び、Tab で中へ）
@@ -38,6 +41,7 @@ export function Settings(props: {
   if (props.section === 'general') body = <GeneralSection />
   else if (props.section === 'ai') body = <AiSection {...props.ai} />
   else if (props.section === 'commands') body = <CommandsSection {...props.commands} />
+  else if (props.section === 'relations') body = <RelationsSection {...props.relations} />
   else body = <WorkspaceSection {...props.workspace} />
 
   return (
@@ -391,6 +395,71 @@ function CommandsSection(props: CommandsSectionProps) {
             {T.settings.newCommand}
           </button>
         </div>
+      </section>
+    </div>
+  )
+}
+
+// ---- 書き手が宣言した関係（ADR 0077） ----
+
+export interface RelationsSectionProps {
+  relations: Relation[]
+  onChange: (rs: Relation[]) => void
+}
+
+function RelationsSection(props: RelationsSectionProps) {
+  const { relations: rs, onChange } = props
+  const [name, setName] = useState('')
+  const [label, setLabel] = useState('')
+  const [symbol, setSymbol] = useState('')
+  const [style, setStyle] = useState<RelationStyle>('tree')
+  const okName = /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !rs.some((r) => r.name === name)
+  const add = () => {
+    if (!okName || !label.trim() || !symbol.trim()) return
+    onChange([...rs, { name, label: label.trim(), symbol: symbol.trim(), style }])
+    setName('')
+    setLabel('')
+    setSymbol('')
+  }
+  const set = (i: number, r: Partial<Relation>) => onChange(rs.map((x, j) => (j === i ? { ...x, ...r } : x)))
+  const styleSelect = (v: RelationStyle, f: (s: RelationStyle) => void) => (
+    <select value={v} onChange={(e) => f(e.target.value as RelationStyle)}>
+      {relationStyles.map((s) => (
+        <option key={s} value={s}>
+          {T.settings.relStyles[s]}
+        </option>
+      ))}
+    </select>
+  )
+  return (
+    <div className="settings-pane">
+      <section className="settings-group">
+        <h3>{T.settings.relHead}</h3>
+        <div className="settings-note">{T.settings.relNote}</div>
+        {!rs.length && <div className="muted">{T.settings.relNone}</div>}
+        {rs.map((r, i) => (
+          <div key={r.name} className="ai-add rel-row">
+            <input className="rel-symbol" value={r.symbol} title={T.settings.relSymbol} onChange={(e) => e.target.value.trim() && set(i, { symbol: e.target.value.trim() })} />
+            <input value={r.label} title={T.settings.relLabel} onChange={(e) => e.target.value.trim() && set(i, { label: e.target.value })} />
+            <code className="rel-name">{r.name}</code>
+            {styleSelect(r.style, (s) => set(i, { style: s }))}
+            <button className="link" onClick={() => onChange(rs.filter((_, j) => j !== i))}>
+              {T.settings.remove}
+            </button>
+          </div>
+        ))}
+      </section>
+      <section className="settings-group">
+        <div className="ai-add">
+          <input className="rel-symbol" placeholder={T.settings.relSymbol} value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+          <input placeholder={T.settings.relLabel} value={label} onChange={(e) => setLabel(e.target.value)} />
+          <input placeholder={T.settings.relName} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          {styleSelect(style, setStyle)}
+          <button onClick={add} disabled={!okName || !label.trim() || !symbol.trim()}>
+            {T.settings.add}
+          </button>
+        </div>
+        {name && !okName && <div className="settings-note">{T.settings.relBadName}</div>}
       </section>
     </div>
   )

@@ -288,3 +288,11 @@ test('限定（ADR 0049）：`∖` と `\\` を読む', () => {
     ],
   })
 })
+
+test('案の関係に、宣言した関係の子（⟨名前⟩ ID）を書ける（ADR 0077）', () => {
+  assert.deepEqual(parseRelations('⇐ s_a ⟨stage⟩ s_1 ⟨stage⟩ s_2'), {
+    claimed: false,
+    froms: [['s_a']],
+    items: [{ kind: '⟨stage⟩', id: 's_1' }, { kind: '⟨stage⟩', id: 's_2' }],
+  })
+})

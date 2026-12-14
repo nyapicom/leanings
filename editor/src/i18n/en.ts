@@ -196,6 +196,15 @@ export const en: typeof ja = {
         ? 'This workspace uses Mathlib. Every document file imports the modules below (their dependencies are available too). Turning it off keeps what was fetched (.lake/packages).'
         : 'This workspace uses only the Lean standard library. With Mathlib, formalizations and proofs can use its mathematical definitions and theorems (downloads several GB).',
     removeModule: 'Remove',
+    relations: 'Relations',
+    relHead: 'Relations you declared',
+    relNote: 'Add child relations besides premises, supports and so on. Choose them in “Relation to parent” in the side panel. They are records only and do not take part in Lean inference. Styles: plain child, sequence (numbered in written order and drawn like a timeline), aside (drawn small, e.g. sources).',
+    relNone: 'None yet',
+    relName: 'Name (ASCII, written to the source)',
+    relLabel: 'Label',
+    relSymbol: 'Symbol',
+    relStyles: { tree: 'Plain child', order: 'Sequence (timeline)', aside: 'Aside' },
+    relBadName: 'The name must start with a letter and contain only letters, digits and _, and must be unique',
     wsHead: 'Workspace (folder to look for documents in)',
     wsNotOpen: '(not open)',
     wsDocs: (n: number) => `Files (.lean files containing import Leanings, shown together as one document): ${n}`,
@@ -392,6 +401,11 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\`. A sentence with exception (\`∖\`) children also holds only typically; never formalize it as holding without exception: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); if not, exclude the sentence's own exception predicate (\`∀ x, Bird x → ¬ abnormal% s_a x → Flies x\`, where s_a is the sentence's ID; \`abnormal% s_a x\` means “x is an exception to sentence s_a” and can be neither proved nor refuted). A proof that applies a typical sentence to an individual puts a sentence formalized as “t is not an exception to s_a” (\`¬ abnormal% s_a t\`) into the premise group (a typicality assumption the author takes on). An exception child can be formalized as \`∀ x, Penguin x → abnormal% s_a x\`. Do not force formalizations of rules of thumb, value judgments or vague sentences.
 - ${mathlib.length ? `The Lean 4 standard library is available, and from Mathlib the modules the document imports (${mathlib.map((m) => `\`${m}\``).join(', ')}) and their dependencies. Use Mathlib definitions for mathematical concepts. Definitions and theorems only in other modules are not available (if needed, tell the writer which module to add).` : 'Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available).'} Do not use \`sorry\` or \`axiom\`.
 - Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
+    relationsSpec: (lines: string) => `## Relations the author declared
+
+In this workspace the following relations can also be used for children. Write \`⟨<name>⟩ <ID>\` on the parent's side (e.g. \`sentence s_p "…" ⟨stage⟩ s_1 ⟨stage⟩ s_2\`). They are records only and do not take part in Lean inference. Use them only when they fit.
+${lines}`,
+    relationLine: (name: string, label: string, symbol: string, style: string) => `- \`⟨${name}⟩\`: ${label} (symbol ${symbol}, ${style})`,
     textSpec: `## Sentence text in Leanings
 
 - A document is a tree of sentences. Each sentence (row) is one line \`sentence <ID> "<text>" …\` followed by its relations: \`⊢\` (the writer claims it), \`⇐ <premise IDs …>\` (a premise group; groups are alternatives), \`∋ <ID>\` (example; the child satisfies the parent concept), \`+ <ID>\` (support; inductive, does not derive), \`- <ID>\` (counterexample; the child is a counterexample or a reason against the parent; does not derive), \`∖ <ID>\` (exception; the child is an exception, so the parent holds typically rather than without exception), \`• <ID>\` (other child). Relations are written on the parent.

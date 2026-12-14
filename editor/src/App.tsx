@@ -1055,6 +1055,10 @@ export default function App() {
             onAddModule: () => void addMathlibModule(),
             onRemoveModule: (m) => void setMathlibModules((mathlib ?? []).filter((x) => x !== m)),
           }}
+          relations={{
+            relations: o.relations ?? [],
+            onChange: (rs) => void store.commit({ ...store.outline, relations: rs }, { render: true }),
+          }}
           commands={{
             commands: aiCommands,
             workspace,

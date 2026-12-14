@@ -1,7 +1,7 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { coversGroup, establishedOf, isTypical, normalityOf, proofKey, sameGroup, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { coversGroup, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { dependents, foundation } from './foundation.ts'
@@ -10,7 +10,7 @@ import { provedGroups, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
-const relLabels: Record<'premise' | ItemKind, string> = T.panel.relLabels
+const relLabels: Record<'premise' | BuiltinKind, string> = T.panel.relLabels
 
 export function SentencePanel(props: {
   editor: Editor
@@ -144,7 +144,12 @@ export function SentencePanel(props: {
             >
               {(Object.keys(relLabels) as ('premise' | ItemKind)[]).map((k) => (
                 <option key={k} value={k}>
-                  {relLabels[k]}
+                  {relLabels[k as keyof typeof relLabels]}
+                </option>
+              ))}
+              {(o.relations ?? []).map((r) => (
+                <option key={r.name} value={relationKind(r.name)}>
+                  {`${r.symbol} ${r.label}`}
                 </option>
               ))}
             </select>

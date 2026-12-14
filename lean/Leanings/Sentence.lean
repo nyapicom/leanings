@@ -232,9 +232,11 @@ syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
   if let some m := err then logErrorAt stx[3] m
 
 syntax sentenceItem := (" ∋ " <|> " + " <|> " - " <|> " ∖ " <|> " \\ " <|> " • ") ident
+/-- 書き手が宣言した関係の子：`⟨stage⟩ s_1`（ADR 0077） -/
+syntax relationItem := " ⟨" ident "⟩ " ident
 
 syntax (name := sentenceCmd)
-  "sentence " ident str (" ⊢")? (" ⇐" (ppSpace ident)+)* (ppSpace sentenceItem)* : command
+  "sentence " ident str (" ⊢")? (" ⇐" (ppSpace ident)+)* (ppSpace (sentenceItem <|> relationItem))* : command
 
 @[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
   let id := stx[1]
@@ -244,8 +246,12 @@ syntax (name := sentenceCmd)
   let froms := stx[4].getArgs.map fun g => g[1].getArgs.map (·.getId)
   -- 子は [記号, 名前] の node
   let items := stx[5].getArgs.map fun it =>
-    let k := (firstAtom it[0]).getD ""
-    (if k == "\\" then "∖" else k, it[1].getId)
+    -- `(sentenceItem <|> relationItem)` は選んだほうの node に包まれる
+    let it := if it.getKind == `Leanings.relationItem || it.getKind == `Leanings.sentenceItem then it else it[0]
+    if it.getKind == `Leanings.relationItem then ("⟨" ++ it[1].getId.toString ++ "⟩", it[3].getId)
+    else
+      let k := (firstAtom it[0]).getD ""
+      (if k == "\\" then "∖" else k, it[1].getId)
   let idStx : Ident := ⟨id⟩
   let textStx : StrLit := ⟨stx[2]⟩
   -- 形式化（`sentence <ID> ≝ …`）が前にあれば、定数はもうある
@@ -255,5 +261,45 @@ syntax (name := sentenceCmd)
   modifyEnv fun env => sentenceExt.addEntry env {
     id := id.getId, text, claimed := isClaimed, froms, items
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
+/-! ## 書き手が宣言する関係（ADR 0077）
+
+```
+sentence ⟨stage⟩ "時系列・段階" "→" order
+sentence ⟨source⟩ "出典" "※" aside
+sentence s_p "人生の段階" ⟨stage⟩ s_1 ⟨stage⟩ s_2
+```
+
+- `sentence ⟨名前⟩ "呼び方" "記号" 描き方` で関係を宣言する。名前は ASCII の識別子。
+- 描き方：`tree`（ふつうの子）・`order`（子を書いた順の列にする。全順序。タイムラインのように描く）・
+  `aside`（親に添える小さな子。出典など）。
+- 関係は記録だけで、Lean の推論にはならない。宣言はワークスペースのどのファイルにあってもよい
+  （エディタがまとめて、最初のファイルの頭に書く）。同じ名前を何度宣言しても、最後のものを使う。
+-/
+
+/-- 書き手が宣言した関係 -/
+structure RelationEntry where
+  name   : Name
+  label  : String
+  symbol : String
+  style  : String
+  startPos : Nat
+  stopPos  : Nat
+  deriving Inhabited, Repr
+
+initialize relationExt : SimplePersistentEnvExtension RelationEntry (Array RelationEntry) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
+
+syntax (name := relationCmd) "sentence " "⟨" ident "⟩ " str ppSpace str ppSpace ident : command
+
+@[command_elab relationCmd] def elabRelation : CommandElab := fun stx => do
+  let some label := stx[4].isStrLit? | throwErrorAt stx[4] "呼び方は文字列で書く"
+  let some symbol := stx[5].isStrLit? | throwErrorAt stx[5] "記号は文字列で書く"
+  let style := stx[6].getId.toString
+  unless ["tree", "order", "aside"].contains style do
+    throwErrorAt stx[6] "描き方は tree・order・aside のどれか"
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  modifyEnv fun env => relationExt.addEntry env
+    { name := stx[2].getId, label, symbol, style, startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 end Leanings

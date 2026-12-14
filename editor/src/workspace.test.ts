@@ -120,3 +120,14 @@ test('例外 X は文を名前で指すので、X のファイルを import し�
   get(o, 'b1')!.formal = 'True ∧ ¬ 例外 a2 0'
   assert.deepEqual(fileOutlines(o, '/w').imports.get('/w/B.lean'), [])
 })
+
+test('宣言した関係はワークスペースで1つにまとめ、最初のファイルの頭にだけ書く（ADR 0077）', () => {
+  const rel = { name: 'stage', label: '段階', symbol: '→', style: 'order' as const }
+  const o = mergeOutlines([
+    { path: '/w/A.lean', outline: doc(s('a1')) },
+    { path: '/w/B.lean', outline: { ...doc(s('b1')), relations: [rel] } },
+  ])
+  assert.deepEqual(o.relations, [rel])
+  assert.match(outlineToLean(fileOutline(o, '/w/A.lean')), /sentence ⟨stage⟩ "段階" "→" order/)
+  assert.doesNotMatch(outlineToLean(fileOutline(o, '/w/B.lean')), /⟨stage⟩/)
+})

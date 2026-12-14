@@ -59,12 +59,23 @@ structure ArrowJson where
   group : Option Nat := none
   deriving ToJson, FromJson
 
+/-- 書き手が宣言した関係（ADR 0077） -/
+structure RelationJson where
+  name   : String
+  label  : String
+  symbol : String
+  style  : String
+  range  : Lsp.Range
+  deriving ToJson, FromJson
+
 structure DocJson where
   sentences : Array SentenceJson
   arrows    : Array ArrowJson
   problems  : Array String
   /-- 形式化と証明のコマンドの範囲（エディタが作り直すので、ユーザーの Lean のコードと区別する） -/
   extra     : Array ExtraJson
+  /-- 書き手が宣言した関係（ADR 0077） -/
+  relations : Array RelationJson := #[]
   deriving ToJson, FromJson
 
 structure GetDocParams where
@@ -140,7 +151,9 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
         { premises := p.premises.map (·.toString), text := p.text, done := done p.thm, derived := p.derived }
       range := r : SentenceJson }
-  return { sentences, arrows, problems, extra }
+  let relations := (relationExt.getState env).map fun r =>
+    { name := r.name.toString, label := r.label, symbol := r.symbol, style := r.style, range := rangeOf r.startPos r.stopPos : RelationJson }
+  return { sentences, arrows, problems, extra, relations }
 
 @[server_rpc_method]
 def getDoc (_ : GetDocParams) : RequestM (RequestTask DocJson) := do

@@ -12,7 +12,7 @@
 // - 同値類（前提が1つだけの組でたどって互いに導ける文。ADR 0051）は、類の文の出現の下に ⇔ でほかの文をまとめる。
 //   類の中の1つだけの前提の組は、⇔ に含まれるので描かない。⇔ の行の下には ⇔ を出さない。
 import { T } from './i18n/index.ts'
-import { proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { isRelationKind, proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
 export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' }
 
@@ -345,7 +345,8 @@ export function layout(
   for (const s of o.sentences)
     for (const it of s.items) {
       // 反証は親から導かれても警告しない（親が自分に反する文を導くなら、それ自体が知らせたいこと）。限定も同じ
-      if (it.kind === '•' || it.kind === '-' || it.kind === '∖' || !exists(it.id)) continue
+      // 書き手が宣言した関係は記録だけで、論理の向きを持たない（ADR 0077）
+      if (it.kind === '•' || it.kind === '-' || it.kind === '∖' || isRelationKind(it.kind) || !exists(it.id)) continue
       if (comp.get(s.id) === comp.get(it.id) || reaches(s.id, it.id))
         warnings.push(T.layout.oddItem(name(s.id), it.kind, name(it.id), it.kind === '∋'))
     }

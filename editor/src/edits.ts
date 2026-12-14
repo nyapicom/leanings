@@ -1,7 +1,7 @@
 // AI の書き換え案（ADR 0026・0027・0030・0031・0034）：答えから案を読み、文書に重ね、Lean のエラーを案に結びつける。
 // 案は本文（と足す関係）・子の並び（関係の置き換え）・形式化（≝）・証明（:=）・組の証明（⇐ … :=）。
 import { T } from './i18n/index.ts'
-import { dedent, displayText, emptySentence, itemKindNames, newId, proofKey, sameGroup, type Item, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { dedent, displayText, emptySentence, isRelationKind, kindLabel, newId, proofKey, sameGroup, type Item, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { get, update } from './ops.ts'
 
 /**
@@ -66,10 +66,13 @@ export function parseRelations(rest: string): { claimed: boolean; froms: string[
       i++
     } else if (t === '⇐') {
       const g: string[] = []
-      for (i++; i < toks.length && !relSyms.includes(toks[i]); ) g.push(toks[i++])
+      for (i++; i < toks.length && !relSyms.includes(toks[i]) && !isRelationKind(toks[i]); ) g.push(toks[i++])
       if (g.length) out.froms.push(g)
     } else if ((t === '∋' || t === '+' || t === '-' || t === '−' || t === '∖' || t === '\\' || t === '•') && toks[i + 1] && !relSyms.includes(toks[i + 1])) {
       out.items.push({ kind: (t === '−' ? '-' : t === '\\' ? '∖' : t) as ItemKind, id: toks[i + 1] })
+      i += 2
+    } else if (isRelationKind(t) && toks[i + 1] && !relSyms.includes(toks[i + 1])) {
+      out.items.push({ kind: t, id: toks[i + 1] })
       i += 2
     } else return null
   }
@@ -396,7 +399,7 @@ export function parentsOfEdit(o: Outline, all: Edit[], id: string): string {
   for (const e of all) {
     if (!isLine(e)) continue
     if (e.froms?.some((g) => g.includes(id))) out.push(T.edits.premiseOf(quote(o, all, e.id, 30)))
-    for (const i of e.items ?? []) if (i.id === id) out.push(T.edits.itemOf(quote(o, all, e.id, 30), itemKindNames[i.kind]))
+    for (const i of e.items ?? []) if (i.id === id) out.push(T.edits.itemOf(quote(o, all, e.id, 30), kindLabel(o, i.kind).name))
   }
   return out.join(T.common.dot) || id
 }
@@ -407,7 +410,7 @@ function relationLines(o: Outline, all: Edit[], s: { froms: string[][]; items: I
   const labelOf = (id: string) => quote(o, all, id, 40)
   return [
     ...s.froms.map((g) => T.edits.premiseGroup(g.map(labelOf).join(' '))),
-    ...s.items.map((i) => T.edits.item(i.kind, itemKindNames[i.kind], labelOf(i.id))),
+    ...s.items.map((i) => T.edits.item(kindLabel(o, i.kind).symbol, kindLabel(o, i.kind).name, labelOf(i.id))),
   ]
 }
 
@@ -424,7 +427,7 @@ export function editShow(o: Outline, e: Edit, all: Edit[]): string {
   if (e.claimed && !cur?.claimed) lines.push(T.edits.claimed)
   for (const g of e.froms ?? []) if (!cur?.froms.some((x) => sameGroup(x, g))) lines.push(T.edits.premiseGroup(g.map(labelOf).join(' ')))
   for (const i of e.items ?? [])
-    if (!cur?.items.some((x) => x.kind === i.kind && x.id === i.id)) lines.push(T.edits.item(i.kind, itemKindNames[i.kind], labelOf(i.id)))
+    if (!cur?.items.some((x) => x.kind === i.kind && x.id === i.id)) lines.push(T.edits.item(kindLabel(o, i.kind).symbol, kindLabel(o, i.kind).name, labelOf(i.id)))
   return lines.join('\n')
 }
 

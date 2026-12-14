@@ -1,6 +1,6 @@
 // ワークスペースのファイルを1つの文書として持つ（ADR 0063）。どれも純粋な関数。
 // 文の置き場（どのファイルに書くか）は表示しない。関係とリンクはファイルをまたいでよい。
-import { outlineFromLean, type DocJson, type FileInfo, type Outline } from './model.ts'
+import { outlineFromLean, type DocJson, type FileInfo, type Outline, type Relation } from './model.ts'
 
 /** ファイルごとの文書を1つにまとめる。文はファイルの順、ファイルの中は文の順 */
 export function mergeOutlines(parts: { path: string; outline: Outline }[]): Outline {
@@ -14,7 +14,11 @@ export function mergeOutlines(parts: { path: string; outline: Outline }[]): Outl
       home[id] ??= p.path
     }
   }
-  return { header: '', sentences: parts.flatMap((p) => p.outline.sentences), rawAfter, files, home }
+  // 宣言した関係はワークスペースで1つ（同じ名前は後のファイルのものを使う。ADR 0077）
+  const relations = new Map<string, Relation>()
+  for (const p of parts) for (const r of p.outline.relations ?? []) relations.set(r.name, r)
+  const out: Outline = { header: '', sentences: parts.flatMap((p) => p.outline.sentences), rawAfter, files, home }
+  return relations.size ? { ...out, relations: [...relations.values()] } : out
 }
 
 /** ファイルの Lean のソースと RPC の結果から、まとめた文書を作る */
@@ -69,7 +73,10 @@ export function homeOf(o: Outline, id: string): string | undefined {
 export function fileOutline(o: Outline, path: string): Outline {
   const home = homesOf(o)
   const file = o.files?.find((f) => f.path === path)
+  // 宣言した関係は最初のファイルの頭に書く（ADR 0077）
+  const first = o.files?.[0]?.path === path
   return {
+    ...(first && o.relations?.length ? { relations: o.relations } : {}),
     header: file?.header ?? o.header,
     sentences: o.sentences.filter((s) => home[s.id] === path),
     rawAfter: Object.fromEntries(Object.entries(o.rawAfter).filter(([id]) => (home[id] ?? o.home?.[id]) === path)),
