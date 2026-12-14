@@ -364,6 +364,8 @@ export default function App() {
   const [workspace, setWorkspace] = useState('')
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
+  /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる）。エディタの代わりにその旨を出す */
+  const [loading, setLoading] = useState(false)
 
   /** ワークスペースを開く（開き直す）。書きかけは先に保存する */
   const openWorkspace = useCallback(
@@ -384,6 +386,8 @@ export default function App() {
       setExtraErrors({})
       setCycles([])
       setNeedLean(false)
+      setLoading(true)
+      setStatus(T.app.loadingWorkspace)
       const t0 = performance.now()
       try {
         // ワークスペースを今の Leanings のライブラリに向け、Lean を用意する（初回は取ってくるので数分。ADR 0066）
@@ -407,6 +411,8 @@ export default function App() {
           return setStatus(T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
+        let done = 0
+        setStatus(T.app.loadingFiles(0, list.length))
         const loaded = await Promise.all(
           list.map(async (p) => {
             const source: string = await invoke('read_file', { path: p })
@@ -417,6 +423,7 @@ export default function App() {
             await lean.current.waitDone(p, v)
             const doc = await lean.current.getDoc(p)
             fileDocs.current.set(p, doc)
+            if (workspaceRef.current === dir) setStatus(T.app.loadingFiles(++done, list.length))
             return { path: p, source, doc }
           }),
         )
@@ -426,6 +433,8 @@ export default function App() {
         setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+      } finally {
+        if (workspaceRef.current === dir) setLoading(false)
       }
     },
     [applyAll, sync],
@@ -488,10 +497,13 @@ export default function App() {
   const installLean = async () => {
     if (!(await ask(T.app.installLeanAsk, { title: T.app.installLean }))) return
     setStatus(T.app.installingLean)
+    setLoading(true)
     try {
       await invoke('install_elan')
     } catch (e) {
       return setStatus(T.common.error(String(e)))
+    } finally {
+      setLoading(false)
     }
     if (workspace) await openWorkspace(workspace)
   }
@@ -507,6 +519,7 @@ export default function App() {
     clearTimeout(timer.current)
     await sync()
     setStatus(on ? T.app.fetchingMathlib : T.app.checking)
+    setLoading(true)
     // 取ってくる進み具合を、設定の Mathlib の節と状態の欄に出す（ADR 0071）
     const start: MathlibProgress = { phase: 'start', done: 0, total: 0, detail: '' }
     if (on) setMathlibProgress(start)
@@ -519,6 +532,7 @@ export default function App() {
     try {
       await invoke('set_mathlib', { dir: workspace, on })
     } catch (e) {
+      setLoading(false)
       return setStatus(T.common.error(String(e)))
     } finally {
       off?.()
@@ -1061,7 +1075,7 @@ export default function App() {
             {!j.result.busy && j.result.edits?.length && !j.result.applied ? T.app.jobChipEdits(j.result.edits.length) : ''}
           </button>
         ))}
-        <span className="status" title={status}>
+        <span className={`status${loading ? ' loading' : ''}`} title={status}>
           {status}
         </span>
         <button className="ws icon" onClick={() => openSettings()} title={T.app.settings} aria-label={T.app.settingsLabel}>
@@ -1088,7 +1102,16 @@ export default function App() {
               <span className="here">{short(label(store.focus), 24)}</span>
             </nav>
           )}
-          {(!workspace || needLean) && (
+          {loading && !needLean && (
+            <div className="empty-state loading-state" role="status" aria-live="polite">
+              <span className="spinner" aria-hidden />
+              <div>
+                <p>{T.app.loadingTitle(baseName(workspace))}</p>
+                <p className="muted">{status}</p>
+              </div>
+            </div>
+          )}
+          {(!workspace || needLean) && !loading && (
             <div className="empty-state">
               <p>{needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
               <div className="settings-actions">
@@ -1103,7 +1126,7 @@ export default function App() {
               </div>
             </div>
           )}
-          <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`}>
+          <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={loading ? { display: 'none' } : undefined}>
             <EditorContent editor={editor} className="editor" />
           </div>
         </div>

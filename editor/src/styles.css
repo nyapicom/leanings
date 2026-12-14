@@ -144,6 +144,11 @@ aside label { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .muted { color: var(--muted); }
 .empty-state { padding: 24px; }
 .empty-state p { margin: 0 0 8px; }
+.loading-state { display: flex; gap: 12px; align-items: flex-start; }
+.loading-state p { margin: 0 0 4px; }
+.spinner { flex: none; width: 16px; height: 16px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+header .status.loading::before { content: ''; display: inline-block; vertical-align: -2px; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .froms { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .group { display: flex; flex-direction: column; gap: 4px; border-left: 2px solid var(--follows); padding-left: 8px; margin: 4px 0; }
 .group-head { display: flex; justify-content: space-between; font-size: 12px; }
