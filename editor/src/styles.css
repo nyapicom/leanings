@@ -190,7 +190,7 @@ pre.lean { margin: 4px 0 0; max-height: 50vh; overflow: auto; font-size: 11px; w
 .suggest-item.active { background: color-mix(in srgb, var(--link) 18%, transparent); }
 .suggest-item.create { color: var(--muted); }
 header .ws { font: inherit; font-size: 12px; line-height: 1.5; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; color: inherit; cursor: pointer; white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
-header .ws.icon { flex: none; border: none; border-radius: 4px; padding: 0 4px; min-width: 28px; height: 26px; font-size: 19px; line-height: 1; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+header .ws.icon { flex: none; border: none; border-radius: 4px; padding: 0 4px; min-width: 28px; height: 26px; font-size: 14px; line-height: 1; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 header .ws.icon:hover { color: var(--fg); background: var(--panel); }
 header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex: 0 1 auto; min-width: 80px; }
 /* コマンドパレット（ADR 0022） */
@@ -312,3 +312,4 @@ aside .from.hl-less { border-left: 3px solid var(--muted); }
 aside .qualified { color: var(--qualifies); }
 header .panel-toggle.on { color: var(--fg); }
 header .panel-toggle .count { font-size: 10px; font-weight: 600; color: var(--bg); background: var(--error); border-radius: 8px; padding: 0 5px; line-height: 1.5; }
+header .ws.icon svg { display: block; width: 17px; height: 17px; }

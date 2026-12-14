@@ -1098,10 +1098,11 @@ export default function App() {
           aria-label={T.app.panelLabel}
           aria-pressed={panelOpen}
         >
-          ◨{!panelOpen && problemCount > 0 && <span className="count">{problemCount}</span>}
+          <PanelIcon />
+          {!panelOpen && problemCount > 0 && <span className="count">{problemCount}</span>}
         </button>
         <button className="ws icon" onClick={() => openSettings()} title={T.app.settings} aria-label={T.app.settingsLabel}>
-          ⚙
+          <GearIcon />
         </button>
       </header>
       <main>
@@ -1216,3 +1217,19 @@ export default function App() {
     </div>
   )
 }
+
+// 上の欄のアイコン。文字の記号はフォントで上下の位置が変わり、状態の文字と中心が揃わないので SVG で描く
+const PanelIcon = () => (
+  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="1.5" />
+    <path d="M10 2.65v10.7" />
+    <path d="M10 2.65h2.85a1.5 1.5 0 0 1 1.5 1.5v7.7a1.5 1.5 0 0 1-1.5 1.5H10z" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+const GearIcon = () => (
+  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <circle cx="8" cy="8" r="2.1" />
+    <path d="M6.9 1.6h2.2l.35 1.75 1.2.7 1.7-.57 1.1 1.9-1.35 1.18v1.38l1.35 1.18-1.1 1.9-1.7-.57-1.2.7-.35 1.75H6.9l-.35-1.75-1.2-.7-1.7.57-1.1-1.9 1.35-1.18V7.31L2.55 6.13l1.1-1.9 1.7.57 1.2-.7z" strokeLinejoin="round" />
+  </svg>
+)
