@@ -4,14 +4,14 @@ use crate::i18n::{is_en, tr};
 use std::path::Path;
 use std::process::Command;
 
-/// 開発中の既定の文書（リポジトリの lean/Docs/Guide.lean。そのフォルダをワークスペースとして開く）。
+/// 開発中の既定の文書（リポジトリの lean/Docs/concept-v2.lean。そのフォルダをワークスペースとして開く）。
 /// 配布した .app にはない（ADR 0066）
 #[tauri::command]
 pub fn default_doc_path() -> Option<String> {
     if !cfg!(debug_assertions) {
         return None;
     }
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/Guide.lean");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/concept-v2.lean");
     Some(p.canonicalize().unwrap_or(p).to_string_lossy().into_owned())
 }
 

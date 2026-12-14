@@ -5,6 +5,6 @@ description: Leanings の文書で、文の形式化（`sentence ID ≝ 項`）�
 
 # 形式化の誤訳を確かめる
 
-引数があればそのファイル、なければ `lean/Docs/` の文書（`lean/Docs/Guide.lean` など）を読む。
+引数があればそのファイル、なければ `lean/Docs/` の文書を読む。
 
 確かめ方は、エディタの組み込みのコマンド「誤訳を直す」と同じ：`editor/src/commands/fix-formal.md` の本文（`---` の後）に従う。ただしファイルは書き換えず、直す案（`sentence <ID> ≝ <項>`）は報告に書く（直すかどうかはユーザーが決める）。必要なら `cd lean && lake env lean <ファイル>` で Lean が通るかも確かめる。
