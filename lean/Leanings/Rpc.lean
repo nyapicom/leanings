@@ -136,6 +136,13 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
     unless ids.contains f.id do problems := problems.push s!"形式化した {f.id} の文がない"
   for p in proofs do
     unless ids.contains p.id do problems := problems.push s!"証明した {p.id} の文がない"
+  -- 書き手が Lean で直接置いた中身のない名前（opaque・axiom）：∷ の文にするよう知らせる（ADR 0082）
+  for (n, ci) in env.constants.map₂.toList.toArray.qsort (·.1.toString < ·.1.toString) do
+    if n.isInternal || ids.contains n || ids.contains n.getPrefix then continue
+    match ci with
+    | .opaqueInfo _ => problems := problems.push s!"{n} は Lean で直接置いた名前（opaque）。「sentence s_x ∷ 型」の文にすると、使う文に依存が出て、ほかのファイルの名前とも衝突しない"
+    | .axiomInfo _ => problems := problems.push s!"{n} は axiom。仮定（引数）か「sentence s_x ∷ 型」の文にする（ADR 0002）"
+    | _ => pure ()
   let extra : Array ExtraJson :=
     formals.map (fun f => { id := f.id.toString, kind := "formal", range := rangeOf f.startPos f.stopPos }) ++
     proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), derived := p.derived, range := rangeOf p.startPos p.stopPos })
@@ -149,11 +156,25 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let allIds : Std.HashSet Name := (importedEntries sentenceExt env).foldl (fun s e => s.insert e.id) ids
   let sentenceOf (n : Name) : Option Name :=
     if allIds.contains n then some n else if allIds.contains n.getPrefix then some n.getPrefix else none
-  let constsOf (n : Name) (withValue : Bool) : Array Name := match env.find? n with
+  let constsOf1 (n : Name) : Array Name := match env.find? n with
     | some ci =>
-      let v := if withValue then (ci.value? (allowOpaque := false)).map (·.getUsedConstants) |>.getD #[] else #[]
+      let v := (ci.value? (allowOpaque := false)).map (·.getUsedConstants) |>.getD #[]
       ci.type.getUsedConstants ++ v
     | none => #[]
+  -- 書き手が Lean で直接書いた定義（このファイルの def）は中までたどる（その定義が使う文も依存として出す。ADR 0082）
+  let isUserDef (c : Name) : Bool := (sentenceOf c).isNone && ((env.constants.map₂.find? c).map (·.isDefinition)).getD false
+  let constsOf (n : Name) (_ : Bool) : Array Name := Id.run do
+    let mut out := #[]
+    let mut todo := #[n]
+    let mut seenC : Std.HashSet Name := {}
+    while h : todo.size > 0 do
+      let c := todo.back; todo := todo.pop
+      if seenC.contains c then continue
+      seenC := seenC.insert c
+      for d in constsOf1 c do
+        out := out.push d
+        if isUserDef d && !seenC.contains d then todo := todo.push d
+    return out
   let refsOf (e : SentenceEntry) : Array String := Id.run do
     let mut out : Array Name := #[]
     let add (out : Array Name) (cs : Array Name) (skip : Array Name) : Array Name :=
