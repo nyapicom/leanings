@@ -48,6 +48,7 @@ import {
   unplaceable,
 } from './editor/index.ts'
 import type { Placement } from './ops.ts'
+import { ranker, recordPick, setPickWorkspace } from './rank.ts'
 
 const DEBOUNCE_MS = 400
 
@@ -384,6 +385,8 @@ export default function App() {
 
   /** ワークスペース（フォルダ）。中の文書（import Leanings を含む .lean）をすべて1つの文書として見せる */
   const [workspace, setWorkspace] = useState('')
+  // 探して選んだ文の記録はワークスペースごと（ADR 0079）
+  useEffect(() => setPickWorkspace(workspace), [workspace])
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
   /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる）。エディタの代わりにその旨を出す */
@@ -629,8 +632,9 @@ export default function App() {
   })
 
   /** ⌘P で探す文（本文のある文。説明は祖先） */
-  const sentenceItems = (): PaletteItem[] =>
-    o.sentences
+  const sentenceItems = (): PaletteItem[] => {
+    const rank = ranker(o, label)
+    return o.sentences
       .filter((s) => s.text.trim())
       .map((s) => {
         const up = store.ancestry(s.id) ?? []
@@ -640,9 +644,14 @@ export default function App() {
           title: t,
           match: t,
           detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : T.app.sentenceDetail,
-          run: () => store.jump({ id: s.id, end: true }),
+          rank: rank(s.id),
+          run: () => {
+            recordPick(s.id)
+            store.jump({ id: s.id, end: true })
+          },
         }
       })
+  }
 
   /**
    * カーソルの文（選んだ行）を、選んだ文の子に移す（move）か、その子に参照を置く（ref。ADR 0078）。
@@ -658,7 +667,16 @@ export default function App() {
       mode === 'move' ? T.app.pickMoveTo : T.app.pickRefTo,
       sentenceItems()
         .filter((it) => !no.has(it.key.slice('sentence:'.length)))
-        .map((it) => ({ ...it, run: () => placeTo(from, it.key.slice('sentence:'.length), mode) })),
+        .map((it) => {
+          const id = it.key.slice('sentence:'.length)
+          return {
+            ...it,
+            run: () => {
+              recordPick(id)
+              placeTo(from, id, mode)
+            },
+          }
+        }),
     )
   }
   const placeTo = (at: Placement[], dest: string, mode: 'move' | 'ref') => {

@@ -4,6 +4,7 @@
 import { T } from './i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
+import { orderKey } from './rank.ts'
 
 /** 出す項目の上限（Mathlib のモジュールは数千ある。打って絞る） */
 const MAX_ITEMS = 500
@@ -28,6 +29,8 @@ export interface PaletteItem {
   match?: string
   keys?: string
   disabled?: string
+  /** 文の点（大きいほど上。ADR 0079）。あれば文字の合い方の段の中をこれで並べる */
+  rank?: number
   run: () => void
 }
 
@@ -56,7 +59,11 @@ export function Palette(props: {
     const q = isCmd ? query.slice(1).trim() : query.trim()
     const src: PaletteItem[] = isPick ? (props.pick?.items ?? []) : isCmd ? props.commands.map((c) => ({ key: c.id, ...c })) : props.docs
     return src
-      .map((it) => ({ it, s: fuzzyScore(q, 'match' in it && it.match !== undefined ? it.match : it.title + (it.detail ? ' ' + it.detail : '')) }))
+      .map((it) => {
+        const f = fuzzyScore(q, 'match' in it && it.match !== undefined ? it.match : it.title + (it.detail ? ' ' + it.detail : ''))
+        const r = 'rank' in it ? it.rank : undefined
+        return { it, s: f === null ? null : r === undefined ? f : orderKey(f, r) }
+      })
       .filter((x) => x.s !== null)
       .sort((a, b) => a.s! - b.s!)
       .slice(0, MAX_ITEMS)

@@ -6,6 +6,7 @@ import Suggestion from '@tiptap/suggestion'
 import { emptySentence, newId } from '../model.ts'
 import { addSentence } from '../ops.ts'
 import { store } from '../store.ts'
+import { orderKey, ranker, recordPick } from '../rank.ts'
 import { currentOcc, hintHere, labelOf, pullTexts } from './view.ts'
 
 // ---- `[[` で文の候補 ----
@@ -29,15 +30,23 @@ export const LinkSuggest = Extension.create({
         items: ({ query }) => {
           const q = query.toLowerCase()
           const here = currentOcc(editor)?.id
-          const found: SuggestItem[] = store.outline.sentences
-            .filter((s) => s.id !== here && (labelOf(store.outline, s.id) ?? '').toLowerCase().includes(q))
+          const o = store.outline
+          const label = (id: string) => labelOf(o, id) ?? ''
+          // 合うものを、続けて含む位置が前のもの・よく選ぶ文・関係の多い文・短い文の順に（ADR 0079）
+          const rank = ranker(o, label)
+          const found: SuggestItem[] = o.sentences
+            .map((s) => ({ s, at: s.id === here ? -1 : label(s.id).toLowerCase().indexOf(q) }))
+            .filter((x) => x.at >= 0)
+            .map((x) => ({ ...x, key: orderKey(x.at, rank(x.s.id)) }))
+            .sort((a, b) => a.key - b.key)
             .slice(0, 8)
-            .map((s) => ({ id: s.id, label: labelOf(store.outline, s.id) ?? '' }))
+            .map(({ s }) => ({ id: s.id, label: label(s.id) }))
           if (query.trim()) found.push({ label: T.editor.newSentence(query.trim()), create: query.trim() })
           return found
         },
         command: ({ editor, range, props }) => {
           const target = props.create ? newId() : props.id
+          if (props.id) recordPick(props.id)
           const label = props.create ?? props.label
           editor.chain().focus().deleteRange(range).insertContent({ type: 'leanLink', attrs: { target, label } }).run()
           pullTexts(editor)
