@@ -306,7 +306,7 @@ export default function App() {
     }
   }, [applyAll])
 
-  // 窓全体のキー：⌘⇧P・F1 でコマンド、⌘P で文書を開く（ADR 0022）、⌘F・⌘G で検索、⌘, で設定、Esc で欄を閉じる。
+  // 窓全体のキー：⌘⇧P・F1 でコマンド、⌘P で文書を開く（ADR 0022）、⌘F・⌘G で検索、⌘, で設定、⌘O・⌘⇧N でワークスペース、Esc で欄を閉じる。
   // エディタより先に受ける
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -322,6 +322,9 @@ export default function App() {
       else if (mod && !e.altKey && key === 'f') take(() => searchRef.current.open())
       else if (mod && !e.altKey && key === 'g' && searchRef.current.isOpen) take(() => searchRef.current.step(e.shiftKey ? -1 : 1))
       else if (mod && !e.shiftKey && !e.altKey && e.key === ',') take(() => openSettingsRef.current())
+      // ⌘O でワークスペースを開き、⌘⇧N で新しく作る（ADR 0072）
+      else if (mod && !e.shiftKey && !e.altKey && key === 'o') take(() => void workspaceKeysRef.current.open())
+      else if (mod && e.shiftKey && !e.altKey && key === 'n') take(() => void workspaceKeysRef.current.create())
       // VS Code と同じく ⌃- で移動の履歴を戻り、⌃⇧- で進む（ADR 0039）。JIS 配列では ⇧- の文字が = になり、
       // キーの名前では拾えないので、物理キー（code）で見る
       else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Minus')
@@ -478,6 +481,8 @@ export default function App() {
     }
     await openWorkspace(dir)
   }
+  const workspaceKeysRef = useRef({ open: chooseWorkspace, create: newWorkspace })
+  workspaceKeysRef.current = { open: chooseWorkspace, create: newWorkspace }
 
   /** Lean（elan）を入れて、ワークスペースを開き直す（ADR 0066）。ネットから取ってくるので先に確かめる */
   const installLean = async () => {
@@ -794,8 +799,8 @@ export default function App() {
 
   const commands: Command[] = [
     { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
-    { id: 'workspace.open', title: T.cmd.openWorkspace, run: () => void chooseWorkspace() },
-    { id: 'workspace.new', title: T.cmd.newWorkspace, run: () => void newWorkspace() },
+    { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void chooseWorkspace() },
+    { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void newWorkspace() },
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
     { id: 'workspace.mathlib', title: mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
     ...(mathlib
