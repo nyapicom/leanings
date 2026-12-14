@@ -132,11 +132,11 @@ main { flex: 1; display: flex; min-height: 0; }
 .lean-link { color: var(--link); background: color-mix(in srgb, var(--link) 12%, transparent); border-radius: 4px; padding: 0 3px; }
 .lean-link::before { content: "[["; opacity: .4; }
 .lean-link::after { content: "]]"; opacity: .4; }
-/* 右の欄：選択中の文・問題・Lean のソースを節にし、線で区切る。Lean のソースは下に寄せる。
-   選択中の文の中は、主張／形式化と証明／配置（関係・同値・出てくる場所）／前提／乗っているもの・土台にしているもの のまとまりを線で区切る */
+/* 右の欄：選択中の文・問題・Lean のソースを節にし、余白で区切る（横線は引かない）。Lean のソースは下に寄せる。
+   選択中の文の中は、主張／形式化と証明／配置（関係・同値・出てくる場所）／前提／乗っているもの・土台にしているもの のまとまりを余白で区切る */
 aside { width: clamp(260px, 30vw, 360px); flex: none; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--panel); overflow: auto; font-size: 13px; line-height: 1.5; }
 aside section { flex: none; padding: 12px 14px 14px; }
-aside section + section { border-top: 1px solid var(--line); }
+aside section + section { padding-top: 20px; }
 aside section.lean-source { margin-top: auto; }
 aside h3 { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 10px; }
 aside section.lean-source h3 { margin: 0; }
@@ -146,7 +146,7 @@ aside .panel-top { display: flex; align-items: center; justify-content: space-be
 aside .panel-top label { margin: 0; }
 aside .panel-id { color: var(--muted); font: 11px ui-monospace, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 aside .badge { display: inline-block; margin-top: 6px; font-size: 12px; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; }
-aside .panel-group { display: flex; flex-direction: column; gap: 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+aside .panel-group { display: flex; flex-direction: column; gap: 14px; margin-top: 22px; }
 aside .panel-group > .formal, aside .panel-group > .froms { margin-top: 0; }
 aside .proved { color: var(--proof); }
 aside .error { color: var(--error); font-size: 12px; white-space: pre-wrap; }
