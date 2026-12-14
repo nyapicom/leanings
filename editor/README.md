@@ -86,5 +86,5 @@ Rust（`src-tauri/src/`）：
 
 - 文の途中で Enter を押して分けると、前側の文が元の ID を引き継ぐ。
 - 行をドラッグで動かすことはできない（⌥↑↓ か ⌘X・⌘V で動かす）。
-- Leanings を `require` していない Lake プロジェクトの文書は、`import Leanings` が通らない。
+- Leanings を `require` しない Lake プロジェクトでは `import Leanings` が通らない。
 - 文以外の Lean のコードは、直前の文の後ろに保存し直すだけで、エディタの中では編集できない。
