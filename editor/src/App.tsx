@@ -50,6 +50,7 @@ import {
 import type { Placement } from './ops.ts'
 import { ranker, recordPick, setPickWorkspace } from './rank.ts'
 import { argumentSteps } from './foundation.ts'
+import { Arrows } from './Arrows.tsx'
 
 const DEBOUNCE_MS = 400
 
@@ -93,6 +94,8 @@ export default function App() {
   /** ワークスペースが Mathlib を使うなら、import するモジュール（ADR 0069・0070）。文書のファイルはすべて同じモジュールを import する */
   const mathlibRef = useRef<string[] | null>(null)
   const [mathlib, setMathlib] = useState<string[] | null>(null)
+  /** 依存の矢印を重ねる、本文のスクロールする枠（ADR 0083） */
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null)
   /** Mathlib を取ってきている間の進み具合（ADR 0071）。取ってきていなければ null */
   const [mathlibProgress, setMathlibProgress] = useState<MathlibProgress | null>(null)
   /** 循環するので import にしなかった参照（ADR 0064） */
@@ -1240,8 +1243,9 @@ export default function App() {
               </div>
             </div>
           )}
-          <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={loading ? { display: 'none' } : undefined}>
+          <div ref={setWrapEl} className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={loading ? { display: 'none' } : undefined}>
             <EditorContent editor={editor} className="editor" />
+            {editor && <Arrows editor={editor} wrap={wrapEl} />}
           </div>
         </div>
         {panelOpen && (
