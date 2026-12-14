@@ -78,6 +78,7 @@ export const en: typeof ja = {
     problems: 'Problems',
     noProblems: 'None',
     line: (n: number, msg: string) => `Line ${n}: ${msg}`,
+    scopeCycle: (by: string, uses: string) => `The formalization or proof of “${by}” uses “${uses}”, but their files would import each other, so it cannot be used (scope cycle)`,
     fileLine: (file: string, n: number, msg: string) => `${file} line ${n}: ${msg}`,
     leanSource: 'Lean source',
   },

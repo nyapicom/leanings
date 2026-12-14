@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { fileOutline, homesOf, mergeOutlines, withHomes } from './workspace.ts'
+import { dependentsOf, fileOutline, fileOutlines, homesOf, mergeOutlines, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -52,4 +52,31 @@ test('ワークスペースにない文を指す関係を知らせる', () => {
   get(o, 'a1')!.froms = [['zz']]
   assert.ok(layout(o).warnings.some((w) => w.includes('zz')))
   assert.ok(!layout(ws()).warnings.some((w) => w.includes('b1')))
+})
+
+test('形式化が別のファイルの文を参照すれば、そのファイルを import する', () => {
+  const o = clone(ws())
+  get(o, 'b1')!.formal = 'a2 ∧ True'
+  const { files, imports, cycles } = fileOutlines(o, '/w')
+  assert.deepEqual(imports.get('/w/B.lean'), ['/w/A.lean'])
+  assert.equal(cycles.length, 0)
+  assert.equal(files.get('/w/B.lean')!.header, 'import Leanings\nimport A')
+  assert.equal(files.get('/w/A.lean')!.header, 'import Leanings')
+  assert.deepEqual([...dependentsOf(imports, ['/w/A.lean'])], ['/w/B.lean'])
+})
+
+test('参照しなくなった import は外し、循環する参照は入れずに知らせる', () => {
+  const o = clone(ws())
+  o.files = o.files!.map((f) => (f.path === '/w/A.lean' ? { ...f, header: 'import Leanings\nimport B\nimport Other' } : f))
+  get(o, 'b1')!.proof = 'by exact h_a2'
+  get(o, 'a1')!.formal = 'b2'
+  const { files, cycles } = fileOutlines(o, '/w')
+  assert.equal(files.get('/w/A.lean')!.header, 'import Leanings\nimport Other\nimport B')
+  assert.deepEqual(cycles.map((c) => [c.by, c.uses]), [['b1', 'a2']])
+})
+
+test('証明が名前を書かずに使った前提も import を残す理由になる', () => {
+  const o = clone(ws())
+  const { imports } = fileOutlines(o, '/w', new Map([['b2', ['a1']]]))
+  assert.deepEqual(imports.get('/w/B.lean'), ['/w/A.lean'])
 })

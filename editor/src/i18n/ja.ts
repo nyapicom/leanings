@@ -78,6 +78,7 @@ export const ja = {
     problems: '問題',
     noProblems: 'なし',
     line: (n: number, msg: string) => `${n} 行目：${msg}`,
+    scopeCycle: (by: string, uses: string) => `「${by}」の形式化・証明が「${uses}」を使うが、文の入っているファイルが互いに import しあうことになるので使えない（スコープの循環）`,
     fileLine: (file: string, n: number, msg: string) => `${file} ${n} 行目：${msg}`,
     leanSource: 'Lean のソース',
   },

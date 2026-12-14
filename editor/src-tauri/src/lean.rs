@@ -117,7 +117,7 @@ mod lean_check_tests {
     #[test]
     #[ignore]
     fn lean_check_real() {
-        let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/Docs/Samples/Proof.lean");
+        let doc = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lean/Docs/Guide.lean");
         let m = lean_check_blocking(doc, "import Leanings\n\nsentence s_x ≝ 1 = \"a\"\nsentence s_x \"x\"\n").unwrap();
         assert!(m.iter().any(|m| m.severity == "error" && m.line == 2), "{:?}", m.iter().map(|m| (m.line, &m.message)).collect::<Vec<_>>());
         let ok = lean_check_blocking(doc, "import Leanings\n\nsentence s_x ≝ 1 = 1\nsentence s_x \"x\"\n").unwrap();

@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
-import { fileOutline, homeOf, mergeDocs, outlineFromFiles } from './workspace.ts'
+import { dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -79,6 +79,10 @@ export default function App() {
   const latest = useRef(new Map<string, number>())
   const fileDocs = useRef(new Map<string, DocJson>())
   const fileDiags = useRef(new Map<string, Diagnostic[]>())
+  /** ワークスペースの Lake プロジェクトの根（ファイルのモジュール名に使う） */
+  const lakeRoot = useRef('')
+  /** 循環するので import にしなかった参照（ADR 0064） */
+  const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
   const [status, setStatus] = useState(T.app.starting)
@@ -214,14 +218,16 @@ export default function App() {
     })
   }, [editor])
 
-  /** ファイルを書き、言語サーバーで確かめ、結果を覚える（版が古くなっていたら覚えない） */
-  const check = useCallback(async (p: string, text: string) => {
-    lastTexts.current.set(p, text)
+  /**
+   * 書いたファイルを言語サーバーで確かめ、結果を覚える（版が古くなっていたら覚えない）。
+   * reopen なら開き直す（import 先が変わったとき。開き直すと Lake が import 先を作り直す。ADR 0064）
+   */
+  const check = useCallback(async (p: string, text: string, reopen = false) => {
     const v = ++version.current
     latest.current.set(p, v)
-    await invoke('write_file', { path: p, content: text })
     await lean.current.start(p)
-    lean.current.change(p, text, v)
+    if (reopen) lean.current.reopen(p, text, v)
+    else lean.current.change(p, text, v)
     await lean.current.waitDone(p, v)
     if (latest.current.get(p) !== v) return
     const doc = await lean.current.getDoc(p)
@@ -229,7 +235,10 @@ export default function App() {
     fileDocs.current.set(p, doc)
   }, [])
 
-  /** 文書を正本（ワークスペースのファイル）に書き、書き換えたファイルを Lean に確かめさせる（ADR 0063） */
+  /**
+   * 文書を正本（ワークスペースのファイル）に書き、書き換えたファイルを Lean に確かめさせる（ADR 0063）。
+   * import はエディタが形式化・証明の参照から決める。書き換えたファイルを import しているファイルは、その後で開き直す（ADR 0064）
+   */
   const sync = useCallback(async () => {
     if (!workspaceRef.current) return
     // 新しい文の置き場を決める（取り消しの単位にしない）
@@ -237,21 +246,32 @@ export default function App() {
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
     const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-    const changed: [string, string][] = []
-    for (const f of o.files ?? []) {
-      const part = fileOutline(o, f.path)
+    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived)
+    setCycles(cycles)
+    const changed = new Map<string, string>()
+    for (const [p, part] of files) {
       const text = outlineToLean(part)
-      const prev = lastTexts.current.get(f.path)
+      const prev = lastTexts.current.get(p)
       if (text === prev) continue
       // まだないファイル（空のワークスペースの Main.lean）は、文ができてから作る
       if (prev === undefined && !part.sentences.length) continue
-      changed.push([f.path, text])
+      changed.set(p, text)
     }
-    if (!changed.length) return
+    if (!changed.size) return
+    // 書き換えたファイルを（間接に）import しているファイル。書き換えたファイルどうしでも、import 先が変われば開き直す
+    const reopen = new Set<string>()
+    for (const c of changed.keys()) for (const d of dependentsOf(imports, [c])) reopen.add(d)
     const t0 = performance.now()
     setStatus(T.app.checking)
     try {
-      await Promise.all(changed.map(([p, text]) => check(p, text)))
+      for (const [p, text] of changed) {
+        lastTexts.current.set(p, text)
+        await invoke('write_file', { path: p, content: text })
+      }
+      await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
+      // 開き直すと Lake が import 先を作り直すので、import 先から順に1つずつ
+      const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
+      for (const p of order) await check(p, lastTexts.current.get(p) ?? '', true)
     } catch (e) {
       return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
     }
@@ -351,10 +371,12 @@ export default function App() {
       setDiags([])
       setProblems([])
       setExtraErrors({})
+      setCycles([])
       const t0 = performance.now()
       setStatus(T.app.checking)
       try {
         const list: string[] = await invoke('list_docs', { dir })
+        lakeRoot.current = (await invoke<string | null>('doc_root', { path: list[0] ?? `${dir}/Main.lean` })) ?? dir
         if (!list.length) {
           store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: `${dir}/Main.lean`, header: 'import Leanings' }], home: {} })
           return setStatus(T.app.emptyWorkspace)
@@ -563,7 +585,10 @@ export default function App() {
     }
     const range = ids
     // AI には対象の最初の文の置き場のファイルを正本として渡し、案もそのファイルで確かめる（ADR 0063）
-    const toSource = (x: Outline) => outlineToLean(fileOutline(x, p))
+    const toSource = (x: Outline) => {
+      const part = fileOutlines(x, lakeRoot.current, store.derived).files.get(p)
+      return part ? outlineToLean(part) : ''
+    }
     const source = toSource(o)
     const srcKeys = commandKeys(source)
     // 今の Lean のエラー（正本を書いた版の診断）
@@ -950,12 +975,17 @@ export default function App() {
           </section>
           <section>
             <h3>{T.app.problems}</h3>
-            {problems.length === 0 && otherDiags.length === 0 && store.layout.warnings.length === 0 && (
+            {problems.length === 0 && otherDiags.length === 0 && store.layout.warnings.length === 0 && cycles.length === 0 && (
               <div className="muted">{T.app.noProblems}</div>
             )}
             {store.layout.warnings.map((w, i) => (
               <div key={`w${i}`} className="problem warning">
                 {w}
+              </div>
+            ))}
+            {cycles.map((c, i) => (
+              <div key={`c${i}`} className="problem">
+                {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
               </div>
             ))}
             {problems.map((p, i) => (

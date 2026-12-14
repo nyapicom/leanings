@@ -166,7 +166,7 @@ sentence s_p := by
   exact ⟨‹s_a›, ‹s_b›⟩
 ```
 
-文書のすべての文（`s_p` を除く命題）を仮定 `h_<ID>` に置いた文脈で、`s_p` の証明を確かめる。
+文書のすべての文（このファイルと import した文書の文。`s_p` を除く命題）を仮定 `h_<ID>` に置いた文脈で、`s_p` の証明を確かめる。
 仮定は `‹s_a›` や `h_s_a` で使うか、`assumption`・`simp_all` などに探させる。実際に使った仮定が
 前提の組になり、定理 `s_p.«⇐ s_a s_b» : s_a → s_b → s_p` ができる（前提は文書の順）。
 
@@ -175,6 +175,10 @@ sentence s_p := by
   `h_s_a` と書く。`simp_all` などは、偽の形式化（例：`3 = 4`）からも結論を導く。どちらも論理として
   誤りではなく、使った前提は組に出る。
 -/
+
+/-- import した文書（先祖のスコープ。ADR 0063）の記録 -/
+def importedEntries {α : Type} [Inhabited α] (ext : SimplePersistentEnvExtension α (Array α)) (env : Environment) : Array α :=
+  (List.range env.header.moduleNames.size).foldl (fun acc i => acc ++ ext.getModuleEntries env i) #[]
 
 syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
 
@@ -190,12 +194,14 @@ syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
   unless env.contains id do
     record #[] .anonymous
     throwErrorAt stx[1] "文 {id} がない"
-  let cands := (sentenceExt.getState env).map (·.id) |>.filter fun c => c != id && env.contains c
+  -- 仮定にする文：このファイルと、import した文書（先祖のスコープ）の文（ADR 0063）
+  let cands := (importedEntries sentenceExt env ++ sentenceExt.getState env).map (·.id)
+    |>.filter fun c => c != id && env.contains c
   -- 確かめた結果（使った前提と、エラー）。エラーでも前提の記録は残す（エディタが証明の欄を出せるように）
   let (premises, err) ← runTermElabM fun _ => do
     -- 形式化した文は中身を開いて置く（`simp` などが定義を開かなくても使えるように）。
     -- 定理の型は文の定数のまま（矢印や組の表示に使う）
-    let formal : Std.HashSet Name := (formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+    let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
     let shown (c : Name) (e : Expr) : MetaM Expr := do
       if formal.contains c then return (← Meta.unfoldDefinition? e).getD e else return e
     let mut hyps : Array (Name × Expr) := #[]

@@ -85,3 +85,125 @@ export function mergeDocs(docs: DocJson[]): DocJson {
     extra: docs.flatMap((d) => d.extra ?? []),
   }
 }
+
+// ---- スコープの木（ADR 0064）----
+// ファイルの import はエディタが決める。形式化・証明が別のファイルの文を参照すれば、そのファイルを import する。
+// 書き手はファイルも import も見ない。
+
+/** パスのモジュール名（Lake プロジェクトの根からの相対パス。`Docs/A.lean` → `Docs.A`） */
+export function moduleOf(path: string, root: string): string {
+  const rel = path.startsWith(root + '/') ? path.slice(root.length + 1) : path
+  return rel.replace(/\.lean$/, '').split('/').join('.')
+}
+
+/** 項の中で参照している文の ID（`h_<ID>` の仮定も文として数える） */
+function termRefs(term: string, ids: Set<string>): string[] {
+  const found: string[] = []
+  for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*/g)) {
+    const before = m.index! > 0 ? term[m.index! - 1] : ''
+    if (before === '.' || /[A-Za-z0-9_']/.test(before)) continue
+    const w = m[0]
+    const id = ids.has(w) ? w : w.startsWith('h_') && ids.has(w.slice(2)) ? w.slice(2) : null
+    if (id && !found.includes(id)) found.push(id)
+  }
+  return found
+}
+
+/** ファイルの import の要る理由：このファイルの文 `by` が、別のファイルの文 `uses` を Lean の項で参照する */
+export interface ScopeNeed {
+  from: string
+  to: string
+  by: string
+  uses: string
+}
+
+/**
+ * 形式化・証明が参照する、別のファイルの文。`derived` は証明が使った前提（ADR 0019。結論 → 前提）で、
+ * 名前を書かずに使った仮定（`simp_all` など）も import を残す理由にする
+ */
+export function scopeNeeds(o: Outline, derived: ReadonlyMap<string, string[]> = new Map()): ScopeNeed[] {
+  const home = homesOf(o)
+  const ids = new Set(o.sentences.map((s) => s.id))
+  const out: ScopeNeed[] = []
+  const add = (by: string, uses: string) => {
+    const from = home[by]
+    const to = home[uses]
+    if (from && to && from !== to && !out.some((n) => n.from === from && n.to === to && n.uses === uses && n.by === by))
+      out.push({ from, to, by, uses })
+  }
+  for (const s of o.sentences) {
+    const terms = [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs)]
+    for (const t of terms) for (const r of termRefs(t, ids)) if (r !== s.id) add(s.id, r)
+    // 組の証明は、前提の定数を定理の型に書く
+    for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) add(s.id, p)
+    for (const p of derived.get(s.id) ?? []) add(s.id, p)
+  }
+  return out
+}
+
+/** ファイルの import の木：ファイル → import するワークスペースのファイル。循環になる参照は入れず、cycles に返す */
+export function scopeGraph(o: Outline, derived?: ReadonlyMap<string, string[]>): { imports: Map<string, string[]>; cycles: ScopeNeed[] } {
+  const imports = new Map<string, string[]>((o.files ?? []).map((f) => [f.path, []]))
+  const reaches = (a: string, b: string): boolean => {
+    const seen = new Set<string>()
+    const st = [a]
+    while (st.length) {
+      const v = st.pop()!
+      if (v === b) return true
+      if (seen.has(v)) continue
+      seen.add(v)
+      st.push(...(imports.get(v) ?? []))
+    }
+    return false
+  }
+  const cycles: ScopeNeed[] = []
+  for (const n of scopeNeeds(o, derived)) {
+    const list = imports.get(n.from)
+    if (!list || list.includes(n.to)) continue
+    if (reaches(n.to, n.from)) cycles.push(n)
+    else list.push(n.to)
+  }
+  for (const list of imports.values()) list.sort()
+  return { imports, cycles }
+}
+
+/** ファイルの先頭（header）の import を、木に合わせて書き換える。ワークスペースのファイルの import だけを入れ替え、ほかは残す */
+export function headerWithImports(header: string, imports: string[], workspaceModules: Set<string>): string {
+  const lines = header.split('\n').filter((l) => {
+    const m = /^import\s+(\S+)\s*$/.exec(l.trim())
+    return !(m && workspaceModules.has(m[1]))
+  })
+  const lastImport = lines.reduce((at, l, i) => (/^import\s/.test(l.trim()) ? i : at), -1)
+  const add = imports.map((m) => `import ${m}`)
+  lines.splice(lastImport + 1, 0, ...add)
+  return lines.join('\n')
+}
+
+/** ファイルごとの正本の元（import を木に合わせた1ファイルの文書） */
+export function fileOutlines(o: Outline, root: string, derived?: ReadonlyMap<string, string[]>): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
+  const { imports, cycles } = scopeGraph(o, derived)
+  const modules = new Set((o.files ?? []).map((f) => moduleOf(f.path, root)))
+  const files = new Map<string, Outline>()
+  for (const f of o.files ?? []) {
+    const part = fileOutline(o, f.path)
+    const mods = (imports.get(f.path) ?? []).map((p) => moduleOf(p, root))
+    files.set(f.path, { ...part, header: headerWithImports(part.header, mods, modules) })
+  }
+  return { files, imports, cycles }
+}
+
+/** changed のファイルを（間接に）import しているファイル。changed は含めない */
+export function dependentsOf(imports: Map<string, string[]>, changed: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  const base = new Set(changed)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const [f, list] of imports)
+      if (!out.has(f) && !base.has(f) && list.some((x) => base.has(x) || out.has(x))) {
+        out.add(f)
+        grew = true
+      }
+  }
+  return out
+}

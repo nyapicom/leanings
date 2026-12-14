@@ -4,10 +4,10 @@ use crate::i18n::tr;
 use std::path::Path;
 use std::process::Command;
 
-/// 試作用の既定の文書（リポジトリの lean/Docs/Example.lean）
+/// 試作用の既定の文書（リポジトリの lean/Docs/Guide.lean。そのフォルダをワークスペースとして開く）
 #[tauri::command]
 pub fn default_doc_path() -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/Example.lean");
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/Guide.lean");
     p.canonicalize().unwrap_or(p).to_string_lossy().into_owned()
 }
 

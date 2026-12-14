@@ -133,6 +133,12 @@ export class LeanClient {
     })
   }
 
+  /** 閉じて開き直す（import 先が変わったとき。言語サーバーは開くときに Lake で import 先を作り直す） */
+  reopen(path: string, text: string, version: number) {
+    this.close(path)
+    this.open(path, text, version)
+  }
+
   close(path: string) {
     const f = this.files.get(path)
     if (!f) return
