@@ -389,3 +389,7 @@ export function lockedChange(prev: Outline, next: Outline, locked: Map<string, s
 }
 
 export const store = new DocStore()
+
+// 開発中にこのモジュール（と、これが import するもの）を書き換えたら、ページごと読み直す。
+// 差し替えると空の store ができ、画面の側が覚えている正本を空の文書で書き換えてしまう
+if (import.meta.hot) import.meta.hot.accept(() => location.reload())

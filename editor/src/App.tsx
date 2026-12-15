@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
-import { cycleFix, dependentsOf, fileOutlines, homeOf, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
+import { cycleFix, dependentsOf, fileOutlines, homeOf, isSplitFile, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -290,9 +290,12 @@ export default function App() {
       if (prev === undefined && !part.sentences.length) continue
       changed.set(p, text)
     }
-    // 文書から消えたファイル（循環を直して作ったファイルを ⌘Z で戻したとき。ADR 0075）は空にする。
-    // `import Leanings` がなくなるので、次に開くときは文書として読まない
-    for (const p of lastTexts.current.keys()) if (!files.has(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
+    // 文書から消えたファイル（循環を直して・分けて作ったファイルを ⌘Z で戻したとき。ADR 0075・0095）は空にする。
+    // `import Leanings` がなくなるので、次に開くときは文書として読まない。空にするのはエディタが作ったファイルだけ
+    // （書き手のファイルは消さない。文書が読み込み前の空の状態になったときに全部を空にしないためにも）
+    if (o.files?.length)
+      for (const p of lastTexts.current.keys())
+        if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
     if (!changed.size) return
     // 書き換えたファイルを（間接に）import しているファイル。書き換えたファイルどうしでも、import 先が変われば開き直す
     const reopen = new Set<string>()

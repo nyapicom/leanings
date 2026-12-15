@@ -341,8 +341,8 @@ export function keyBetween(a: string, b: string | null): string {
   }
 }
 
-/** エディタが分けて作ったファイル（`…/f_<鍵>.lean`）か */
-const isSplitFile = (path: string) => /\/f_[0-9a-z]+\.lean$/.test(path)
+/** エディタが作ったファイル（`…/f_<鍵>.lean`。ADR 0075・0095）か。空にしてよいのはこれだけ */
+export const isSplitFile = (path: string) => /\/f_[0-9a-z]+\.lean$/.test(path)
 
 /** 根（どの文からも指されない文）の並び。files の順（パスの順）に読み直したときの並びも求められる */
 function rootOrder(o: Outline, reload: boolean): string[] {
