@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, mathlibImports, mergeOutlines, scopeGraph, withHomes } from './workspace.ts'
+import { cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -130,4 +130,73 @@ test('宣言した関係はワークスペースで1つにまとめ、最初の�
   assert.deepEqual(o.relations, [rel])
   assert.match(outlineToLean(fileOutline(o, '/w/A.lean')), /sentence ⟨stage⟩ "段階" "→" order/)
   assert.doesNotMatch(outlineToLean(fileOutline(o, '/w/B.lean')), /⟨stage⟩/)
+})
+
+test('識別子にならないファイル名は «» で囲んで import する', () => {
+  assert.equal(moduleOf('/w/Notes/concept-v2/f_i.lean', '/w'), 'Notes.«concept-v2».f_i')
+  assert.equal(moduleOf('/w/Notes/A.lean', '/w'), 'Notes.A')
+})
+
+test('keyBetween：前後の鍵の間の鍵を作る', () => {
+  for (const [a, b] of [['', null], ['', '1'], ['1', '2'], ['1', '10z'], ['z', null], ['', '01']] as const) {
+    const k = keyBetween(a, b)
+    assert.ok(a < k && (b === null || k < b), `${a} < ${k} < ${b}`)
+    assert.ok(!k.endsWith('0'))
+  }
+})
+
+// 根 r1（子 c1..c4、それぞれ子を3つ持つ）と根 r2（子1つ）。全部で 1+4*4+2 = 19 文
+const big = () => {
+  const sents: Sentence[] = [s('r1', { items: ['c1', 'c2', 'c3', 'c4'].map((id) => ({ kind: '•' as const, id })) })]
+  for (const c of ['c1', 'c2', 'c3', 'c4']) {
+    sents.push(s(c, { items: [1, 2, 3].map((i) => ({ kind: '•' as const, id: `${c}_${i}` })) }))
+    for (const i of [1, 2, 3]) sents.push(s(`${c}_${i}`))
+  }
+  sents.push(s('r2', { items: [{ kind: '•', id: 'r2_1' }] }), s('r2_1'))
+  return mergeOutlines([
+    { path: '/w/Notes/doc-1.lean', outline: doc(...sents) },
+    { path: '/w/Notes/z.lean', outline: doc(s('z1')) },
+  ])
+}
+
+test('大きなファイルは部分木の切れ目で分け、根の並びを変えない（ADR 0095）', () => {
+  const o = big()
+  const next = splitFile(o, '/w/Notes/doc-1.lean', new Map(), 8)!
+  const h = homesOf(next)
+  // r1 は収まらないので頭だけを残し、子の部分木（4文ずつ）を新しいファイルへ
+  assert.equal(h.r1, '/w/Notes/doc-1.lean')
+  const created = next.files!.map((f) => f.path).filter((p) => p.includes('/doc-1/'))
+  assert.equal(created.length, 3)
+  assert.deepEqual([h.c1, h.c2_3, h.c3, h.c4_1, h.r2_1], [created[0], created[0], created[1], created[1], created[2]])
+  // パスの順で元のファイルの直後、z.lean の前
+  assert.deepEqual(next.files!.map((f) => f.path), ['/w/Notes/doc-1.lean', ...created, '/w/Notes/z.lean'])
+  // 分けたファイルをもう一度分けても、その直後に来る
+  const again = splitFile(next, created[0], new Map(), 2)
+  assert.ok(again)
+  const paths = again.files!.map((f) => f.path)
+  assert.deepEqual(paths, [...paths].sort())
+  assert.ok(paths.indexOf(created[0]) < paths.findIndex((p) => p.startsWith(created[0].replace(/\.lean$/, '/'))))
+})
+
+test('分けると循環が増える・書き手の Lean がある・小さいファイルは分けない', () => {
+  const o = clone(big())
+  get(o, 'c1_1')!.formal = 'r2_1'
+  get(o, 'r2_1')!.formal = 'c1_2'
+  assert.equal(splitFile(o, '/w/Notes/doc-1.lean', new Map(), 8), null)
+  const raw = { ...big(), rawAfter: { c1: 'def x := 1' } }
+  assert.equal(splitFile(raw, '/w/Notes/doc-1.lean', new Map(), 8), null)
+  const small = big()
+  assert.equal(splitLarge(small), small)
+  assert.notEqual(splitLarge(big(), new Map(), 10, 8), big())
+})
+
+test('分けて作ったファイルが空になれば文書から外す', () => {
+  const o = splitFile(big(), '/w/Notes/doc-1.lean', new Map(), 8)!
+  const gone = clone(o)
+  const last = o.files!.filter((f) => f.path.includes('/doc-1/')).at(-1)!.path
+  const h = homesOf(o)
+  gone.sentences = gone.sentences.filter((x) => h[x.id] !== last)
+  get(gone, 'r1')!.items = get(gone, 'r1')!.items.filter((i) => gone.sentences.some((x) => x.id === i.id))
+  const out = splitLarge(gone, new Map(), 100)
+  assert.equal(out.files!.length, o.files!.length - 1)
 })

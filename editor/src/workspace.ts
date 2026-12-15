@@ -33,9 +33,7 @@ export function outlineFromFiles(files: { path: string; source: string; doc: Doc
 export function homesOf(o: Outline): Record<string, string> {
   const first = o.files?.[0]?.path ?? ''
   const home: Record<string, string> = { ...o.home }
-  const parent = new Map<string, string>()
-  for (const s of o.sentences)
-    for (const c of [...s.froms.flat(), ...s.items.map((i) => i.id)]) if (!parent.has(c)) parent.set(c, s.id)
+  const parent = firstParents(o)
   const index = new Map(o.sentences.map((s, i) => [s.id, i]))
   const resolving = new Set<string>()
   const resolve = (id: string): string => {
@@ -53,6 +51,14 @@ export function homesOf(o: Outline): Record<string, string> {
   }
   for (const s of o.sentences) if (!home[s.id]) home[s.id] = resolve(s.id) || first
   return home
+}
+
+/** 文の親（文書の並びで最初にその文を指している文） */
+function firstParents(o: Outline): Map<string, string> {
+  const parent = new Map<string, string>()
+  for (const s of o.sentences)
+    for (const c of [...s.froms.flat(), ...s.items.map((i) => i.id)]) if (!parent.has(c) && c !== s.id) parent.set(c, s.id)
+  return parent
 }
 
 /** 置き場の決まっていない文に置き場を決めた文書（変わらなければ同じもの） */
@@ -100,7 +106,12 @@ export function mergeDocs(docs: DocJson[]): DocJson {
 /** パスのモジュール名（Lake プロジェクトの根からの相対パス。`Docs/A.lean` → `Docs.A`） */
 export function moduleOf(path: string, root: string): string {
   const rel = path.startsWith(root + '/') ? path.slice(root.length + 1) : path
-  return rel.replace(/\.lean$/, '').split('/').join('.')
+  // 識別子にならない名前（`concept-v2` など）は «» で囲む
+  return rel
+    .replace(/\.lean$/, '')
+    .split('/')
+    .map((c) => (/^[A-Za-z_][A-Za-z0-9_']*$/.test(c) ? c : `«${c}»`))
+    .join('.')
 }
 
 /** 項の中で参照している文の ID（`h_<ID>` の仮定も文として数える） */
@@ -300,4 +311,163 @@ export function cycleFix(o: Outline, need: ScopeNeed, newPath: string, derived: 
     if (after.every((k) => before.has(k))) return { outline: next, ...t }
   }
   return null
+}
+
+// ---- 大きなファイルの自動の分割（ADR 0095）----
+// 証明の仮定はファイルと import 先の文なので（ADR 0064）、ファイルを分けると仮定が絞られる。
+// 根の並びはファイルのパスの順で決まる（ADR 0063）ので、分けたファイルは元のファイルと同じ名前のフォルダに置き、
+// パスの順で元のファイルの直後に来る管理用の名前にする。
+
+/** この数より多くの文を持つファイルを分ける */
+export const SPLIT_AT = 100
+/** 分けた1つのファイルの文の数の目安 */
+export const CHUNK = 50
+
+const KEY_CHARS = '0123456789abcdefghijklmnopqrstuvwxyz'
+
+/** a < k < b（文字列の順）の鍵。a が '' なら下限なし、b が null なら上限なし。末尾を '0' にしないので、どの鍵の前にも鍵を作れる */
+export function keyBetween(a: string, b: string | null): string {
+  let prefix = ''
+  for (let i = 0; ; i++) {
+    const ca = i < a.length ? KEY_CHARS.indexOf(a[i]) : 0
+    const cb = b !== null && i < b.length ? KEY_CHARS.indexOf(b[i]) : KEY_CHARS.length
+    if (ca === cb) {
+      prefix += KEY_CHARS[ca]
+      continue
+    }
+    const mid = Math.floor((ca + cb) / 2)
+    if (mid > ca) return prefix + KEY_CHARS[mid]
+    return prefix + KEY_CHARS[ca] + keyBetween(a.slice(i + 1), null)
+  }
+}
+
+/** エディタが分けて作ったファイル（`…/f_<鍵>.lean`）か */
+const isSplitFile = (path: string) => /\/f_[0-9a-z]+\.lean$/.test(path)
+
+/** 根（どの文からも指されない文）の並び。files の順（パスの順）に読み直したときの並びも求められる */
+function rootOrder(o: Outline, reload: boolean): string[] {
+  const parent = firstParents(o)
+  const home = homesOf(o)
+  const fileIndex = new Map([...(o.files ?? [])].sort((a, b) => (a.path < b.path ? -1 : 1)).map((f, i) => [f.path, i]))
+  const roots = o.sentences.map((s, i) => ({ id: s.id, i })).filter((r) => !parent.has(r.id))
+  if (reload) roots.sort((a, b) => (fileIndex.get(home[a.id]) ?? 0) - (fileIndex.get(home[b.id]) ?? 0) || a.i - b.i)
+  return roots.map((r) => r.id)
+}
+
+/**
+ * 1つのファイルを分ける案。文書の木（最初の親でたどる）を部分木の切れ目で CHUNK ほどの塊に分け、新しいファイルへ移す。
+ * 部分木が CHUNK より大きければ、その頭の文だけにして子の部分木で切る。元のファイルに残すのは、頭の文だけ（案1）か、
+ * 先行順で最初の塊（案2）。
+ * 書き手の Lean を持つファイル、移すと循環が増える・根の並びが変わる案は分けない（null）
+ */
+export function splitFile(o: Outline, path: string, derived: ReadonlyMap<string, string[]> = new Map(), chunk = CHUNK): Outline | null {
+  const home = homesOf(o)
+  if (Object.keys(o.rawAfter).some((id) => (home[id] ?? o.home?.[id]) === path)) return null
+  const mine = o.sentences.filter((s) => home[s.id] === path)
+  const inFile = new Set(mine.map((s) => s.id))
+  const parent = firstParents(o)
+  const kids = new Map<string, string[]>()
+  for (const s of mine) {
+    const list: string[] = []
+    for (const c of [...s.froms.flat(), ...s.items.map((i) => i.id)])
+      if (inFile.has(c) && parent.get(c) === s.id && !list.includes(c)) list.push(c)
+    kids.set(s.id, list)
+  }
+  const sizes = new Map<string, number>()
+  const size = (id: string): number => {
+    if (!sizes.has(id)) {
+      sizes.set(id, 1)
+      sizes.set(id, 1 + (kids.get(id) ?? []).reduce((n, k) => n + size(k), 0))
+    }
+    return sizes.get(id)!
+  }
+  const seen = new Set<string>()
+  const preorder = (id: string, out: string[] = []): string[] => {
+    if (seen.has(id)) return out
+    seen.add(id)
+    out.push(id)
+    for (const k of kids.get(id) ?? []) preorder(k, out)
+    return out
+  }
+  // 塊の単位：収まる部分木はまるごと、収まらなければ頭の文だけにして子へ下りる（head）
+  const units: { ids: string[]; head: boolean }[] = []
+  const expand = (id: string) => {
+    if (seen.has(id)) return
+    if (size(id) <= chunk) return void units.push({ ids: preorder(id), head: false })
+    seen.add(id)
+    units.push({ ids: [id], head: true })
+    for (const k of kids.get(id) ?? []) expand(k)
+  }
+  const heads = mine.filter((s) => !inFile.has(parent.get(s.id) ?? '')).map((s) => s.id)
+  heads.forEach(expand)
+  // 親をたどると輪になる文（根につながらない）は最後に
+  for (const s of mine) expand(s.id)
+  const pack = (us: string[][]): string[][] => {
+    const chunks: string[][] = []
+    for (const u of us) {
+      const last = chunks[chunks.length - 1]
+      if (last && last.length + u.length <= chunk) last.push(...u)
+      else chunks.push([...u])
+    }
+    return chunks
+  }
+  // 案1：頭の文だけを元のファイルに残し、部分木を新しいファイルへ（頭の証明は子孫を使い、子孫は頭を使わないことが多い）
+  // 案2：先行順に並べたまま切る（最初の塊が元のファイル）
+  const tries: string[][][] = []
+  const tops = units.filter((u) => u.head).flatMap((u) => u.ids)
+  if (tops.length) tries.push([tops, ...pack(units.filter((u) => !u.head).map((u) => u.ids))])
+  tries.push(pack(units.map((u) => u.ids)))
+  // 新しいファイルは元のファイルと同じ名前のフォルダの、今ある中身より前（パスの順で元のファイルの直後）
+  const dir = path.replace(/\.lean$/, '')
+  const entries = (o.files ?? []).filter((f) => f.path.startsWith(dir + '/')).map((f) => f.path.slice(dir.length + 1).split('/')[0])
+  const keys: string[] = []
+  for (const e of entries) {
+    const m = /^f_([0-9a-z]+)(\.lean)?$/.exec(e)
+    if (!m) return null
+    keys.push(m[1])
+  }
+  const hi = keys.length ? keys.reduce((a, b) => (a < b ? a : b)) : null
+  const before = new Set(scopeGraph(o, derived).cycles.map(needKey))
+  const order = rootOrder(o, false)
+  for (const chunks of tries) {
+    if (chunks.length < 2) continue
+    const moved: Record<string, string> = {}
+    const created: FileInfo[] = []
+    let key = ''
+    for (const c of chunks.slice(1)) {
+      key = keyBetween(key, hi)
+      const p = `${dir}/f_${key}.lean`
+      created.push({ path: p, header: 'import Leanings' })
+      for (const id of c) moved[id] = p
+    }
+    const files = [...(o.files ?? []), ...created].sort((a, b) => (a.path < b.path ? -1 : 1))
+    // 最初のファイルは関係の宣言を書く場所なので、並べ替えで変えない
+    if (o.files?.length && files[0].path !== o.files[0].path) return null
+    const next: Outline = { ...o, files, home: { ...home, ...moved } }
+    if (!scopeGraph(next, derived).cycles.every((n) => before.has(needKey(n)))) continue
+    const after = rootOrder(next, true)
+    if (order.some((id, i) => after[i] !== id)) continue
+    return next
+  }
+  return null
+}
+
+const tried = new WeakSet<Outline>()
+
+/**
+ * 文が SPLIT_AT より多いファイルを分け（splitFile）、エディタが分けて作ったファイルで空になったものを文書から外す。
+ * 変わらなければ同じもの。分けられなかった文書は覚えて、同じ文書では試し直さない
+ */
+export function splitLarge(o: Outline, derived: ReadonlyMap<string, string[]> = new Map(), limit = SPLIT_AT, chunk = CHUNK): Outline {
+  if (!o.files?.length || tried.has(o)) return o
+  const home = homesOf(o)
+  const count = new Map<string, number>()
+  for (const s of o.sentences) count.set(home[s.id], (count.get(home[s.id]) ?? 0) + 1)
+  for (const id of Object.keys(o.rawAfter)) count.set(home[id] ?? o.home?.[id] ?? '', (count.get(home[id] ?? o.home?.[id] ?? '') ?? 0) + 1)
+  let out = o
+  const empty = o.files.filter((f) => isSplitFile(f.path) && !count.get(f.path))
+  if (empty.length) out = { ...out, files: o.files.filter((f) => !empty.includes(f)) }
+  for (const f of o.files) if ((count.get(f.path) ?? 0) > limit) out = splitFile(out, f.path, derived, chunk) ?? out
+  if (out === o) tried.add(o)
+  return out
 }

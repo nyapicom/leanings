@@ -3,7 +3,7 @@
 import { T } from './i18n/index.ts'
 import { ancestry, flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
 import type { Outline } from './model.ts'
-import { withHomes } from './workspace.ts'
+import { splitLarge, withHomes } from './workspace.ts'
 
 /** 描き直した後にカーソルを置く場所。to があれば、そこまでを選ぶ */
 export type Hint = { key?: string; id: string; parent?: string | null; offset?: number; end?: boolean; to?: Hint }
@@ -229,11 +229,11 @@ class DocStore {
   }
 
   /**
-   * 置き場（ファイル）の決まっていない文に置き場を決める（ADR 0063）。正本に書く前に呼ぶ。
-   * 配置は変わらないので描き直さず、取り消しの単位にもしない
+   * 置き場（ファイル）の決まっていない文に置き場を決め（ADR 0063）、大きくなったファイルを分ける（ADR 0095）。
+   * 正本に書く前に呼ぶ。配置は変わらないので描き直さず、取り消しの単位にもしない
    */
   settleHomes() {
-    this.outline = withHomes(this.outline)
+    this.outline = splitLarge(withHomes(this.outline), this.derived)
   }
 
   /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
