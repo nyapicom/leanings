@@ -5,6 +5,7 @@ import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { cursorPosition, getCurrentWindow } from '@tauri-apps/api/window'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
@@ -511,9 +512,13 @@ export default function App() {
     getCurrentWebview()
       .onDragDropEvent((e) => {
         if (e.payload.type !== 'drop') return
-        // macOS の wry は落とした位置をウィンドウのポイント（論理座標）のまま「物理」として渡す。ほかは物理の画素
-        const r = /Mac/.test(navigator.userAgent) ? 1 : devicePixelRatio || 1
-        dropRef.current(e.payload.paths, e.payload.position.x / r, e.payload.position.y / r)
+        const paths = e.payload.paths
+        // 落とした位置は、カーソルの画面上の位置からウィンドウの中身の左上を引いて求める。
+        // e.payload.position は macOS ではポイントのまま「物理」と名乗り、縦もずれる（wry 0.58）
+        const w = getCurrentWindow()
+        void Promise.all([cursorPosition(), w.innerPosition(), w.scaleFactor()])
+          .then(([c, p, k]) => dropRef.current(paths, (c.x - p.x) / k, (c.y - p.y) / k))
+          .catch(() => {})
       })
       .then((f) => (gone ? f() : (off = f)))
       .catch(() => {})
