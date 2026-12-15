@@ -11,7 +11,7 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{ "title": "Leanings", "width": 1200, "height": 800 }],
+    "windows": [{ "title": "Leanings", "width": 1200, "height": 800, "dragDropEnabled": false }],
     "security": { "csp": null }
   },
   "bundle": {

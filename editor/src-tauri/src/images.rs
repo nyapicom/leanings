@@ -110,20 +110,6 @@ pub fn add_image(dir: String, id: String, ext: String, data: String) -> Result<S
     Ok(name)
 }
 
-/// 行にファイル（Finder から落としたもの）の画像を写して付ける。画像でなければ Ok(None)
-#[tauri::command]
-pub fn add_image_file(dir: String, id: String, path: String) -> Result<Option<String>, String> {
-    let src = Path::new(&path);
-    let Some(ext) = src.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()) else { return Ok(None) };
-    if !EXTS.contains(&ext.as_str()) {
-        return Ok(None);
-    }
-    let (name, p) = new_name(&dir, &id, &ext)?;
-    std::fs::create_dir_all(images_dir(&dir)).map_err(|e| e.to_string())?;
-    std::fs::copy(src, &p).map_err(|e| e.to_string())?;
-    Ok(Some(name))
-}
-
 /// 付けた画像を外す
 #[tauri::command]
 pub fn remove_image(dir: String, name: String) -> Result<(), String> {

@@ -129,7 +129,8 @@ export const SentenceKeys = Extension.create({
             }
             return false
           },
-          // 画面の中の画像（ほかのアプリから引いてきたもの）は落とした行に付ける。ほかは落とさせない
+          // 画像（Finder やほかのアプリから落としたもの）は落とした行に付ける。ほかは落とさせない。
+          // Finder のファイルもここに来るよう、Tauri の落とし込みは切っている（tauri.conf.json の dragDropEnabled。Tauri の位置は macOS でずれる）
           handleDrop: (view, event) => {
             const imgs = imageFiles(event.dataTransfer)
             const id = imgs.length ? rowIdAt(editor, event.clientX, event.clientY) : null

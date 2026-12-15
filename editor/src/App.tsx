@@ -4,8 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { getCurrentWebview } from '@tauri-apps/api/webview'
-import { cursorPosition, getCurrentWindow } from '@tauri-apps/api/window'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
@@ -38,7 +36,6 @@ import {
   runningActions,
   runningKey,
   imageExt,
-  rowIdAt,
   viewActions,
   viewsKey,
   type AttachedImage,
@@ -496,37 +493,6 @@ export default function App() {
       .catch((e) => setStatus(T.common.error(String(e))))
       .finally(() => void loadImages(ws))
   }
-  // Finder から落とした画像のファイルは、落とした行に付ける（Tauri がファイルの落とし込みを受けるので、DOM の drop には来ない）
-  const dropRef = useRef<(paths: string[], x: number, y: number) => void>(() => {})
-  dropRef.current = (paths, x, y) => {
-    const ws = workspace
-    const id = editor && rowIdAt(editor, x, y)
-    if (!ws || !id) return
-    void Promise.all(paths.map((path) => invoke('add_image_file', { dir: ws, id, path })))
-      .catch((e) => setStatus(T.common.error(String(e))))
-      .finally(() => void loadImages(ws))
-  }
-  useEffect(() => {
-    let off: (() => void) | undefined
-    let gone = false
-    getCurrentWebview()
-      .onDragDropEvent((e) => {
-        if (e.payload.type !== 'drop') return
-        const paths = e.payload.paths
-        // 落とした位置は、カーソルの画面上の位置からウィンドウの中身の左上を引いて求める。
-        // e.payload.position は macOS ではポイントのまま「物理」と名乗り、縦もずれる（wry 0.58）
-        const w = getCurrentWindow()
-        void Promise.all([cursorPosition(), w.innerPosition(), w.scaleFactor()])
-          .then(([c, p, k]) => dropRef.current(paths, (c.x - p.x) / k, (c.y - p.y) / k))
-          .catch(() => {})
-      })
-      .then((f) => (gone ? f() : (off = f)))
-      .catch(() => {})
-    return () => {
-      gone = true
-      off?.()
-    }
-  }, [])
   useEffect(() => {
     if (!editor) return
     whenNotComposing(editor, () => {
