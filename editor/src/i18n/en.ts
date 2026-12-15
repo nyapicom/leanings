@@ -410,6 +410,7 @@ export const en: typeof ja = {
     viewOpen: 'Open',
     viewRemove: 'Remove',
     viewRemoveSure: 'Press again to remove',
+    imageRemove: 'Remove image',
   },
   commands: {
     badOutput: (x: string) => `output must be report, edits, place or html (${x})`,

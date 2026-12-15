@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
@@ -35,8 +36,11 @@ import {
   pullTexts,
   runningActions,
   runningKey,
+  imageExt,
+  rowIdAt,
   viewActions,
   viewsKey,
+  type AttachedImage,
   type RunningState,
   render,
   setRelation,
@@ -448,13 +452,82 @@ export default function App() {
     return true
   }
   viewActions.remove = (id) => void writeView(id, '')
+
+  // ---- 行に付けた画像（ADR 0098）。`.leanings/images/<文の ID>-<時刻>.<拡張子>` ----
+  const [images, setImages] = useState<Record<string, AttachedImage[]>>({})
+  const loadImages = (ws: string) =>
+    invoke<[string, string, string][]>('list_images', { dir: ws })
+      .then((xs) => {
+        if (workspaceRef.current !== ws) return
+        const m: Record<string, AttachedImage[]> = {}
+        for (const [id, name, url] of xs) (m[id] ??= []).push({ name, url })
+        setImages(m)
+      })
+      .catch((e) => setStatus(T.common.error(String(e))))
+  useEffect(() => {
+    setImages({})
+    if (workspace) void loadImages(workspace)
+  }, [workspace])
+  /** 貼り付けた画像を行に付ける */
+  viewActions.addImages = async (id, files) => {
+    const ws = workspace
+    if (!ws) return
+    try {
+      for (const f of files) {
+        const url = await new Promise<string>((ok, ng) => {
+          const r = new FileReader()
+          r.onload = () => ok(String(r.result))
+          r.onerror = () => ng(r.error)
+          r.readAsDataURL(f)
+        })
+        const ext = imageExt(f)
+        if (ext) await invoke('add_image', { dir: ws, id, ext, data: url.slice(url.indexOf(',') + 1) })
+      }
+    } catch (e) {
+      setStatus(T.common.error(String(e)))
+    }
+    await loadImages(ws)
+  }
+  viewActions.removeImage = (name) => {
+    const ws = workspace
+    if (!ws) return
+    invoke('remove_image', { dir: ws, name })
+      .catch((e) => setStatus(T.common.error(String(e))))
+      .finally(() => void loadImages(ws))
+  }
+  // Finder から落とした画像のファイルは、落とした行に付ける（Tauri がファイルの落とし込みを受けるので、DOM の drop には来ない）
+  const dropRef = useRef<(paths: string[], x: number, y: number) => void>(() => {})
+  dropRef.current = (paths, x, y) => {
+    const ws = workspace
+    const id = editor && rowIdAt(editor, x, y)
+    if (!ws || !id) return
+    void Promise.all(paths.map((path) => invoke('add_image_file', { dir: ws, id, path })))
+      .catch((e) => setStatus(T.common.error(String(e))))
+      .finally(() => void loadImages(ws))
+  }
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let gone = false
+    getCurrentWebview()
+      .onDragDropEvent((e) => {
+        if (e.payload.type !== 'drop') return
+        const r = devicePixelRatio || 1
+        dropRef.current(e.payload.paths, e.payload.position.x / r, e.payload.position.y / r)
+      })
+      .then((f) => (gone ? f() : (off = f)))
+      .catch(() => {})
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
   useEffect(() => {
     if (!editor) return
     whenNotComposing(editor, () => {
       const st = viewsKey.getState(editor.state)
-      editor.view.dispatch(editor.state.tr.setMeta(viewsKey, { folded: st?.folded ?? [], views }))
+      editor.view.dispatch(editor.state.tr.setMeta(viewsKey, { folded: st?.folded ?? [], views, images }))
     })
-  }, [editor, views])
+  }, [editor, views, images])
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
   /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる）。エディタの代わりにその旨を出す */

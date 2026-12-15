@@ -408,6 +408,7 @@ export const ja = {
     viewOpen: '開く',
     viewRemove: '外す',
     viewRemoveSure: 'もう一度押すと外す',
+    imageRemove: '画像を外す',
   },
   commands: {
     badOutput: (x: string) => `output は report・edits・place・html のどれか（${x}）`,

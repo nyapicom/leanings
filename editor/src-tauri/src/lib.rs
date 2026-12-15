@@ -12,6 +12,7 @@ mod ai;
 mod backup;
 mod env;
 mod i18n;
+mod images;
 mod lean;
 mod library;
 mod lsp;
@@ -67,6 +68,10 @@ pub fn run() {
             workspace::create_command,
             workspace::list_views,
             workspace::write_view,
+            images::list_images,
+            images::add_image,
+            images::add_image_file,
+            images::remove_image,
             workspace::open_path,
             library::fix_workspace,
             library::prepare_lean,

@@ -19,7 +19,7 @@ export { whenNotComposing } from './compose.ts'
 export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { placeAt, placements, unplaceable } from './clipboard.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
-export { viewActions, viewsKey } from './views.ts'
+export { imageExt, rowIdAt, viewActions, viewsKey, type AttachedImage } from './views.ts'
 export { highlightKey, provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 
 /**

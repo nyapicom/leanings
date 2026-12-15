@@ -10,6 +10,7 @@ import { crossing, selectedTops } from './selection.ts'
 import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray, zoomIn, zoomInto, zoomOut, bulletAt } from './structure.ts'
 import { clip, dropCut, pasteClip } from './clipboard.ts'
 import { afterComposing, compositionEvents } from './compose.ts'
+import { imageFiles, rowIdAt, viewActions } from './views.ts'
 
 export const SentenceKeys = Extension.create({
   name: 'sentenceKeys',
@@ -105,6 +106,13 @@ export const SentenceKeys = Extension.create({
             )
           },
           handlePaste: (view, event, slice) => {
+            // 画像はカーソルの行に付ける（ADR 0098）。本文には入れない
+            const imgs = imageFiles(event.clipboardData)
+            if (imgs.length) {
+              const id = currentOcc(editor)?.id
+              if (id) viewActions.addImages(id, imgs)
+              return true
+            }
             const text = event.clipboardData?.getData('text/plain') ?? ''
             if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)
             if (text.includes('\n')) {
@@ -121,7 +129,13 @@ export const SentenceKeys = Extension.create({
             }
             return false
           },
-          handleDrop: () => true,
+          // 画面の中の画像（ほかのアプリから引いてきたもの）は落とした行に付ける。ほかは落とさせない
+          handleDrop: (view, event) => {
+            const imgs = imageFiles(event.dataTransfer)
+            const id = imgs.length ? rowIdAt(editor, event.clientX, event.clientY) : null
+            if (id) viewActions.addImages(id, imgs)
+            return true
+          },
           handleDOMEvents: {
             // 行頭の点（関係の記号）を押すと、その文にズームする（ADR 0039）
             mousedown: (view, event) => {
