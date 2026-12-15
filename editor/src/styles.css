@@ -95,7 +95,8 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 前提から Lean で導いた（定理でも主張でもない）文は緑の →（ADR 0085） */
 .editor li.follows-proved[data-rel="root"], .editor li.follows-proved[data-rel="•"] { list-style: none; }
 .editor li.follows-proved[data-rel="root"]::before, .editor li.follows-proved[data-rel="•"]::before {
-  content: "→"; position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
+  /* → は ⊢ と違い和文の中心近くに描かれるので、0.2em でなく 0.1em だけ上げる */
+  content: "→"; position: absolute; left: -18px; top: calc(2px - 0.1em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
 }
 /* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
 .editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
