@@ -126,7 +126,7 @@ export const Status = Extension.create({
 /**
  * 証明の状態（ADR 0011・0020）。done：証明済みの組（`<結論>|<proofKey>`）、established：確立した文の ID。
  * 証明済みの組は括弧を緑に、前提に確立していない文があれば括弧を点線に（条件付き）。確立した文は ✓ を緑に。
- * 同値が証明済みの類（ADR 0053）は ⇔ を緑に。定理への反証（ADR 0057）・余計な前提（ADR 0058。used：済んだ証明が使った前提）は行末に印。
+ * 前提から導いた文（定理でも主張でもない）は左に →（ADR 0085）。同値が証明済みの類（ADR 0053）は ⇔ を緑に。定理への反証（ADR 0057）・余計な前提（ADR 0058。used：済んだ証明が使った前提）は行末に印。
  */
 export type ProvedState = { done: string[]; established: string[]; used: Record<string, string[]> }
 export const provedKey = new PluginKey<ProvedState>('proved')
@@ -163,6 +163,9 @@ export const Proved = Extension.create({
                 if (isUnusedPremise(st?.used[n.attrs.parent], premises, n.attrs.id)) cls.push('unused-premise')
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
+              // 前提から導いた（ADR 0085）：前提のある証明済みの組を持つが、定理でも主張でもない文。左に → を出す
+              else if (n.attrs.id && !n.attrs.claimed && [...done].some((k) => k.startsWith(n.attrs.id + '|') && k.length > n.attrs.id.length + 1))
+                cls.push('follows-proved')
               if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
               // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
               if (n.attrs.rel === '-' && n.attrs.parent && est.has(n.attrs.parent)) cls.push('refutes-theorem')

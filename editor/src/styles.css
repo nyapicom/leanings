@@ -92,6 +92,11 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
 .editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
+/* 前提から Lean で導いた（定理でも主張でもない）文は緑の →（ADR 0085） */
+.editor li.follows-proved[data-rel="root"], .editor li.follows-proved[data-rel="•"] { list-style: none; }
+.editor li.follows-proved[data-rel="root"]::before, .editor li.follows-proved[data-rel="•"]::before {
+  content: "→"; position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
+}
 /* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
 .editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
 .editor li[data-unsupported]:not(.established)[data-rel="•"]::before { color: var(--unsupported); }
