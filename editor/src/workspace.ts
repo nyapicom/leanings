@@ -465,7 +465,8 @@ export function splitLarge(o: Outline, derived: ReadonlyMap<string, string[]> = 
   for (const s of o.sentences) count.set(home[s.id], (count.get(home[s.id]) ?? 0) + 1)
   for (const id of Object.keys(o.rawAfter)) count.set(home[id] ?? o.home?.[id] ?? '', (count.get(home[id] ?? o.home?.[id] ?? '') ?? 0) + 1)
   let out = o
-  const empty = o.files.filter((f) => isSplitFile(f.path) && !count.get(f.path))
+  // 最初のファイルは外さない（関係の宣言の置き場。外すと文書のファイルがなくなることもある）
+  const empty = o.files.filter((f, i) => i > 0 && isSplitFile(f.path) && !count.get(f.path))
   if (empty.length) out = { ...out, files: o.files.filter((f) => !empty.includes(f)) }
   for (const f of o.files) if ((count.get(f.path) ?? 0) > limit) out = splitFile(out, f.path, derived, chunk) ?? out
   if (out === o) tried.add(o)

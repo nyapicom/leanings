@@ -286,7 +286,7 @@ export default function App() {
       const text = outlineToLean(part)
       const prev = lastTexts.current.get(p)
       if (text === prev) continue
-      // まだないファイル（空のワークスペースの Main.lean）は、文ができてから作る
+      // まだないファイル（空のワークスペースの最初のファイル）は、文ができてから作る
       if (prev === undefined && !part.sentences.length) continue
       changed.set(p, text)
     }

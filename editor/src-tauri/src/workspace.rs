@@ -90,29 +90,48 @@ pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String>
     write(d.join("lean-toolchain"), &toolchain)?;
     write(d.join("lakefile.toml"), &lakefile)?;
     write(d.join(".gitignore"), ".lake/\n")?;
-    // ファイル名はモジュール名（Lean の識別子）になるので英字にする（書き手には見えない）
-    write(d.join(NOTES).join("Welcome.lean"), if is_en() { WELCOME_EN } else { WELCOME_JA })
+    // ファイル名はエディタが作るほかのファイルと同じ管理用の名前（書き手には見えない。ADR 0096）
+    write(fresh_doc(&d.join(NOTES)), if is_en() { WELCOME_EN } else { WELCOME_JA })
 }
 
-/// 説明の文書をワークスペースに入れる（既存のワークスペースでも。ADR 0089）。入れたファイルのパスを返す。
-/// - ファイルは文書のフォルダの `Welcome.lean`（あれば `Welcome2.lean`…）。
+/// エディタが作る文書のファイルの名前（`f_<鍵>.lean`。ADR 0064・0095・0096）。dir の中で、まだないか空のもの
+fn fresh_doc(dir: &Path) -> std::path::PathBuf {
+    let free = |p: &Path| std::fs::metadata(p).map(|m| m.len() == 0).unwrap_or(true);
+    (b'i'..=b'z')
+        .map(|c| dir.join(format!("f_{}.lean", c as char)))
+        .find(|p| free(p))
+        .unwrap_or_else(|| {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            dir.join(format!("f_z{:x}.lean", t))
+        })
+}
+
+/// 説明の文書をワークスペースに入れる（既存のワークスペースでも。ADR 0089・0096）。書いたファイルのパスを返す。
+/// - 書き手が末尾に書き足すときと同じく、文書の末尾（パスの順で最後のファイルの末尾）に足す。文書がなければ最初の文書を作る。
 /// - 文の ID（`s_w…`）が文書のどれかと重なれば、接頭辞を `s_w2…`・`s_w3…` とずらす（前に入れた説明が残っていても入れられる）。
 /// - 関係の宣言（`sentence ⟨名前⟩ …`）は、同じ名前がもう宣言してあれば入れない（書き手の宣言を上書きしない）。
-/// - Mathlib を使うワークスペースなら、ほかの文書と同じモジュールを import する（ADR 0070）
+///   足した宣言は、エディタが次に書くときに最初のファイルの頭へ移す（ADR 0077）。
+/// - 文書を作るときは、Mathlib を使うワークスペースならほかの文書と同じモジュールを import する（ADR 0070）
 #[tauri::command]
 pub fn restore_welcome(dir: String) -> Result<String, String> {
-    let docs: Vec<String> = list_docs(dir.clone())?.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    let paths = list_docs(dir.clone())?;
+    let docs: Vec<String> = paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     let src = welcome_for(if is_en() { WELCOME_EN } else { WELCOME_JA }, &docs);
-    let src = match crate::mathlib::workspace_mathlib(dir.clone()) {
-        Some(mods) if !mods.is_empty() => crate::mathlib::source_with_modules(&src, &mods),
-        _ => src,
+    let (p, text) = match (paths.last(), docs.last()) {
+        (Some(p), Some(last)) => {
+            // import の行（先頭）を除いた本文を足す
+            let body: Vec<&str> = src.lines().skip_while(|l| l.trim().is_empty() || l.starts_with("import ")).collect();
+            (std::path::PathBuf::from(p), format!("{}\n\n{}\n", last.trim_end(), body.join("\n").trim_end()))
+        }
+        _ => {
+            let src = match crate::mathlib::workspace_mathlib(dir.clone()) {
+                Some(mods) if !mods.is_empty() => crate::mathlib::source_with_modules(&src, &mods),
+                _ => src,
+            };
+            (std::path::PathBuf::from(new_doc_path(dir)), src)
+        }
     };
-    let base = Path::new(&new_doc_path(dir)).parent().map(Path::to_path_buf).unwrap_or_default();
-    let p = (1..)
-        .map(|i| base.join(if i == 1 { "Welcome.lean".to_string() } else { format!("Welcome{i}.lean") }))
-        .find(|p| !p.exists())
-        .unwrap();
-    std::fs::write(&p, src).map_err(|e| e.to_string())?;
+    std::fs::write(&p, text).map_err(|e| e.to_string())?;
     Ok(p.to_string_lossy().into_owned())
 }
 
@@ -147,7 +166,7 @@ fn welcome_for(sample: &str, docs: &[String]) -> String {
 pub fn new_doc_path(dir: String) -> String {
     let d = Path::new(&dir);
     let base = if d.join(NOTES).is_dir() { d.join(NOTES) } else { d.to_path_buf() };
-    base.join("Main.lean").to_string_lossy().into_owned()
+    fresh_doc(&base).to_string_lossy().into_owned()
 }
 
 /// 新しい文書を作る（すでにあれば作らない）
@@ -263,14 +282,21 @@ mod workspace_tests {
         let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean").canonicalize().unwrap();
         create_workspace_with(&lib, &dir).unwrap();
         assert!(d.join("lakefile.toml").is_file() && d.join("lean-toolchain").is_file());
-        assert_eq!(list_docs(dir.clone()).unwrap(), vec![d.join("Notes/Welcome.lean").to_string_lossy().into_owned()]);
+        let first = d.join("Notes/f_i.lean").to_string_lossy().into_owned();
+        assert_eq!(list_docs(dir.clone()).unwrap(), vec![first.clone()]);
         assert!(create_workspace_with(&lib, &dir).is_err(), "空でないフォルダには作らない");
-        assert_eq!(new_doc_path(dir.clone()), d.join("Notes/Main.lean").to_string_lossy().into_owned());
-        // 説明をもう一度入れる：ID をずらし、宣言済みの関係は入れない
+        assert_eq!(new_doc_path(dir.clone()), d.join("Notes/f_j.lean").to_string_lossy().into_owned());
+        // 説明をもう一度入れる：文書の末尾に足し、ID をずらし、宣言済みの関係は入れない
         let again = restore_welcome(dir.clone()).unwrap();
-        assert_eq!(again, d.join("Notes/Welcome2.lean").to_string_lossy().into_owned());
+        assert_eq!(again, first);
         let text = std::fs::read_to_string(&again).unwrap();
-        assert!(text.contains("sentence s_w2_0000 ") && !text.contains("s_w0") && !text.contains("sentence ⟨"));
+        let (old, new) = text.split_at(text.find("sentence s_w2_").unwrap());
+        assert!(old.contains("sentence s_w0000 ") && new.contains("sentence s_w2_0000 ") && !new.contains("s_w0"));
+        assert!(!new.contains("sentence ⟨") && !new.contains("import ") && text.matches("import Leanings").count() == 1);
+        // 文書がなければ最初の文書を作る（空のファイルは使ってよい）
+        std::fs::write(&first, "").unwrap();
+        assert_eq!(restore_welcome(dir.clone()).unwrap(), first);
+        assert!(std::fs::read_to_string(&first).unwrap().contains("sentence s_w0000 "));
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();
         }

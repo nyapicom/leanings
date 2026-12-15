@@ -200,3 +200,8 @@ test('分けて作ったファイルが空になれば文書から外す', () =>
   const out = splitLarge(gone, new Map(), 100)
   assert.equal(out.files!.length, o.files!.length - 1)
 })
+
+test('最初のファイルは、エディタが作った名前で空になっても文書から外さない', () => {
+  const o = mergeOutlines([{ path: '/w/Notes/f_i.lean', outline: doc() }])
+  assert.equal(splitLarge(o).files!.length, 1)
+})
