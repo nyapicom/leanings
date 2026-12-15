@@ -511,7 +511,8 @@ export default function App() {
     getCurrentWebview()
       .onDragDropEvent((e) => {
         if (e.payload.type !== 'drop') return
-        const r = devicePixelRatio || 1
+        // macOS の wry は落とした位置をウィンドウのポイント（論理座標）のまま「物理」として渡す。ほかは物理の画素
+        const r = /Mac/.test(navigator.userAgent) ? 1 : devicePixelRatio || 1
         dropRef.current(e.payload.paths, e.payload.position.x / r, e.payload.position.y / r)
       })
       .then((f) => (gone ? f() : (off = f)))
