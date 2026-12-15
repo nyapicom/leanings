@@ -35,6 +35,8 @@ import {
   pullTexts,
   runningActions,
   runningKey,
+  viewActions,
+  viewsKey,
   type RunningState,
   render,
   setRelation,
@@ -214,7 +216,7 @@ export default function App() {
           if (!store.locked.has(id)) store.locked.set(id, j.name)
         }
         st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobRunning(j.name) })
-      } else if (!j.result.applied) {
+      } else if (!j.result.applied && !j.result.view?.attached) {
         const n = j.result.edits?.length
         st.labels.push({ id: root, job: j.id, busy: false, text: T.app.jobFinished(j.name, n ?? 0) })
       }
@@ -224,6 +226,7 @@ export default function App() {
     if (!editor) return
     whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, st)))
   }, [editor, jobs])
+
 
   /** ファイルごとの Lean の結果をまとめて画面に反映する */
   const applyAll = useCallback(() => {
@@ -395,6 +398,43 @@ export default function App() {
   const [workspace, setWorkspace] = useState('')
   // 探して選んだ文の記録はワークスペースごと（ADR 0079）
   useEffect(() => setPickWorkspace(workspace), [workspace])
+
+  // ---- 行に付けた HTML（ADR 0092）。`.leanings/views/<文の ID>.html` ----
+  const [views, setViews] = useState<Record<string, string>>({})
+  const viewsRef = useRef(views)
+  viewsRef.current = views
+  useEffect(() => {
+    setViews({})
+    if (!workspace) return
+    invoke<[string, string][]>('list_views', { dir: workspace })
+      .then((xs) => workspaceRef.current === workspace && setViews(Object.fromEntries(xs)))
+      .catch(() => {})
+  }, [workspace])
+  /** 行に HTML を付ける（html が空なら外す） */
+  const writeView = async (id: string, html: string) => {
+    if (!workspace) return false
+    try {
+      await invoke('write_view', { dir: workspace, id, html })
+    } catch (e) {
+      setStatus(T.common.error(String(e)))
+      return false
+    }
+    setViews((v) => {
+      const next = { ...v }
+      if (html) next[id] = html
+      else delete next[id]
+      return next
+    })
+    return true
+  }
+  viewActions.remove = (id) => void writeView(id, '')
+  useEffect(() => {
+    if (!editor) return
+    whenNotComposing(editor, () => {
+      const st = viewsKey.getState(editor.state)
+      editor.view.dispatch(editor.state.tr.setMeta(viewsKey, { folded: st?.folded ?? [], views }))
+    })
+  }, [editor, views])
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
   /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる）。エディタの代わりにその旨を出す */
@@ -835,7 +875,8 @@ export default function App() {
     const title = job.result.title
     const id = job.id
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
-    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors), title, use.name, {
+    const view = cmd.output === 'html' ? viewsRef.current[ids[0]] : undefined
+    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view), title, use.name, {
       ask: (prompt) => invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
       show: (r) => updateJob(id, () => r),
@@ -1156,6 +1197,13 @@ export default function App() {
           result={report}
           onChange={(r) => updateJob(openJob, () => r)}
           onApply={applyChosen}
+          hasView={(id) => id in views}
+          onAttach={() => {
+            const job = jobs.find((j) => j.id === openJob)
+            const v = job?.result.view
+            if (!job || !v) return
+            void writeView(v.id, v.html).then((ok) => ok && updateJob(job.id, (r) => ({ ...r, view: r.view && { ...r.view, attached: true } })))
+          }}
           onPlace={(p) => {
             const job = jobs.find((j) => j.id === openJob)
             if (!job || !editor) return

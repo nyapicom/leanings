@@ -5,11 +5,12 @@
 // - view.ts：出現とモデルの対応（描き直し・本文の写し）
 // - structure.ts・selection.ts・clipboard.ts：構造の操作、複数行の選択、⌘X/⌘C/⌘V
 // - keys.ts：キーと入力の受け口。compose.ts：日本語入力・音声入力
-// - decorations.ts：行に重ねる印（開く・畳む、エラー、証明の状態）。suggest.ts：`[[` の候補
+// - decorations.ts：行に重ねる印（開く・畳む、エラー、証明の状態）。views.ts：行に付けた HTML。suggest.ts：`[[` の候補
 import StarterKit from '@tiptap/starter-kit'
 import { Doc, LeanLink, SentenceItem } from './schema.ts'
 import { Basis, FoldMarks, Highlight, Proved, Running, Status } from './decorations.ts'
 import { SentenceKeys } from './keys.ts'
+import { Views } from './views.ts'
 import { LinkSuggest } from './suggest.ts'
 import { Search } from '../search.ts'
 
@@ -18,6 +19,7 @@ export { whenNotComposing } from './compose.ts'
 export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { placeAt, placements, unplaceable } from './clipboard.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
+export { viewActions, viewsKey } from './views.ts'
 export { highlightKey, provedKey, runningActions, runningKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 
 /**
@@ -50,6 +52,7 @@ export const extensions = [
   Highlight,
   FoldMarks,
   Basis,
+  Views,
   SentenceKeys,
   Search,
 ]

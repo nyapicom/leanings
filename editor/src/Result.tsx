@@ -3,6 +3,18 @@ import { T } from './i18n/index.ts'
 import { useEffect, useRef } from 'react'
 import type { Edit } from './edits.ts'
 import { toggleRows } from './runCommand.ts'
+import { viewFrame } from './views.ts'
+
+/** 行に付ける HTML の下見（ADR 0092）。iframe は views.ts で作る（行の下に出すものと同じ） */
+function ViewPreview(props: { html: string; title: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const f = viewFrame(props.html, props.title)
+    box.current?.replaceChildren(f)
+    return () => f.remove()
+  }, [props.html, props.title])
+  return <div className="view-preview" ref={box} />
+}
 
 export interface EditRow {
   key: string
@@ -56,6 +68,8 @@ export interface ResultState {
   compare?: (chosen: Edit[]) => { before: string; after: string }
   /** 移す先の候補（output が place のとき） */
   places?: PlaceRow[]
+  /** 行に付ける HTML（output が html のとき。ADR 0092）。text は対象の文の本文（表示用） */
+  view?: { id: string; html: string; text?: string; attached?: boolean }
 }
 
 export function Result(props: {
@@ -67,6 +81,10 @@ export function Result(props: {
   onCancel: () => void
   /** 移す先の候補を選ぶ（ADR 0078） */
   onPlace: (p: PlaceRow) => void
+  /** HTML を行に付ける（ADR 0092） */
+  onAttach: () => void
+  /** 対象の行にもう HTML が付いているか */
+  hasView: (id: string) => boolean
 }) {
   const r = props.result
   const rows = useRef<(HTMLDivElement | null)[]>([])
@@ -91,6 +109,9 @@ export function Result(props: {
           if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosen.length && !checking && !r.busy && !r.applied) {
             e.preventDefault()
             props.onApply()
+          } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && r.view && !r.view.attached) {
+            e.preventDefault()
+            props.onAttach()
           }
         }}
       >
@@ -100,6 +121,11 @@ export function Result(props: {
             {hasEdits && !r.applied && (
               <button className="link" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
                 {T.result.apply(chosen.length)}
+              </button>
+            )}
+            {r.view && !r.view.attached && (
+              <button className="link" autoFocus onClick={props.onAttach}>
+                {props.hasView(r.view.id) ? T.result.attachReplace : T.result.attach}
               </button>
             )}
             {r.busy && (
@@ -215,7 +241,13 @@ export function Result(props: {
               })}
             </div>
           )}
-          <pre>{r.text}</pre>
+          {r.view && (
+            <div className="edits">
+              <div className="muted">{r.view.attached ? T.result.attached : T.result.viewHelp(r.view.text ?? r.view.id)}</div>
+              <ViewPreview html={r.view.html} title={r.title} />
+            </div>
+          )}
+          {r.text && <pre>{r.text}</pre>}
         </div>
       </div>
     </div>

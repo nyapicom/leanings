@@ -26,6 +26,7 @@ import {
   type Edit,
 } from './edits.ts'
 import type { EditRow, PlaceRow, ResultState } from './Result.tsx'
+import { extractHtml } from './views.ts'
 
 /** 書き換え案が Lean で通らないとき、エラーを渡して AI にやり直させる回数（ADR 0028） */
 export const RETRIES = 2
@@ -71,6 +72,12 @@ export async function runAiCommand(
     return show({ title, text: T.common.error(String(e)), busy: false })
   }
   if (cmd.output === 'place') return show({ title, text, busy: false, places: placeRows(o, text, ids, deps.label) })
+  // 行に付ける HTML（ADR 0092）。付けるかはユーザーが下見して決める
+  if (cmd.output === 'html') {
+    const got = extractHtml(text)
+    if (!got || !ids[0]) return show({ title, text: `${T.run.noHtml}\n\n${text}`, busy: false })
+    return show({ title, text: got.rest, busy: false, view: { id: ids[0], html: got.html, text: displayText(get(o, ids[0])?.text ?? '', deps.label).slice(0, 40) } })
+  }
   if (cmd.output !== 'edits') return show({ title, text, busy: false })
 
   /** 対象の外の文の子の並びの案（ADR 0040。除いて、報告の頭に書く） */

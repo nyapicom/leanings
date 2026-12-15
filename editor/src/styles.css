@@ -345,4 +345,12 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
 .editor .basis-item { color: var(--fg); cursor: pointer; line-height: 1.6; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
 .editor .basis-item:hover { text-decoration: underline; text-decoration-color: var(--muted); }
+/* 行に付けた HTML（ADR 0092） */
+.editor .view { margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; user-select: none; }
+.editor .view-head { display: flex; gap: 10px; align-items: baseline; padding: 2px 8px; font-size: 0.8em; color: var(--muted); }
+.editor .view-head span { flex: 1; }
+.editor .view.folded .view-head { border-bottom: none; }
+.view-frame { display: block; width: 100%; border: none; border-top: 1px solid var(--line); background: transparent; color-scheme: light dark; }
+.view-preview { padding: 0; }
+.view-preview .view-frame { border: 1px solid var(--line); border-radius: 6px; }
 

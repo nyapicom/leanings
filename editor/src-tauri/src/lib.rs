@@ -58,6 +58,8 @@ pub fn run() {
             lean::lean_check,
             workspace::list_commands,
             workspace::create_command,
+            workspace::list_views,
+            workspace::write_view,
             workspace::open_path,
             library::fix_workspace,
             library::prepare_lean,

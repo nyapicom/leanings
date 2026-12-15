@@ -316,3 +316,12 @@ test('移す先のコマンドには文書全体の木を ID つきで渡す（A
   const p = buildPrompt(cmd, o, 'Main.lean', 'SOURCE', ['b'])
   assert.ok(p.includes('P: P') && !p.includes('SOURCE'))
 })
+
+test('output: html のプロンプトは、付ける先の文と今付いている HTML を渡し、文書も入れる（ADR 0092）', () => {
+  const o: Outline = { header: '', rawAfter: {}, sentences: [{ ...emptySentence('s_a', 'デモ') }] }
+  const cmd = parseCommand('x', 'demo', '---\noutput: html\ntargets: sentence\n---\n手順')
+  assert.equal(cmd.error, undefined)
+  const p = buildPrompt(cmd, o, 'Main.lean', 'SOURCE', ['s_a'], [], '<p>old</p>')
+  assert.ok(p.includes('```html') && p.includes('<p>old</p>') && p.includes('SOURCE'))
+  assert.ok(!buildPrompt(cmd, o, 'Main.lean', 'SOURCE', ['s_a']).includes('<p>old</p>'))
+})

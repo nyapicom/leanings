@@ -199,6 +199,44 @@ pub fn create_command(dir: String, name: String, text: String) -> Result<String,
     Ok(p.to_string_lossy().into_owned())
 }
 
+/// 行に付けた HTML（ADR 0092）：`<dir>/.leanings/views/<文の ID>.html`。（文の ID, 中身）
+#[tauri::command]
+pub fn list_views(dir: String) -> Vec<(String, String)> {
+    let d = Path::new(&dir).join(".leanings").join("views");
+    let mut out: Vec<(String, String)> = std::fs::read_dir(&d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "html"))
+        .filter_map(|p| Some((p.file_stem()?.to_string_lossy().into_owned(), std::fs::read_to_string(&p).ok()?)))
+        .collect();
+    out.sort();
+    out
+}
+
+/// 文の ID はファイル名になるので、英数字と `_` だけを許す（パスを外へ出さない）
+fn view_path(dir: &str, id: &str) -> Result<std::path::PathBuf, String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("bad id: {id}"));
+    }
+    Ok(Path::new(dir).join(".leanings").join("views").join(format!("{id}.html")))
+}
+
+/// 行に HTML を付ける（あれば置き換える）。html が空なら外す
+#[tauri::command]
+pub fn write_view(dir: String, id: String, html: String) -> Result<(), String> {
+    let p = view_path(&dir, &id)?;
+    if html.is_empty() {
+        return match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&p, html).map_err(|e| e.to_string())
+}
+
 /// ファイルを既定のアプリで開く（macOS の open）
 #[tauri::command]
 pub fn open_path(path: String) -> Result<(), String> {

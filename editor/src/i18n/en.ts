@@ -323,6 +323,10 @@ export const en: typeof ja = {
     statusError: 'Lean error',
     statusUnknown: 'Cannot apply',
     combined: 'Applying all suggestions also causes these errors (checked with Lean):',
+    attach: 'Attach to the row (⌘Enter)',
+    attachReplace: 'Replace the HTML on the row (⌘Enter)',
+    attached: 'Attached (shown under the row; ✕ at its top right removes it)',
+    viewHelp: (text: string) => `Preview of the HTML for the row “${text}” (it cannot reach the network or the app)`,
   },
   run: {
     thinking: (ai: string) => `${ai} is thinking… (takes one to a few minutes)`,
@@ -330,6 +334,7 @@ export const en: typeof ja = {
     retrying: (ai: string, n: number) => `Passing the Lean errors to ${ai} for a fix (round ${n})…`,
     retryAnswer: (n: number) => `(Answer to the Lean errors, round ${n})`,
     cannotCheck: (e: string) => `Could not check: ${e}`,
+    noHtml: '(The answer had no HTML)',
   },
   edits: {
     newSentence: 'New sentence',
@@ -381,16 +386,21 @@ export const en: typeof ja = {
     unusedPremise: 'not needed by proof',
     refutesTheorem: 'against a theorem',
     typical: 'typically',
+    viewTitle: 'Attached HTML',
+    viewFold: 'Fold',
+    viewOpen: 'Open',
+    viewRemove: 'Remove',
+    viewRemoveSure: 'Press again to remove',
   },
   commands: {
-    badOutput: (x: string) => `output must be report, edits or place (${x})`,
+    badOutput: (x: string) => `output must be report, edits, place or html (${x})`,
     badTargets: (xs: string, all: string) => `Unknown targets: ${xs} (${all})`,
     badEdits: (xs: string, all: string) => `Unknown edits: ${xs} (${all})`,
     emptyBody: 'The instructions (body) are empty',
     errSep: '. ',
     template: `---
 title: New command
-output: report                # report (show a report), edits (suggested rewrites; the editor checks them with Lean and shows a diff) or place (candidate destinations for the target sentence)
+output: report                # report (show a report), edits (suggested rewrites; the editor checks them with Lean and shows a diff), place (candidate destinations for the target sentence) or html (HTML attached to the row at the cursor: a figure or demo)
 targets: sentence, subtree    # sentence (the sentence at the cursor, or the selected rows) · subtree (the sentence at the cursor and below)
 # edits: formal, proof        # when output is edits, what may be rewritten: text · children (add child sentences) · arrange (replace the order of children; existing text is kept) · formal · proof. Default: formal, proof
 ---
@@ -498,6 +508,13 @@ s_target → s_destination reason (short)
 \`\`\`
 
 Nothing else is needed outside the block. The user picks a candidate, and the editor moves the sentence under it (keeping its relation; premises become “other”).`,
+    htmlSpec: (id: string) => `Answer format: make one HTML page to show under the row of the target sentence ${id}, inside an \`\`\`html block. Read the target sentence as the title of, or the instruction for, what to make ("here", "above" etc. mean its parent and the sentences under it). Take the content from the document; if you add anything not in the document, say so outside the block.
+- One self-contained HTML document. All CSS and JavaScript inline. No external files, libraries, fonts or image URLs can be loaded (no network). Draw images with SVG or canvas.
+- It runs in a sandboxed iframe (no same origin): localStorage, alert, confirm, form submission and new windows do not work.
+- Keep it working at 360–760px wide and roughly within 600px high. Transparent background; text colors follow prefers-color-scheme for both light and dark.
+- Prefer things the reader can operate to check (buttons, sliders, inputs, step-by-step) over prose. Use the document's terms.
+Outside the block, briefly say what you made and what you assumed because the document did not say. The user previews it and decides whether to attach it to the row.`,
+    currentView: 'The HTML attached now (revise it; if the target sentence’s instruction changed, follow it)',
     documentTree: 'document-tree',
     prevAnswer: 'previous-answer',
     newErrorsNote: 'Applying all suggestions from the previous answer and checking with Lean gave these errors (errors that existed before are excluded).',

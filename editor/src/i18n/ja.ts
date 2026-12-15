@@ -321,6 +321,10 @@ export const ja = {
     statusError: 'Lean のエラー',
     statusUnknown: '入れられない',
     combined: '案をすべて入れると、ほかに次のエラーが出る（Lean で確かめた）：',
+    attach: '行に付ける（⌘Enter）',
+    attachReplace: '行の今の HTML と置き換える（⌘Enter）',
+    attached: '行に付けた（行の下に出る。右上の ✕ で外せる）',
+    viewHelp: (text: string) => `「${text}」の行に付ける HTML の下見（中から外へは通信できない）`,
   },
   run: {
     thinking: (ai: string) => `${ai} が考えている…（1〜数分かかる）`,
@@ -328,6 +332,7 @@ export const ja = {
     retrying: (ai: string, n: number) => `Lean のエラーを ${ai} に渡して直させている（${n} 回目）…`,
     retryAnswer: (n: number) => `（Lean のエラーを渡した ${n} 回目の答え）`,
     cannotCheck: (e: string) => `確かめられない：${e}`,
+    noHtml: '（答えに HTML がなかった）',
   },
   edits: {
     newSentence: '新しい文',
@@ -379,16 +384,21 @@ export const ja = {
     unusedPremise: '証明に不要',
     refutesTheorem: '定理への反証',
     typical: '典型的に',
+    viewTitle: '付けた HTML',
+    viewFold: '畳む',
+    viewOpen: '開く',
+    viewRemove: '外す',
+    viewRemoveSure: 'もう一度押すと外す',
   },
   commands: {
-    badOutput: (x: string) => `output は report・edits・place のどれか（${x}）`,
+    badOutput: (x: string) => `output は report・edits・place・html のどれか（${x}）`,
     badTargets: (xs: string, all: string) => `知らない targets：${xs}（${all}）`,
     badEdits: (xs: string, all: string) => `知らない edits：${xs}（${all}）`,
     emptyBody: '手順（本文）が空',
     errSep: '。',
     template: `---
 title: 新しいコマンド
-output: report                # report（報告を出す）・edits（書き換え案。エディタが Lean で確かめ、差分を見せる）・place（対象の文を移す先の候補）
+output: report                # report（報告を出す）・edits（書き換え案。エディタが Lean で確かめ、差分を見せる）・place（対象の文を移す先の候補）・html（カーソルの文の行に付ける HTML。図やデモ）
 targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
 # edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof
 ---
@@ -496,6 +506,13 @@ s_対象 → s_移す先 理由（短く）
 \`\`\`
 
 ブロックの外には何も書かなくてよい。ユーザーが候補から選び、エディタがその文の子（今の関係のまま。前提はその他）に移す。`,
+    htmlSpec: (id: string) => `答えの形：対象の文 ${id} の行の下に表示する HTML を1つ作り、\`\`\`html のブロックに書く。対象の文は、作るものの題か指示として読む（「ここ」「上の」などは、親やその下の文のこと）。中身は文書から読み取り、文書にないことを足すなら、ブロックの外にそう書く。
+- 1つの完結した HTML 文書にする。CSS と JavaScript はすべてインラインで書く。外部のファイル・ライブラリ・フォント・画像の URL は読めない（通信もできない）。画像は SVG か canvas で描く。
+- sandbox の iframe（同一オリジンなし）で動く：localStorage・alert・confirm・フォームの送信・新しいウィンドウは使えない。
+- 幅は 360〜760px で崩れないように、高さはおおむね 600px 以内に。背景は透明にし、文字色は prefers-color-scheme で明暗の両方に合わせる。
+- 説明より、操作して確かめられること（ボタン・スライダー・入力・一歩ずつ進める）を優先する。文書の用語を使う。
+ブロックの外には、何を作ったかと、文書から読み取れず仮に決めたことを短く書く。ユーザーが下見して、行に付けるかを決める。`,
+    currentView: '今付いている HTML（これを直して作り直す。対象の文の指示が変わっていれば、それに従う）',
     documentTree: '文書の木',
     prevAnswer: '前の答え',
     newErrorsNote: '前の答えの案をすべて入れて Lean で確かめたら、次のエラーが出た（前からあったエラーは除いてある）。',

@@ -3,7 +3,7 @@
 //
 //   ---
 //   title: 誤訳を直す
-//   output: edits                 # report（報告）・edits（書き換え案。エディタが Lean で確かめる）・place（移す先の候補。ADR 0078）
+//   output: edits                 # report（報告）・edits（書き換え案。エディタが Lean で確かめる）・place（移す先の候補。ADR 0078）・html（行に付ける HTML。ADR 0092）
 //   targets: sentence, subtree    # 何について頼むか（パレットに対象ごとに出る）
 //   edits: formal, proof          # edits のとき、何を書き換えてよいか（text：本文・formal：形式化・proof：証明）
 //   ---
@@ -15,8 +15,9 @@ import { allScopes, type EditScope } from './edits.ts'
 import { childrenOf, type Derived } from './layout.ts'
 import { T } from './i18n/index.ts'
 
-/** report：報告、edits：書き換え案、place：対象の文を移す先の候補（ADR 0078） */
-export type CommandOutput = 'report' | 'edits' | 'place'
+/** report：報告、edits：書き換え案、place：対象の文を移す先の候補（ADR 0078）、html：対象の文の行に付ける HTML（ADR 0092） */
+export type CommandOutput = 'report' | 'edits' | 'place' | 'html'
+const allOutputs: CommandOutput[] = ['report', 'edits', 'place', 'html']
 /**
  * sentence：カーソルの文（行をまたいで選んでいればその文たち）。
  * subtree：カーソルの文とその下（配置の木の子孫。前提・裏付け・例・その他の子と、そのさらに下）
@@ -57,7 +58,7 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
   const body = (m ? m[2] : text).trim()
   const errs: string[] = []
   const output = (meta.output || 'report') as CommandOutput
-  if (output !== 'report' && output !== 'edits' && output !== 'place') errs.push(T.commands.badOutput(meta.output))
+  if (!allOutputs.includes(output)) errs.push(T.commands.badOutput(meta.output))
   const written = (meta.targets || meta.target || '')
     .split(/[,\s]+/)
     .filter((t) => t && t !== 'document') as CommandTarget[]
@@ -158,8 +159,8 @@ export function parentsOf(o: Outline, id: string): { id: string; text: string }[
   return out
 }
 
-/** AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき） */
-export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[], errors: string[] = []): string {
+/** AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき）。view は対象の文の行に今付いている HTML（output が html のとき） */
+export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[], errors: string[] = [], view?: string): string {
   const label = (id: string) => get(o, id)?.text
   const parts = [
     P.intro(path),
@@ -187,6 +188,11 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
       return P.targetLine(id, isRoot, text, parents.map((p) => p.text), s?.formal?.trim() || null, !!s && hasProof(s))
     })
     parts.push(tag(P.targets, `${P.targetsNote}\n${lines.join('\n')}`))
+  }
+  if (cmd.output === 'html') {
+    // 付ける先は最初の文の行だけ
+    parts.push(P.htmlSpec(ids[0] ?? ''))
+    if (view) parts.push(tag(P.currentView, view))
   }
   if (cmd.output === 'place') {
     // 移す先はワークスペースのどの文でもよいので、ファイルの正本でなく文書全体の木を ID つきで渡す

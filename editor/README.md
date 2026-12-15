@@ -38,7 +38,7 @@ npm run tauri dev
 - ⌘F で文書の中を探す。文ごとに最初の出現で止まる。Enter・⌘G で次、⇧Enter・⇧⌘G で前、Esc で閉じる（ADR 0024）。
 - ⌘. でカーソルの文にズームする（その文を根にして、その下だけを出す。上にパンくず、⌘⇧. で1段戻る。ADR 0038）。行頭の記号を押してもズーム。
 - ⌃- で移動の履歴を戻り、⌃⇧- で進む（ズーム・⌘P・右の欄で移った場所。ADR 0039）。
-- ⌘⇧P（F1）でコマンドパレット、⌘P でワークスペースの文を探す（よく選ぶ・関係の多い・短い文が上。`>` でコマンド。ADR 0022・0079）。AI のコマンド（ADR 0026〜0031・0034・0037）：「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」「行の中身を埋める（たたき台）」「子孫を作る（たたき台）」「配下を整理する（KJ法）」「関係を点検する」（書き換え案）、「相応しい場所へ移す」（候補から選ぶ。ADR 0078）、「論証を点検する」（報告）を、カーソルの文（選んだ文）・カーソルの文とその下（配置の木の子孫。ADR 0029）について、手元の AI の CLI（Claude Code・Codex・Gemini など）に頼む。書き換え案は Lean で確かめ（通らなければ2回までやり直させ）差分で出す（↑↓・Space で選び ⌘Enter）。ワークスペースの `.leanings/commands/*.md` に自分のコマンドを足せる（設定の「AI のコマンド」で雛形を作る・組み込みを写す）。使う AI と優先順位は設定（⌘,・⚙・メニュー）の AI の節で決める（ADR 0023・0025）。設定はキーボードで操作できる。
+- ⌘⇧P（F1）でコマンドパレット、⌘P でワークスペースの文を探す（よく選ぶ・関係の多い・短い文が上。`>` でコマンド。ADR 0022・0079）。AI のコマンド（ADR 0026〜0031・0034・0037）：「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」「行の中身を埋める（たたき台）」「子孫を作る（たたき台）」「配下を整理する（KJ法）」「関係を点検する」（書き換え案）、「相応しい場所へ移す」（候補から選ぶ。ADR 0078）、「論証を点検する」（報告）、「図・デモを作る」（行を題か指示として読み、操作できる HTML を作る。下見して ⌘Enter で行の下に付け、✕ を2回で外す。`.leanings/views/<ID>.html`。ADR 0092）を、カーソルの文（選んだ文）・カーソルの文とその下（配置の木の子孫。ADR 0029）について、手元の AI の CLI（Claude Code・Codex・Gemini など）に頼む。書き換え案は Lean で確かめ（通らなければ2回までやり直させ）差分で出す（↑↓・Space で選び ⌘Enter）。ワークスペースの `.leanings/commands/*.md` に自分のコマンドを足せる（設定の「AI のコマンド」で雛形を作る・組み込みを写す）。使う AI と優先順位は設定（⌘,・⚙・メニュー）の AI の節で決める（ADR 0023・0025）。設定はキーボードで操作できる。
 - 右の欄（既定は隠す）：◨ か ⌥⌘B。隠す間は ◨ に問題の数（ADR 0074）。
   - 「親との関係」で前提・裏付け・例示・その他・宣言した関係を選ぶ（複数行を選んでいれば選んだ行すべて）。
   - 「この文が出てくる場所」で、どの文の子かを見てそこへ飛ぶ。
@@ -55,7 +55,7 @@ Rust（`src-tauri/src/`）：
 
 - `lib.rs`：アプリの起動、メニュー、画面から呼べるコマンドの登録
 - `lsp.rs`：`lake serve` の起動と LSP メッセージの中継
-- `workspace.rs`：文書の一覧と読み書き、新しいワークスペース（説明の文書は `src-tauri/samples/`）、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）
+- `workspace.rs`：文書の一覧と読み書き、新しいワークスペース（説明の文書は `src-tauri/samples/`）、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）、行に付けた HTML（`.leanings/views/`）
 - `lean.rs`：Lake プロジェクトの根を探す、書き換え案を `lake env lean` で確かめる
 - `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す。`library.rs`：Leanings のライブラリ（同梱のソースを写す）、ワークスペースの require 先の書き直し、Lean（elan）の用意（ADR 0066）。`mathlib.rs`：ワークスペースの Mathlib の付け外しと、import するモジュール、取ってくる進み具合（ADR 0069〜0071。画面の側は `src/mathlib.ts`）
 
@@ -67,7 +67,7 @@ Rust（`src-tauri/src/`）：
 - `ops.ts`：文書を変える操作（関係の付け外しなど）。`store.ts`：文書のモデルと取り消しの履歴
 - `editor/`：TipTap の拡張（`index.ts` に一覧）。描き直しと本文の写し（`view.ts`）、構造の操作（`structure.ts`・`selection.ts`・`clipboard.ts`）、キー（`keys.ts`）、日本語入力・音声入力（`compose.ts`）、行の印（`decorations.ts`）、`[[` の候補（`suggest.ts`）
 - `lsp.ts`：言語サーバーとのやり取り（ワークスペースのファイルをすべて開く）。`Leanings.getDoc`（RPC）でファイルごとの文・矢印・問題を受け取る。`leanResult.ts`：その結果（エラー・証明済みの組）を画面に出す形にする
-- `commands.ts`：AI のコマンドの読み込みとプロンプト。`edits.ts`：書き換え案（読む・重ねる・Lean のエラーを結びつける）。`runCommand.ts`：コマンドを動かし、案を Lean で確かめ、やり直させる。コマンドは並べて動かせる（`App.tsx` の jobs。行の印と編集止めは `decorations.ts` の Running、書き換えを断るのは `store.ts` の `lockedChange`、OS の通知は `notify.ts`。ADR 0041〜0044）。`builtins.ts`・`commands/*.md`：組み込みのコマンド（英語は `commands/en/`）。`i18n/`：画面の文言とプロンプトの書き方（`ja.ts` が正、`en.ts` は同じ形。ADR 0060）。`ai.ts`：使う AI の設定
+- `commands.ts`：AI のコマンドの読み込みとプロンプト。`edits.ts`：書き換え案（読む・重ねる・Lean のエラーを結びつける）。`runCommand.ts`：コマンドを動かし、案を Lean で確かめ、やり直させる。コマンドは並べて動かせる（`App.tsx` の jobs。行の印と編集止めは `decorations.ts` の Running、書き換えを断るのは `store.ts` の `lockedChange`、OS の通知は `notify.ts`。ADR 0041〜0044）。`builtins.ts`・`commands/*.md`：組み込みのコマンド（英語は `commands/en/`）。`views.ts`・`editor/views.ts`：行に付けた HTML（sandbox の iframe。ADR 0092）。`i18n/`：画面の文言とプロンプトの書き方（`ja.ts` が正、`en.ts` は同じ形。ADR 0060）。`ai.ts`：使う AI の設定
 - `foundation.ts`：この文が乗っているもの（前提をたどって定理でない土台を分ける。ADR 0045）と、この文を土台にしているもの（逆向き。崩れたら倒れる文。ADR 0048）
 - `App.tsx`：画面全体と同期。`SentencePanel.tsx`（右の欄）・`SearchBar.tsx`（⌘F）・`Palette.tsx`（⌘⇧P）・`Settings.tsx`（⌘,）・`Result.tsx`（AI の結果）
 - `npm test` で、Lean ソースとの往復・配置・AI のコマンドと書き換え案などを確かめる（`src/*.test.ts`）
