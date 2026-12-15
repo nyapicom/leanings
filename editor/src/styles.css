@@ -65,8 +65,10 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order はタイムライン（縦の線に結節点。ADR 0090）、aside は小さく添える */
 .editor li[data-symbol] { list-style: none; }
 .editor li[data-symbol]::before { content: attr(data-symbol); --mark-dy: var(--symbol-dy, 0); position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
-/* 結節点は1行目の中ほど（p の上の余白 2px ＋ 行の高さの半分）。線は列の最初の点から最後の点まで、子孫の行も貫いて続ける */
-.editor li[data-rel-style="order"] { --node-y: calc(2px + 0.85em); }
+/* 結節点は1行目の中ほど（p の上の余白 1px ＋ 行の高さの半分）。線は列の最初の点から最後の点まで、子孫の行も貫いて続ける */
+/* flow-root：p の上下の余白が行の外へ抜けて行の間に 2px のすきまができ、線が切れるのを防ぐ。余白は重ならなくなるので半分にし、行の間隔をほかと同じに */
+.editor li[data-rel-style="order"] { --node-y: calc(1px + 0.85em); display: flow-root; }
+.editor li[data-rel-style="order"] > p { margin: 1px 0; }
 .editor li[data-rel-style="order"]::before { content: ""; z-index: 1; top: calc(var(--node-y) - 5px); left: -16px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--follows); background: var(--bg); }
 /* 列の最初は点から下へ、途中は上から下まで、最後は上から点まで、1つだけなら線なし（WebKit は :not(A + B) が効かないので肯定形で） */
 .editor li[data-rel-style="order"]::after { content: none; position: absolute; left: -12px; width: 0; border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent); }

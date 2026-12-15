@@ -141,8 +141,11 @@ function posOf(doc: PMNode, h: Hint): number | undefined {
   const hit =
     all.find((r) => h.key && r.node.attrs.key === h.key) ??
     all.find((r) => r.node.attrs.id === h.id && h.parent !== undefined && r.node.attrs.parent === h.parent) ??
-    all.find((r) => r.node.attrs.id === h.id)
+    all.find((r) => r.node.attrs.id === h.id) ??
+    // 文がなくなっていれば親の末尾（どこにもなければ ProseMirror が文書の末尾に置くので）
+    (h.parent ? all.find((r) => r.node.attrs.id === h.parent) : undefined)
   if (!hit) return undefined
+  if (hit.node.attrs.id !== h.id) return hit.pos + 2 + hit.node.firstChild!.content.size
   const para = hit.node.firstChild!
   return hit.pos + 2 + (h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size))
 }

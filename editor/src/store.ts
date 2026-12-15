@@ -13,7 +13,8 @@ export type Clip = { ids: string[]; mode: 'move' | 'ref'; text: string }
 
 const TYPING_MS = 1000
 
-type Snapshot = { outline: Outline; clip: Clip | null }
+/** 取り消しの単位。at はその状態でのカーソル（⌘Z・⇧⌘Z で戻す先） */
+type Snapshot = { outline: Outline; clip: Clip | null; at?: Hint }
 
 /** 移動の履歴の1か所：ズームしている文と入ってきた道、カーソルのある出現（ADR 0039） */
 type Place = { focus: string | null; trail: string[]; at?: Hint }
@@ -295,22 +296,27 @@ class DocStore {
     return true
   }
 
+  /**
+   * 取り消す。カーソルは変える前の場所へ戻す（今の行が取り消しで消えると、ProseMirror は文書の末尾に置いてしまう）。
+   * 覚えた場所がなければ今の場所
+   */
   undo(hint?: Hint) {
     const prev = this.history[this.history.length - 1]
     if (!prev || this.refuse(prev.outline)) return
     this.history.pop()
-    this.future.push(this.snapshot())
+    this.future.push(this.snapshot(hint))
     this.lastTyping = 0
-    this.restore(prev, true, hint)
+    this.restore(prev, true, prev.at ?? hint)
   }
 
+  /** やり直す。カーソルは取り消したときの場所へ */
   redo(hint?: Hint) {
     const next = this.future[this.future.length - 1]
     if (!next || this.refuse(next.outline)) return
     this.future.pop()
-    this.history.push(this.snapshot())
+    this.history.push(this.snapshot(hint))
     this.lastTyping = 0
-    this.restore(next, true, hint)
+    this.restore(next, true, next.at ?? hint)
   }
 
   /** 2回目以降の出現を開く・畳む（open を省けば切り替える）。文書は変えない */
@@ -334,8 +340,9 @@ class DocStore {
     this.notify()
   }
 
-  private snapshot(): Snapshot {
-    return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null }
+  /** 今の状態。at はカーソル（渡されなければ画面から読む） */
+  private snapshot(at: Hint | undefined = this.locator?.()): Snapshot {
+    return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null, at }
   }
 
   private restore(s: Snapshot, render: boolean, hint?: Hint) {
