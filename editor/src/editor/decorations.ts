@@ -181,7 +181,8 @@ export const Proved = Extension.create({
 })
 
 /**
- * 結論の前の前提（ADR 0080・0084）：前提の組を持つ文の最初の出現の直前に、使う定義と、たどった先の確立していない土台（定理でない葉）を出す。
+ * 結論の前の前提（ADR 0080・0084・0088）：前提の組を持つ文の、論証の外（∵ の子でない）の最初の出現の直前に、
+ * 使う定義と、たどった先の確立していない土台（定理でない葉）を出す。
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
 type BasisOf = { defs: string[]; premises: string[] }
@@ -222,6 +223,8 @@ export const Basis = Extension.create({
               if (n.type.name !== 'listItem') return true
               const id = n.attrs.id as string | null
               if (!id) return true
+              // 論証の中（∵ の子）には出さない：下の ∵ の木が前提を見せている。途中の文はズームすれば根になって出る（ADR 0088）
+              if (n.attrs.rel === 'premise') return true
               const first = !seen.has(id)
               seen.add(id)
               const bo = first ? map.get(id) : undefined
