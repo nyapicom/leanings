@@ -10,7 +10,7 @@ cd ../editor && npm install  # 初回だけ
 npm run tauri dev
 ```
 
-配布用の `.app` は `npm run app` で `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app` にできる（Apple シリコンと Intel の両方。初回は `rustup target add x86_64-apple-darwin`。ADR 0067）。署名していないので、使う人は初回に「このまま開く」を押す。.app とワークスペースだけで動く（Leanings のソースを同梱し、アプリのデータのフォルダに写してビルドする。Lean は elan。なければ画面の「Lean を入れる」で入れる。ADR 0066）。開発中（`tauri dev`）はリポジトリの `lean/` を使う。
+配布用の `.app` は `npm run app` で `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app` にできる（Apple シリコンと Intel の両方。初回は `rustup target add x86_64-apple-darwin`。ADR 0067）。未署名なので初回は「このまま開く」を押す。.app とワークスペースだけで動く（Leanings のソースを同梱し、アプリのデータのフォルダに写してビルドする。Lean は elan。なければ画面の「Lean を入れる」で入れる。ADR 0066）。開発中（`tauri dev`）はリポジトリの `lean/` を使う。
 
 `tauri dev` は `src-tauri/dev-runner.sh` を通して、実行ファイルを `target/debug/Leanings-dev.app` に包んでから起動する（.app に入っていないと mac の音声入力が始まらなかったり、数秒固まったりする）。
 
