@@ -8,7 +8,7 @@ import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, move
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
-import { crossing, dropUnshown, landing, removeRows, selHint, selectedTops, targets } from './selection.ts'
+import { crossing, dropUnshown, landing, removeRows, selHint, selectedTops, targets, usedFormally } from './selection.ts'
 
 // ---- 構造の操作 ----
 
@@ -150,14 +150,14 @@ export function backspace(editor: Editor): boolean {
   if (s.text === '') {
     if (!prev && !next) return true // 最後の1文は残す
     // 空の文：この出現（関係）を消す。どこからも参照されず子もなければ、文ごと消す
-    if (leaf && !isReferenced(o, c.id) && occs <= 1) o = deleteSentence(o, c.id)
+    if (leaf && !isReferenced(o, c.id) && !usedFormally(c.id) && occs <= 1) o = deleteSentence(o, c.id)
     else if (c.rel.kind === 'root') return true
     const to = prev ?? next!
     store.commit(o, { hint: { key: to.attrs.key, id: to.attrs.id, end: !!prev } })
     return true
   }
   // 本文のある文の先頭：前の行の文へつなげる（この文がほかに使われていないときだけ）
-  if (!prev || !leaf || isReferenced(o, c.id) || occs > 1) return true
+  if (!prev || !leaf || isReferenced(o, c.id) || usedFormally(c.id) || occs > 1) return true
   const pid = prev.attrs.id as string
   const pt = get(o, pid)?.text ?? ''
   o = update(o, pid, (x) => void (x.text = pt + s.text))

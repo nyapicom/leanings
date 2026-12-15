@@ -61,25 +61,32 @@ export function removeRows(o: Outline, ts: Row[]): Outline {
   return o
 }
 
-/** ids とその子孫 */
-function withDescendants(o: Outline, ids: Iterable<string>): Set<string> {
-  const out = new Set<string>()
+/** ids とその子孫と、それらの形式化・証明が使う文（とその子孫。ADR 0087） */
+function withDescendants(o: Outline, ids: Iterable<string>, out = new Set<string>()): Set<string> {
   const exists = (id: string) => !!get(o, id)
   const walk = (id: string) => {
     if (out.has(id) || !exists(id)) return
     out.add(id)
     childrenOf(get(o, id)!, exists, store.derived).forEach((k) => walk(k.id))
+    store.refs.get(id)?.forEach(walk)
   }
   for (const id of ids) walk(id)
   return out
 }
 
-/** 画面に出ない文を消す（keep とその子孫は残す） */
+/** ほかの文の形式化・証明が使っている文か（消すと Lean の参照が切れる。ADR 0087） */
+export function usedFormally(id: string): boolean {
+  for (const [k, v] of store.refs) if (k !== id && v.includes(id)) return true
+  return false
+}
+
+/** 画面に出ない文を消す（keep とその子孫、残る文の形式化・証明が使う文は残す） */
 export function dropUnshown(o: Outline, hidden: Set<string>, keep: Iterable<string>): Outline {
-  const shown = withDescendants(o, keep)
+  const shown = new Set<string>()
   const walk = (x: Occ) => (shown.add(x.id), x.children.forEach(walk))
   layout(o, hidden).roots.forEach(walk)
-  for (const s of o.sentences) if (!shown.has(s.id)) o = deleteSentence(o, s.id)
+  const kept = withDescendants(o, [...keep, ...shown])
+  for (const s of o.sentences) if (!kept.has(s.id)) o = deleteSentence(o, s.id)
   return o
 }
 
