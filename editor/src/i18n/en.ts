@@ -130,6 +130,7 @@ export const en: typeof ja = {
     addMathlibModule: 'Add a Mathlib module…',
     removeMathlibModule: 'Remove a Mathlib module…',
     refreshDocs: 'Reload the workspace',
+    restoreWelcome: 'Add the introduction',
     reloadLean: 'Check again with Lean (reload the workspace)',
     aiSuffix: (title: string) => `${title} (AI)`,
     runWith: 'Run a command with a chosen AI…',

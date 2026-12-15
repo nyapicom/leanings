@@ -130,6 +130,7 @@ export const ja = {
     addMathlibModule: 'Mathlib のモジュールを足す…',
     removeMathlibModule: 'Mathlib のモジュールを外す…',
     refreshDocs: 'ワークスペースを読み直す',
+    restoreWelcome: '説明の文書を入れる',
     reloadLean: 'Lean で確かめ直す（ワークスペースを読み直す）',
     aiSuffix: (title: string) => `${title}（AI）`,
     runWith: 'AI を選んでコマンドを実行…',

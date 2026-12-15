@@ -47,6 +47,7 @@ pub fn run() {
             workspace::list_docs,
             workspace::create_doc,
             workspace::create_workspace,
+            workspace::restore_welcome,
             workspace::new_doc_path,
             workspace::read_file,
             workspace::write_file,

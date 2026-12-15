@@ -523,6 +523,17 @@ export default function App() {
     }
     await openWorkspace(dir)
   }
+  /** 説明の文書を今のワークスペースに入れて読み直す（既存のワークスペースでも。ADR 0089） */
+  const restoreWelcome = async () => {
+    if (!workspace) return
+    await sync()
+    try {
+      await invoke('restore_welcome', { dir: workspace })
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    await openWorkspace(workspace)
+  }
   const workspaceKeysRef = useRef({ open: chooseWorkspace, create: newWorkspace })
   workspaceKeysRef.current = { open: chooseWorkspace, create: newWorkspace }
 
@@ -904,6 +915,7 @@ export default function App() {
     { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
     { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void chooseWorkspace() },
     { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void newWorkspace() },
+    { id: 'workspace.welcome', title: T.cmd.restoreWelcome, disabled: noDoc, run: () => void restoreWelcome() },
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
     { id: 'workspace.mathlib', title: mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
     ...(mathlib
@@ -1117,6 +1129,7 @@ export default function App() {
             docCount: o.files?.length ?? 0,
             onOpen: () => void chooseWorkspace(),
             onNew: () => void newWorkspace(),
+            onWelcome: () => void restoreWelcome(),
             onRefresh: () => workspace && void openWorkspace(workspace),
             mathlib,
             progress: mathlibProgress,

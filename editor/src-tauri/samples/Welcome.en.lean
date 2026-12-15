@@ -1,29 +1,72 @@
 import Leanings
 
-sentence s_w0310 ≝ (2 : Nat) ∣ 4 + 4
-sentence s_w0311 ≝ ∀ a b : Nat, 2 ∣ a → 2 ∣ b → 2 ∣ a + b
-sentence s_w0312 ≝ (2 : Nat) ∣ 4
+sentence ⟨stage⟩ "Stage" "→" order
+sentence ⟨source⟩ "Source" "※" aside
 
-sentence s_w0000 "Welcome to Leanings" • s_w0100 • s_w0200 • s_w0300 • s_w0400
-sentence s_w0100 "Each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above" • s_w0101 • s_w0102
-sentence s_w0101 "You don’t need to think about which file to write in. ⌘P finds a sentence; ⌘. zooms into it"
-sentence s_w0102 "Type “[” twice to link to another sentence (e.g. [[s_w0100]])"
-sentence s_w0200 "The symbol at the left of a line is its relation to the parent. Change it with ⌥1–⌥6" • s_w0201 • s_w0210 • s_w0220
-sentence s_w0201 "∵ premise, + support, ∋ example, − counter, ∖ exception, dot for other. ⌘Enter makes a sentence a claim (⊢)"
-sentence s_w0210 "e.g. The ground is wet" ⊢ ⇐ s_w0211 + s_w0212
+sentence s_w0410 ≝ (2 : Nat) ∣ 4 + 4
+sentence s_w0411 ≝ ∀ a b : Nat, 2 ∣ a → 2 ∣ b → 2 ∣ a + b
+sentence s_w0412 ≝ (2 : Nat) ∣ 4
+sentence s_w0501 ∷ Type
+sentence s_w0502 ∷ s_w0501 → Prop
+sentence s_w0503 ∷ s_w0501 → Prop
+sentence s_w0504 ∷ s_w0501 → Prop
+sentence s_w0510 ≝ ∀ x, s_w0502 x → ¬ 例外 s_w0510 x → s_w0503 x
+sentence s_w0520 ≝ ∀ x, s_w0504 x → s_w0503 x
+sentence s_w0521 ≝ ∀ x, s_w0504 x → s_w0502 x
+sentence s_w0522 ≝ ∀ x, s_w0504 x → ¬ 例外 s_w0510 x
+
+sentence s_w0000 "Welcome to Leanings. Feel free to delete this introduction (you can add it again from the Workspace section of Settings or “Add the introduction” in ⌘⇧P)" • s_w0100 • s_w0200 • s_w0300 • s_w0400 • s_w0500 • s_w0600
+sentence s_w0100 "Writing: each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above" • s_w0101 • s_w0102
+sentence s_w0101 "You don’t need to think about which file to write in. ⌘P finds a sentence; ⌘. zooms into it (⌘⇧. goes back)"
+sentence s_w0102 "Type “[” twice to link to another sentence (e.g. [[s_w0200]])"
+sentence s_w0200 "Relations: the symbol at the left of a line is its relation to the parent. Change it with ⌥1–⌥6 or the right panel (⌥⌘B)" • s_w0201 • s_w0210 • s_w0220 • s_w0230 • s_w0240 • s_w0250 • s_w0260 • s_w0270 • s_w0280 • s_w0290
+sentence s_w0201 "∵ premise, + support, ∋ example, − counter, ∖ exception, dot for other. ∵ and + start folded; click the count at the end of the line to show them"
+sentence s_w0210 "e.g. The ground is wet (two ∵ groups; either one is enough)" ⊢ ⇐ s_w0211 ⇐ s_w0212 + s_w0213 - s_w0214
 sentence s_w0211 "It rained"
-sentence s_w0212 "There are puddles"
-sentence s_w0220 "Fruit" ∋ s_w0221 ∋ s_w0222
+sentence s_w0212 "Someone watered it"
+sentence s_w0213 "There are puddles"
+sentence s_w0214 "It felt dry when I touched it"
+sentence s_w0220 "e.g. Fruit" ∋ s_w0221 ∋ s_w0222
 sentence s_w0221 "Apple"
 sentence s_w0222 "Orange"
-sentence s_w0300 "Formalize in Lean only the sentences that must not be misread, in “Formalization” on the right panel (⌥⌘B shows it). When you write a proof, the sentences it uses appear below as premises" • s_w0310
-sentence s_w0310 "e.g. 4 + 4 is even (a green ✓ means a theorem)" ⊢ ⇐ s_w0311 s_w0312
-sentence s_w0311 "The sum of two even numbers is even"
-sentence s_w0312 "4 is even"
-sentence s_w0400 "⌘⇧P lists the commands, including ones that ask an AI to formalize or organize. Feel free to delete this introduction"
+sentence s_w0230 "e.g. The meeting is on Monday (a ∖ child is an exception; the parent shows “typically” at the end)" ∖ s_w0231
+sentence s_w0231 "Not on holiday Mondays"
+sentence s_w0240 "Sentences that each follow from the other alone line up with ⇔ (equivalent). Enter on a ⇔ line adds another rewording"
+sentence s_w0250 "e.g. The three sides of the triangle are equal" ⇐ s_w0251
+sentence s_w0251 "The three angles of the triangle are equal" ⇐ s_w0250
+sentence s_w0260 "Declare your own relations in “Relations” in Settings. They are drawn as normal children, a sequence (timeline) or an aside (sources and the like). Examples below"
+sentence s_w0270 "e.g. A day" ⟨stage⟩ s_w0271 ⟨stage⟩ s_w0272 ⟨stage⟩ s_w0273
+sentence s_w0271 "Morning"
+sentence s_w0272 "Noon"
+sentence s_w0273 "Night"
+sentence s_w0280 "e.g. Light travels about 300,000 km per second" ⟨source⟩ s_w0281
+sentence s_w0281 "Chronological Scientific Tables"
+sentence s_w0290 "A sentence can appear in many places (⌘C then ⌘V with nothing selected). Later occurrences fold into ⋯; click it to open in place. Below is the example above" • s_w0210
+sentence s_w0300 "Claims: ⌘Enter makes a sentence a claim (⊢). The color of ⊢ tells its support" • s_w0301 • s_w0302
+sentence s_w0301 "Blue is a claim with support (premises or support, like “The ground is wet” above), green is proved in Lean (a theorem), orange-red is a claim with no support at all"
+sentence s_w0302 "e.g. A claim with no support" ⊢
+sentence s_w0400 "Formalization and proof: formalize in Lean only the sentences that must not be misread, in “Formalization” on the right panel. A formalized sentence shows ✓ before its text (green for a theorem)" • s_w0401 • s_w0410
+sentence s_w0401 "A formalized sentence can have a “Proof”. The proof can use the document’s sentences as hypotheses h_ID, and the ones it uses appear below as a premise group (green brackets when proved)"
+sentence s_w0410 "e.g. 4 + 4 is even (its premises are all theorems, so this is a theorem too)" ⊢ ⇐ s_w0411 s_w0412
+sentence s_w0411 "The sum of two even numbers is even"
+sentence s_w0412 "4 is even"
+sentence s_w0500 "Names and typicality: a name shared by several sentences is a sentence of its own, with “∷ type” in its formalization" • s_w0501 • s_w0502 • s_w0503 • s_w0504 • s_w0505 • s_w0510 • s_w0506 • s_w0520
+sentence s_w0501 "Living thing"
+sentence s_w0502 "Is a bird"
+sentence s_w0503 "Flies"
+sentence s_w0504 "Is a sparrow"
+sentence s_w0505 "A sentence that holds only typically is formalized with the exception predicate “例外 sentence x” excluded in its condition, and exceptions go under it as ∖ children"
+sentence s_w0510 "Birds typically fly" ∖ s_w0511
+sentence s_w0511 "Penguins don’t fly"
+sentence s_w0506 "The sentence below is derived in Lean from its premises, so it has a green → at its left. The box above it lists the definitions it uses and the premises not yet established. “Not an exception” is the writer’s assumption (a typicality assumption)"
+sentence s_w0520 "Sparrows fly" ⇐ s_w0510 s_w0521 s_w0522
+sentence s_w0521 "Sparrows are birds"
+sentence s_w0522 "Sparrows are not an exception to “Birds typically fly”"
+sentence s_w0600 "The right panel shows what the selected sentence rests on (the premises it traces back to), what rests on it (what falls if it fails) and Lean’s problems. ⌘⇧P lists the commands, including ones that ask an AI to formalize or organize"
 
-sentence s_w0310 := h_s_w0311 4 4 h_s_w0312 h_s_w0312
-sentence s_w0311 := by
+sentence s_w0410 := h_s_w0411 4 4 h_s_w0412 h_s_w0412
+sentence s_w0411 := by
   intro a b ⟨k, hk⟩ ⟨l, hl⟩
   exact ⟨k + l, by rw [hk, hl, Nat.mul_add]⟩
-sentence s_w0312 := by decide
+sentence s_w0412 := by decide
+sentence s_w0520 := fun x h => h_s_w0510 x (h_s_w0521 x h) (h_s_w0522 x h)

@@ -94,6 +94,54 @@ pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String>
     write(d.join(NOTES).join("Welcome.lean"), if is_en() { WELCOME_EN } else { WELCOME_JA })
 }
 
+/// 説明の文書をワークスペースに入れる（既存のワークスペースでも。ADR 0089）。入れたファイルのパスを返す。
+/// - ファイルは文書のフォルダの `Welcome.lean`（あれば `Welcome2.lean`…）。
+/// - 文の ID（`s_w…`）が文書のどれかと重なれば、接頭辞を `s_w2…`・`s_w3…` とずらす（前に入れた説明が残っていても入れられる）。
+/// - 関係の宣言（`sentence ⟨名前⟩ …`）は、同じ名前がもう宣言してあれば入れない（書き手の宣言を上書きしない）。
+/// - Mathlib を使うワークスペースなら、ほかの文書と同じモジュールを import する（ADR 0070）
+#[tauri::command]
+pub fn restore_welcome(dir: String) -> Result<String, String> {
+    let docs: Vec<String> = list_docs(dir.clone())?.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    let src = welcome_for(if is_en() { WELCOME_EN } else { WELCOME_JA }, &docs);
+    let src = match crate::mathlib::workspace_mathlib(dir.clone()) {
+        Some(mods) if !mods.is_empty() => crate::mathlib::source_with_modules(&src, &mods),
+        _ => src,
+    };
+    let base = Path::new(&new_doc_path(dir)).parent().map(Path::to_path_buf).unwrap_or_default();
+    let p = (1..)
+        .map(|i| base.join(if i == 1 { "Welcome.lean".to_string() } else { format!("Welcome{i}.lean") }))
+        .find(|p| !p.exists())
+        .unwrap();
+    std::fs::write(&p, src).map_err(|e| e.to_string())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+/// 説明の文書を、ワークスペースの文書（中身）と重ならないようにしたもの
+fn welcome_for(sample: &str, docs: &[String]) -> String {
+    let declared = |name: &str| docs.iter().any(|d| d.contains(&format!("sentence ⟨{name}⟩ ")));
+    let ids: Vec<&str> = sample
+        .match_indices("s_w")
+        .map(|(i, _)| {
+            let rest = &sample[i + 3..];
+            &sample[i..i + 3 + rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())]
+        })
+        .collect();
+    let prefix = (1..)
+        .map(|i| if i == 1 { "s_w".to_string() } else { format!("s_w{i}_") })
+        .find(|p| !ids.iter().any(|id| docs.iter().any(|d| d.contains(&id.replacen("s_w", p, 1)))))
+        .unwrap();
+    sample
+        .lines()
+        .filter(|l| {
+            let name = l.strip_prefix("sentence ⟨").and_then(|r| r.split_once('⟩')).map(|(n, _)| n);
+            !name.is_some_and(declared)
+        })
+        .map(|l| l.replace("s_w", &prefix))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
 /// 文書のないワークスペースに最初の文書を作るときのパス。`create_workspace` で作ったものなら文書のフォルダの中
 #[tauri::command]
 pub fn new_doc_path(dir: String) -> String {
@@ -175,7 +223,12 @@ mod workspace_tests {
         assert!(d.join("lakefile.toml").is_file() && d.join("lean-toolchain").is_file());
         assert_eq!(list_docs(dir.clone()).unwrap(), vec![d.join("Notes/Welcome.lean").to_string_lossy().into_owned()]);
         assert!(create_workspace_with(&lib, &dir).is_err(), "空でないフォルダには作らない");
-        assert_eq!(new_doc_path(dir), d.join("Notes/Main.lean").to_string_lossy().into_owned());
+        assert_eq!(new_doc_path(dir.clone()), d.join("Notes/Main.lean").to_string_lossy().into_owned());
+        // 説明をもう一度入れる：ID をずらし、宣言済みの関係は入れない
+        let again = restore_welcome(dir.clone()).unwrap();
+        assert_eq!(again, d.join("Notes/Welcome2.lean").to_string_lossy().into_owned());
+        let text = std::fs::read_to_string(&again).unwrap();
+        assert!(text.contains("sentence s_w2_0000 ") && !text.contains("s_w0") && !text.contains("sentence ⟨"));
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();
         }
