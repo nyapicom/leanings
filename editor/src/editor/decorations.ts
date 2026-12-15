@@ -178,8 +178,8 @@ export const Proved = Extension.create({
 })
 
 /**
- * 結論の前の前提（ADR 0080）：前提の組を持つ文の最初の出現の直前に、たどった先の確立していない土台（定理でない葉）を出す。
- * 文書の中でそれより前に出た文は出さない（読み手はもう読んだ）。押すとその文へ移る。表示の層だけ
+ * 結論の前の前提（ADR 0080・0084）：前提の組を持つ文の最初の出現の直前に、使う定義と、たどった先の確立していない土台（定理でない葉）を出す。
+ * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
 type BasisOf = { defs: string[]; premises: string[] }
 let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
@@ -222,11 +222,11 @@ export const Basis = Extension.create({
               const first = !seen.has(id)
               seen.add(id)
               const bo = first ? map.get(id) : undefined
-              const defs = (bo?.defs ?? []).filter((x) => !seen.has(x))
-              const premises = (bo?.premises ?? []).filter((x) => !seen.has(x))
+              // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
+              const defs = bo?.defs ?? []
+              const premises = bo?.premises ?? []
               const b = [...defs, ...premises]
               if (!b.length) return true
-              b.forEach((x) => seen.add(x))
               const box = document.createElement('div')
               box.className = 'basis'
               box.contentEditable = 'false'

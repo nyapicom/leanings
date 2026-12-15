@@ -45,7 +45,7 @@ header .status { flex: 0 1 auto; min-width: 0; color: var(--muted); font-size: 1
 .problem.warning { color: var(--derives); }
 button.place { text-align: left; cursor: pointer; font: inherit; color: inherit; }
 main { flex: 1; display: flex; min-height: 0; }
-.editor-wrap { position: relative; flex: 1; overflow: auto; padding: 24px 64px 80px 24px; }
+.editor-wrap { position: relative; flex: 1; overflow: auto; padding: 24px 48px 80px 24px; }
 .editor .ProseMirror { outline: none; line-height: 1.7; }
 .editor ul { padding-left: 22px; margin: 0; }
 .editor li > p { margin: 2px 0; }
@@ -334,10 +334,3 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
 .editor .basis-item:hover { text-decoration: underline; text-decoration-color: var(--muted); }
 
-/* 依存の矢印（ADR 0083）：前提 → 結論は実線、定義で使う文は破線。カーソルの文に関わる矢印を濃く */
-.dep-arrows { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; }
-.dep-arc path { fill: none; stroke: var(--follows); stroke-width: 1.2; opacity: 0.28; }
-.dep-arc path.head { fill: var(--follows); stroke: none; }
-.dep-arc.def path { stroke: var(--muted); stroke-dasharray: 3 3; }
-.dep-arc.def path.head { fill: var(--muted); stroke: none; }
-.dep-arc.on path { opacity: 0.95; stroke-width: 1.6; }
