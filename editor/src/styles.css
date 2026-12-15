@@ -269,6 +269,9 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 .settings-group { display: flex; flex-direction: column; gap: 10px; }
 .settings-group + .settings-group { margin-top: 36px; }
 .settings-group h3 { font-size: 14px; margin: 0; }
+.settings-radio { display: block; cursor: pointer; }
+.settings-radio input { margin: 0 6px 0 0; }
+.settings-radio .settings-note { margin: 2px 0 0 20px; }
 .settings-group select { align-self: flex-start; margin: 0; }
 .settings-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .settings-head button.link { color: var(--follows); font-size: 12px; }

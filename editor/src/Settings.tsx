@@ -246,7 +246,15 @@ export interface WorkspaceSectionProps {
   onMathlib: () => void
   onAddModule: () => void
   onRemoveModule: (m: string) => void
+  /** バックアップの方式（ADR 0097） */
+  backup: BackupMode | null
+  gitReady: boolean
+  onBackup: (m: BackupMode) => void
+  onRestore: () => void
 }
+
+export type BackupMode = 'files' | 'git-auto' | 'git-manual'
+export const BACKUP_MODES: BackupMode[] = ['files', 'git-auto', 'git-manual']
 
 function WorkspaceSection(props: WorkspaceSectionProps) {
   return (
@@ -266,6 +274,26 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
           </button>
         </div>
       </section>
+      {props.path && props.backup && (
+        <section className="settings-group">
+          <h3>{T.settings.backupHead}</h3>
+          {BACKUP_MODES.map((m) => {
+            const off = m !== 'files' && !props.gitReady
+            return (
+              <label key={m} className="settings-radio">
+                <input type="radio" name="backup" checked={props.backup === m} disabled={off} onChange={() => props.onBackup(m)} />
+                {T.settings.backupModes[m]}
+                <div className="settings-note">{off ? T.settings.noGit : T.settings.backupNotes[m]}</div>
+              </label>
+            )
+          })}
+          {props.backup === 'files' && (
+            <div className="settings-actions">
+              <button onClick={props.onRestore}>{T.cmd.restoreBackup}</button>
+            </div>
+          )}
+        </section>
+      )}
       <section className="settings-group">
         <h3>Mathlib</h3>
         <div className="settings-note">{T.settings.mathlib(!!props.mathlib)}</div>

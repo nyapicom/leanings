@@ -11,7 +11,7 @@ import { cycleFix, dependentsOf, fileOutlines, homeOf, isSplitFile, mergeDocs, o
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
-import { Settings, type SettingsSection } from './Settings.tsx'
+import { BACKUP_MODES, Settings, type BackupMode, type SettingsSection } from './Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { Result, type ResultState } from './Result.tsx'
 import { SentencePanel } from './SentencePanel.tsx'
@@ -55,6 +55,8 @@ import { argumentSteps } from './foundation.ts'
 import { alignMarks } from './editor/marks.ts'
 
 const DEBOUNCE_MS = 400
+// 書くのが止まってから自動コミットするまで（ADR 0097）
+const AUTOCOMMIT_MS = 5 * 60 * 1000
 
 /** 長い本文を max 文字で切る */
 const short = (t: string, max: number) => (t.length > max ? t.slice(0, max) + '…' : t)
@@ -102,6 +104,12 @@ export default function App() {
   const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
+  // バックアップの方式と、自動コミットを待つ時計（ADR 0097）
+  const [backup, setBackup] = useState<BackupMode | null>(null)
+  const backupRef = useRef<BackupMode | null>(null)
+  const [gitReady, setGitReady] = useState(false)
+  const commitTimer = useRef<number | undefined>(undefined)
+  useEffect(() => void invoke<boolean>('git_ready').then(setGitReady).catch(() => {}), [])
   const [status, setStatus] = useState(T.app.starting)
   const [problems, setProblems] = useState<string[]>([])
   const [diags, setDiags] = useState<{ path: string; d: Diagnostic }[]>([])
@@ -305,7 +313,7 @@ export default function App() {
     try {
       for (const [p, text] of changed) {
         lastTexts.current.set(p, text)
-        await invoke('write_file', { path: p, content: text })
+        await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
       }
       await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
       // 開き直すと Lake が import 先を作り直すので、import 先から順に1つずつ
@@ -316,6 +324,15 @@ export default function App() {
     }
     applyAll()
     setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
+    // 自動コミットは、書くのが止まって少したってから（ADR 0097）
+    if (backupRef.current === 'git-auto') {
+      clearTimeout(commitTimer.current)
+      const dir = workspaceRef.current
+      commitTimer.current = window.setTimeout(
+        () => void invoke('git_autocommit', { dir }).catch((e) => setStatus(T.app.autoCommitFailed(String(e)))),
+        AUTOCOMMIT_MS,
+      )
+    }
   }, [applyAll, check])
 
   // 文書が変わったら、画面を更新し、少し待って Lean に確かめさせる
@@ -448,6 +465,11 @@ export default function App() {
     async (dir: string) => {
       clearTimeout(timer.current)
       if (workspaceRef.current) await sync()
+      clearTimeout(commitTimer.current)
+      // 前のワークスペースが自動コミットなら、Rust の側がコミットしてから替える
+      const mode = await invoke<BackupMode>('backup_open', { dir }).catch(() => null)
+      backupRef.current = mode
+      setBackup(mode)
       workspaceRef.current = dir
       setWorkspace(dir)
       remember('workspace', dir)
@@ -565,6 +587,56 @@ export default function App() {
       return setStatus(T.common.error(String(e)))
     }
     await openWorkspace(dir)
+    chooseBackup()
+  }
+  /** バックアップの方式を選ぶ（ADR 0097） */
+  const chooseBackup = () =>
+    showPick(
+      T.app.pickBackup,
+      BACKUP_MODES.map((m) => ({
+        key: m,
+        title: T.settings.backupModes[m],
+        detail: T.settings.backupNotes[m],
+        disabled: m !== 'files' && !gitReady ? T.settings.noGit : undefined,
+        run: () => void changeBackup(m),
+      })),
+    )
+  const changeBackup = async (m: BackupMode) => {
+    const dir = workspaceRef.current
+    if (!dir) return
+    try {
+      await invoke('set_backup_mode', { dir, mode: m })
+    } catch (e) {
+      return setStatus(T.common.error(String(e)))
+    }
+    backupRef.current = m
+    setBackup(m)
+    setStatus(T.app.backupSet(T.settings.backupModes[m]))
+  }
+  /** ファイルに残した版に戻す（ADR 0097）。今の中身も版に残るので、戻したことも同じ操作で取り消せる */
+  const restoreBackup = async () => {
+    const dir = workspaceRef.current
+    if (!dir) return
+    const list = await invoke<[number, number][]>('list_backups', { dir }).catch(() => [])
+    if (!list.length) return setStatus(T.app.noBackups)
+    showPick(
+      T.app.pickRestore,
+      list.map(([t, n]) => ({
+        key: String(t),
+        title: T.app.backupAt(t),
+        detail: T.app.backupFiles(n),
+        run: async () => {
+          await sync()
+          try {
+            const k = await invoke<number>('restore_backup', { dir, stamp: t })
+            await openWorkspace(dir)
+            setStatus(T.app.restored(k))
+          } catch (e) {
+            setStatus(T.common.error(String(e)))
+          }
+        },
+      })),
+    )
   }
   /** 説明の文書を今のワークスペースに入れて読み直す（既存のワークスペースでも。ADR 0089） */
   const restoreWelcome = async () => {
@@ -960,6 +1032,8 @@ export default function App() {
     { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void chooseWorkspace() },
     { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void newWorkspace() },
     { id: 'workspace.welcome', title: T.cmd.restoreWelcome, disabled: noDoc, run: () => void restoreWelcome() },
+    { id: 'workspace.backup', title: T.cmd.backupMode, disabled: noDoc, run: chooseBackup },
+    ...(backup === 'files' ? [{ id: 'workspace.restore', title: T.cmd.restoreBackup, run: () => void restoreBackup() }] : []),
     { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void openWorkspace(workspace) },
     { id: 'workspace.mathlib', title: mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void toggleMathlib() },
     ...(mathlib
@@ -1180,6 +1254,10 @@ export default function App() {
             onMathlib: () => void toggleMathlib(),
             onAddModule: () => void addMathlibModule(),
             onRemoveModule: (m) => void setMathlibModules((mathlib ?? []).filter((x) => x !== m)),
+            backup,
+            gitReady,
+            onBackup: (m) => void changeBackup(m),
+            onRestore: () => void restoreBackup(),
           }}
           relations={{
             relations: o.relations ?? [],

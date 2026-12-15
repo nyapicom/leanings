@@ -114,6 +114,7 @@ fn fresh_doc(dir: &Path) -> std::path::PathBuf {
 /// - 文書を作るときは、Mathlib を使うワークスペースならほかの文書と同じモジュールを import する（ADR 0070）
 #[tauri::command]
 pub fn restore_welcome(dir: String) -> Result<String, String> {
+    let dir_for_backup = dir.clone();
     let paths = list_docs(dir.clone())?;
     let docs: Vec<String> = paths.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     let src = welcome_for(if is_en() { WELCOME_EN } else { WELCOME_JA }, &docs);
@@ -131,6 +132,7 @@ pub fn restore_welcome(dir: String) -> Result<String, String> {
             (std::path::PathBuf::from(new_doc_path(dir)), src)
         }
     };
+    crate::backup::before_write(Path::new(&dir_for_backup), &p);
     std::fs::write(&p, text).map_err(|e| e.to_string())?;
     Ok(p.to_string_lossy().into_owned())
 }
@@ -186,7 +188,16 @@ pub fn read_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn write_file(path: String, content: String) -> Result<(), String> {
+pub fn write_file(path: String, content: String, workspace: Option<String>) -> Result<(), String> {
+    let p = Path::new(&path);
+    // 書き手のファイルを空にしない（空にしてよいのは、エディタが作った `f_…` のファイルだけ。ADR 0075・0097）
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if content.is_empty() && !name.starts_with("f_") && std::fs::metadata(p).is_ok_and(|m| m.len() > 0) {
+        return Err(tr(&format!("書き手のファイルを空にしようとしたので止めた：{path}"), &format!("Refused to empty a file you wrote: {path}")));
+    }
+    if let Some(ws) = workspace {
+        crate::backup::before_write(Path::new(&ws), p);
+    }
     // 大きなファイルを分けると、元のファイルと同じ名前のフォルダに書く（ADR 0095）
     if let Some(dir) = Path::new(&path).parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

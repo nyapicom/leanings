@@ -4,11 +4,12 @@
 //! - 正本の Lean ファイルを読み書きする。
 //!
 //! `lsp.rs`（言語サーバー）・`workspace.rs`（文書とコマンドのファイル）・`lean.rs`（Lake と `lake env lean`）・
-//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）・`mathlib.rs`（ワークスペースの Mathlib）に分ける。
+//! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）・`mathlib.rs`（ワークスペースの Mathlib）・`backup.rs`（バックアップ）に分ける。
 
 use tauri::Emitter;
 
 mod ai;
+mod backup;
 mod env;
 mod i18n;
 mod lean;
@@ -35,6 +36,12 @@ pub fn run() {
             }
             app.set_menu(menu)?;
             Ok(())
+        })
+        // 窓を閉じるときに、自動コミットのワークスペースをコミットする（ADR 0097）
+        .on_window_event(|_, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                backup::on_close();
+            }
         })
         .on_menu_event(|app, event| {
             if event.id() == "settings" {
@@ -68,6 +75,12 @@ pub fn run() {
             mathlib::set_mathlib,
             mathlib::mathlib_modules,
             mathlib::set_mathlib_modules,
+            backup::backup_open,
+            backup::set_backup_mode,
+            backup::git_ready,
+            backup::list_backups,
+            backup::restore_backup,
+            backup::git_autocommit,
             i18n::set_lang
         ])
         .run(tauri::generate_context!())
