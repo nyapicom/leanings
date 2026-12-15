@@ -50,6 +50,7 @@ import {
 import type { Placement } from './ops.ts'
 import { ranker, recordPick, setPickWorkspace } from './rank.ts'
 import { argumentSteps } from './foundation.ts'
+import { alignMarks } from './editor/marks.ts'
 
 const DEBOUNCE_MS = 400
 
@@ -165,6 +166,12 @@ export default function App() {
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const lastDoc = useRef<DocJson | null>(null)
   const searchOpen = useRef(false)
+
+  // 行頭の記号の縦位置を、使っている書体で測って合わせる（ADR 0086）
+  useEffect(() => {
+    alignMarks()
+    void document.fonts.ready.then(alignMarks)
+  }, [])
 
   const editor = useEditor({
     extensions,

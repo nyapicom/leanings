@@ -58,13 +58,13 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li { position: relative; }
 .editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"], .editor li[data-rel="⇔"] { list-style: none; }
 .editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before {
-  /* 数学記号は欧文の基準線に乗るので、和文の行の中心より下に見える。0.2em 上げる */
-  position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
+  /* 縦位置は記号のインクの中心を行の中心に合わせる（--mark-dy は editor/marks.ts が測る。ADR 0086） */
+  position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
 .editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
 /* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order は番号と縦の線でタイムラインのように、aside は小さく添える */
 .editor li[data-symbol] { list-style: none; }
-.editor li[data-symbol]::before { content: attr(data-symbol); position: absolute; left: -18px; top: calc(2px - 0.2em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
+.editor li[data-symbol]::before { content: attr(data-symbol); --mark-dy: var(--symbol-dy, 0); position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
 .editor li[data-rel-style="order"]::before { content: attr(data-step); top: 0.3em; left: -21px; width: 16px; height: 16px; line-height: 16px; font-size: 10px; border-radius: 50%; color: var(--bg); background: var(--follows); }
 .editor li[data-rel-style="order"]::after { content: ""; position: absolute; left: -13.75px; top: calc(0.3em + 16px); bottom: calc(-0.3em - 2px); border-left: 1.5px solid var(--follows); opacity: 0.5; }
 .editor li[data-rel-style="order"]:not(:has(+ li[data-rel-style="order"]))::after { display: none; }
@@ -95,8 +95,7 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 前提から Lean で導いた（定理でも主張でもない）文は緑の →（ADR 0085） */
 .editor li.follows-proved[data-rel="root"], .editor li.follows-proved[data-rel="•"] { list-style: none; }
 .editor li.follows-proved[data-rel="root"]::before, .editor li.follows-proved[data-rel="•"]::before {
-  /* → は ⊢ と違い和文の中心近くに描かれるので、0.2em でなく 0.1em だけ上げる */
-  content: "→"; position: absolute; left: -18px; top: calc(2px - 0.1em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
+  content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
 }
 /* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
 .editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
@@ -137,7 +136,7 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 未形式化は何も出さない（欄の幅は残す）、形式化済みは ✓（ADR 0011） */
 /* 記号は段落の左の余白に絶対位置で置く。行の中（inline-block）に置くと、WKWebView で空の文に上下キーで移れない */
 .editor li > p { position: relative; padding-left: 1.02em; }
-.editor li > p::before { content: ""; position: absolute; left: 0; top: 0; line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
+.editor li > p::before { content: ""; position: absolute; left: 0; top: calc(var(--mark-dy, 0) * 1em); line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
 /* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
 .editor li.established > p::before { content: "✓"; color: var(--proof); }
