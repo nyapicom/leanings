@@ -8,8 +8,8 @@ import { store } from '../store.ts'
 import { provedEquiv } from '../layout.ts'
 import { displayText, isUnusedPremise } from '../model.ts'
 import { foundation } from '../foundation.ts'
-import { get } from '../ops.ts'
-import { pullTexts } from './view.ts'
+import { get, update } from '../ops.ts'
+import { hintHere, pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
 /** 行末の印を作る（押すと切り替える）。エディタの外から押しても、続けてキーで操作できるようにする */
@@ -204,6 +204,100 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   return map
 }
 
+/**
+ * 前提の欄の1行（ADR 0093）。本文を押すとその場で直せる（Enter・欄の外へ出ると決める、Esc でやめる、
+ * ↑↓・Tab で欄の中を動く）。行末の → でその文へ移る（論証の中で出す）。リンクを含む本文は直さず、押すと移る
+ */
+function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElement {
+  const o = store.outline
+  const raw = get(o, id)?.text ?? ''
+  const label = (x: string) => get(o, x)?.text ?? x
+  const row = document.createElement('div')
+  row.className = 'basis-item'
+  const text = document.createElement('span')
+  text.className = 'basis-text'
+  text.textContent = displayText(raw, label) || T.common.empty
+  const jump = () => {
+    pullTexts(editor)
+    store.jump({ id, end: true })
+    editor.view.focus()
+  }
+  const go = document.createElement('span')
+  go.className = 'basis-go'
+  go.textContent = '→'
+  go.title = T.editor.basisJump
+  go.onmousedown = (e) => {
+    e.preventDefault()
+    jump()
+  }
+  row.append(text, go)
+  if (raw.includes('[[')) {
+    text.title = T.editor.basisJump
+    text.onmousedown = (e) => {
+      e.preventDefault()
+      jump()
+    }
+    return row
+  }
+  text.contentEditable = 'plaintext-only'
+  text.spellcheck = false
+  text.title = T.editor.basisEdit
+  text.dataset.id = id
+  if (!raw) text.onfocus = () => text.textContent === T.common.empty && (text.textContent = '')
+  /** 決めた本文を文書に入れる。いつも同じ文の本文なので、ほかの出現にも出る */
+  const commit = () => {
+    const t = (text.textContent ?? '').replace(/\s*\n\s*/g, ' ').trim()
+    const now = get(store.outline, id)
+    if (!now || now.text === t) return false
+    pullTexts(editor)
+    return store.commit(update(store.outline, id, (s) => void (s.text = t)), { render: true, hint: hintHere(editor) })
+  }
+  let cancelled = false
+  text.onblur = () => {
+    if (!cancelled) commit()
+    cancelled = false
+  }
+  text.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return
+    const items = () => [...document.querySelectorAll<HTMLElement>(`.basis[data-key="${CSS.escape(conclusionKey)}"] .basis-text[data-id]`)]
+    if (e.key === 'Enter' || e.key === 'Escape') {
+      e.preventDefault()
+      if (e.key === 'Escape') {
+        cancelled = true
+        text.textContent = displayText(raw, label) || T.common.empty
+      }
+      text.blur()
+      editor.view.focus()
+      return
+    }
+    const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 0
+    if (!step) return
+    e.preventDefault()
+    const i = items().indexOf(text)
+    const nextId = items()[i + step]?.dataset.id
+    cancelled = true
+    commit()
+    // 決めると欄が作り直されるので、描き直した後の欄で次の行を探す
+    requestAnimationFrame(() => {
+      const next = nextId && items().find((x) => x.dataset.id === nextId)
+      if (next) placeCaretEnd(next)
+      else editor.view.focus()
+    })
+  }
+  return row
+}
+
+/** 本文の末尾にカーソルを置く */
+function placeCaretEnd(el: HTMLElement) {
+  el.focus()
+  const r = document.createRange()
+  r.selectNodeContents(el)
+  r.collapse(false)
+  const sel = getSelection()
+  sel?.removeAllRanges()
+  sel?.addRange(r)
+}
+
 export const Basis = Extension.create({
   name: 'basis',
   addProseMirrorPlugins() {
@@ -236,6 +330,7 @@ export const Basis = Extension.create({
               const box = document.createElement('div')
               box.className = 'basis'
               box.contentEditable = 'false'
+              box.dataset.key = n.attrs.key
               for (const x of b) {
                 if (x === defs[0] || x === premises[0]) {
                   const head = document.createElement('div')
@@ -243,19 +338,19 @@ export const Basis = Extension.create({
                   head.textContent = x === defs[0] ? T.editor.basisDefs : T.editor.basis
                   box.append(head)
                 }
-                const row = document.createElement('div')
-                row.className = 'basis-item'
-                row.textContent = displayText(get(o, x)?.text ?? '', label) || T.common.empty
-                row.title = T.editor.basisJump
-                row.onmousedown = (e) => {
-                  e.preventDefault()
-                  pullTexts(editor)
-                  store.jump({ id: x, end: true })
-                  editor.view.focus()
-                }
-                box.append(row)
+                box.append(basisRow(editor, x, n.attrs.key))
               }
-              decos.push(Decoration.widget(pos, box, { side: -1, ignoreSelection: true, key: `basis|${n.attrs.key}|${b.join(' ')}` }))
+              // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
+              const texts = b.map((x) => get(o, x)?.text ?? '').join('\u0000')
+              decos.push(
+                Decoration.widget(pos, box, {
+                  side: -1,
+                  ignoreSelection: true,
+                  key: `basis|${n.attrs.key}|${b.join(' ')}|${texts}`,
+                  // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
+                  stopEvent: () => true,
+                }),
+              )
               return true
             })
             return DecorationSet.create(state.doc, decos)

@@ -373,6 +373,7 @@ export const ja = {
     basisDefs: '使う定義',
     basis: '前提',
     basisJump: 'この文へ移る（論証の中で出す）',
+    basisEdit: '押してここで直す（Enter で決める・Esc でやめる・↑↓ で次の前提へ）。→ でこの文へ移る',
     lockedRange: (name: string) => `「${name}」の実行中の範囲なので書き換えられない`,
     fold: '畳む（⌘↑）',
     openHere: 'ここで開く（⌘↓）',
