@@ -62,12 +62,17 @@ main { flex: 1; display: flex; min-height: 0; }
   position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
 .editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
-/* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order は番号と縦の線でタイムラインのように、aside は小さく添える */
+/* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order はタイムライン（縦の線に結節点。ADR 0090）、aside は小さく添える */
 .editor li[data-symbol] { list-style: none; }
 .editor li[data-symbol]::before { content: attr(data-symbol); --mark-dy: var(--symbol-dy, 0); position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
-.editor li[data-rel-style="order"]::before { content: attr(data-step); top: 0.3em; left: -21px; width: 16px; height: 16px; line-height: 16px; font-size: 10px; border-radius: 50%; color: var(--bg); background: var(--follows); }
-.editor li[data-rel-style="order"]::after { content: ""; position: absolute; left: -13.75px; top: calc(0.3em + 16px); bottom: calc(-0.3em - 2px); border-left: 1.5px solid var(--follows); opacity: 0.5; }
-.editor li[data-rel-style="order"]:not(:has(+ li[data-rel-style="order"]))::after { display: none; }
+/* 結節点は1行目の中ほど（p の上の余白 2px ＋ 行の高さの半分）。線は列の最初の点から最後の点まで、子孫の行も貫いて続ける */
+.editor li[data-rel-style="order"] { --node-y: calc(2px + 0.85em); }
+.editor li[data-rel-style="order"]::before { content: ""; z-index: 1; top: calc(var(--node-y) - 5px); left: -16px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--follows); background: var(--bg); }
+/* 列の最初は点から下へ、途中は上から下まで、最後は上から点まで、1つだけなら線なし（WebKit は :not(A + B) が効かないので肯定形で） */
+.editor li[data-rel-style="order"]::after { content: none; position: absolute; left: -12px; width: 0; border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent); }
+.editor li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after { content: ""; top: var(--node-y); bottom: 0; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]::after { content: ""; top: 0; height: var(--node-y); bottom: auto; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after { bottom: 0; height: auto; }
 .editor li[data-rel-style="aside"] > p { font-size: 0.82em; color: var(--muted); }
 .editor li[data-rel-style="aside"]::before { font-size: 0.82em; color: var(--muted); }
 .editor li[data-rel="premise"]::before { content: "∵"; }

@@ -55,8 +55,11 @@ export const SentenceItem = ListItem.extend({
         renderHTML: (a: Record<string, unknown>) =>
           typeof a.symbol === 'string' ? { 'data-symbol': a.symbol, style: `--symbol-dy: ${inkOffset(a.symbol)}` } : {},
       },
-      relStyle: dataAttr('rel-style'),
-      step: dataAttr('step'),
+      // 属性の名前（relStyle）と data- の名前が違うので、renderHTML は自前で（dataAttr は a['rel-style'] を見てしまう）
+      relStyle: {
+        ...dataAttr('rel-style'),
+        renderHTML: (a: Record<string, unknown>) => (typeof a.relStyle === 'string' ? { 'data-rel-style': a.relStyle } : {}),
+      },
     }
   },
   // 構造の操作は SentenceKeys が受け持つ
