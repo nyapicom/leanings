@@ -1,6 +1,10 @@
 // 文書の形（ProseMirror のスキーマ）：箇条書き1つの中に文の出現（項目）が並び、本文にリンクが入る。
 import { ListItem } from '@tiptap/extension-list'
 import { Node, mergeAttributes } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { store } from '../store.ts'
+import { get } from '../ops.ts'
+import { pullTexts } from './view.ts'
 import type { Rel } from '../layout.ts'
 import { isRelationKind } from '../model.ts'
 import { inkOffset } from './marks.ts'
@@ -94,6 +98,24 @@ export const LeanLink = Node.create({
   },
   renderText({ node }) {
     return node.attrs.alias || node.attrs.label || ''
+  },
+  // 押すとリンク先の文へ移る（隠れていれば出す。⌃- で戻れる。ADR 0094）
+  addProseMirrorPlugins() {
+    const editor = this.editor
+    return [
+      new Plugin({
+        key: new PluginKey('linkJump'),
+        props: {
+          handleClickOn(_view, _pos, node, _nodePos, e) {
+            if (node.type.name !== 'leanLink' || !node.attrs.target || e.shiftKey) return false
+            if (!get(store.outline, node.attrs.target)) return false
+            pullTexts(editor)
+            store.jump({ id: node.attrs.target, end: true })
+            return true
+          },
+        },
+      }),
+    ]
   },
 })
 

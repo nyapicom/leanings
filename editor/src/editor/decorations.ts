@@ -1,7 +1,7 @@
 // 行に重ねる印：2回目以降の出現の開く・畳む、支えの畳み（ADR 0035）、Lean のエラー、証明の状態（ADR 0011・0016・0020）。
 import { T } from '../i18n/index.ts'
 import { Extension, type Editor } from '@tiptap/core'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
@@ -267,7 +267,7 @@ function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElemen
         text.textContent = displayText(raw, label) || T.common.empty
       }
       text.blur()
-      editor.view.focus()
+      leaveBasis(editor, conclusionKey, 1)
       return
     }
     const step = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 0
@@ -281,10 +281,27 @@ function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElemen
     requestAnimationFrame(() => {
       const next = nextId && items().find((x) => x.dataset.id === nextId)
       if (next) placeCaretEnd(next)
-      else editor.view.focus()
+      // 欄の端からは、下（↓）なら結論の行、上（↑）なら欄の上の行へ
+      else leaveBasis(editor, conclusionKey, step)
     })
   }
   return row
+}
+
+/** 欄を出てエディタへ戻る。dir = 1 は結論の行の頭、-1 は欄の上の行の末尾（なければ結論の行） */
+function leaveBasis(editor: Editor, conclusionKey: string, dir: 1 | -1) {
+  const { state } = editor.view
+  let at = -1
+  state.doc.descendants((n, pos) => {
+    if (at >= 0) return false
+    if (n.type.name === 'listItem' && n.attrs.key === conclusionKey) at = pos
+    return at < 0
+  })
+  if (at < 0) return editor.view.focus()
+  const head = TextSelection.near(state.doc.resolve(at + 2))
+  const before = dir < 0 ? Selection.findFrom(state.doc.resolve(at), -1, true) : null
+  editor.view.dispatch(state.tr.setSelection(before ?? head).scrollIntoView())
+  editor.view.focus()
 }
 
 /** 本文の末尾にカーソルを置く */
