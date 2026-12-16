@@ -16,6 +16,8 @@ export const en: typeof ja = {
     notOpen: 'No document is open',
     quote: (s: string) => `“${s}”`,
   },
+  /** 宣言しなくても使える関係の呼び方（ADR 0099） */
+  presetRel: { order: 'Order' },
   rel: {
     premise: 'premise',
     '∋': 'example',
@@ -222,6 +224,7 @@ export const en: typeof ja = {
     relLabel: 'Label',
     relSymbol: 'Symbol',
     relStyles: { tree: 'Plain child', order: 'Sequence (timeline)', aside: 'Aside' },
+    relPreset: 'Built in (usable without declaring; declaring the same name replaces it)',
     relBadName: 'The name must start with a letter and contain only letters, digits and _, and must be unique',
     wsHead: 'Workspace (folder to look for documents in)',
     backupHead: 'Backup',
@@ -449,9 +452,9 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\`. A sentence with exception (\`∖\`) children also holds only typically; never formalize it as holding without exception: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); if not, exclude the sentence's own exception predicate (\`∀ x, Bird x → ¬ abnormal% s_a x → Flies x\`, where s_a is the sentence's ID; \`abnormal% s_a x\` means “x is an exception to sentence s_a” and can be neither proved nor refuted). A proof that applies a typical sentence to an individual puts a sentence formalized as “t is not an exception to s_a” (\`¬ abnormal% s_a t\`) into the premise group (a typicality assumption the author takes on). An exception child can be formalized as \`∀ x, Penguin x → abnormal% s_a x\`. Do not force formalizations of rules of thumb, value judgments or vague sentences.
 - ${mathlib.length ? `The Lean 4 standard library is available, and from Mathlib the modules the document imports (${mathlib.map((m) => `\`${m}\``).join(', ')}) and their dependencies. Use Mathlib definitions for mathematical concepts. Definitions and theorems only in other modules are not available (if needed, tell the writer which module to add).` : 'Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available).'} Do not use \`sorry\` or \`axiom\`.
 - Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
-    relationsSpec: (lines: string) => `## Relations the author declared
+    relationsSpec: (lines: string) => `## Declared relations
 
-In this workspace the following relations can also be used for children. Write \`⟨<name>⟩ <ID>\` on the parent's side (e.g. \`sentence s_p "…" ⟨stage⟩ s_1 ⟨stage⟩ s_2\`). They are records only and do not take part in Lean inference. Use them only when they fit.
+The following relations can also be used for children (built in, or declared by the author). Write \`⟨<name>⟩ <ID>\` on the parent's side (e.g. \`sentence s_p "…" ⟨order⟩ s_1 ⟨order⟩ s_2\`). They are records only and do not take part in Lean inference. Use them only when they fit.
 ${lines}`,
     relationLine: (name: string, label: string, symbol: string, style: string) => `- \`⟨${name}⟩\`: ${label} (symbol ${symbol}, ${style})`,
     textSpec: `## Sentence text in Leanings

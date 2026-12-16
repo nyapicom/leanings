@@ -1,7 +1,7 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { coversGroup, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { allRelations, coversGroup, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { definedUsers, dependents, foundation } from './foundation.ts'
@@ -147,7 +147,7 @@ export function SentencePanel(props: {
                   {relLabels[k as keyof typeof relLabels]}
                 </option>
               ))}
-              {(o.relations ?? []).map((r) => (
+              {allRelations(o).map((r) => (
                 <option key={r.name} value={relationKind(r.name)}>
                   {`${r.symbol} ${r.label}`}
                 </option>

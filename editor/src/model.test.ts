@@ -15,6 +15,7 @@ import {
   formalOrder,
   formalRefs,
   type DocJson,
+  type Outline,
   type SentenceJson,
 } from './model.ts'
 
@@ -261,6 +262,17 @@ sentence s_x "x"
   assert.deepEqual(o.relations, [{ name: 'stage', label: '段階', symbol: '→', style: 'order' }])
   assert.deepEqual(o.sentences[0].items[0], { kind: '⟨stage⟩', id: 's_1' })
   assert.equal(outlineToLean(o), src)
+})
+
+test('順序（⟨order⟩）は宣言しなくても使え、正本には書かない。同じ名前の宣言が勝つ（ADR 0099）', async () => {
+  const { relationOf, allRelations, kindLabel } = await import('./model.ts')
+  const o: Outline = { header: 'import Leanings', rawAfter: {}, sentences: [] }
+  assert.equal(relationOf(o, '⟨order⟩')?.style, 'order')
+  assert.equal(kindLabel(o, '⟨order⟩').symbol, '→')
+  assert.ok(!outlineToLean(o).includes('⟨order⟩'))
+  const mine = { ...o, relations: [{ name: 'order', label: 'x', symbol: '>', style: 'tree' as const }] }
+  assert.equal(relationOf(mine, '⟨order⟩')?.symbol, '>')
+  assert.equal(allRelations(mine).length, 1)
 })
 
 test('名前を置く文（∷。ADR 0081）は形式化として頭に書く', async () => {

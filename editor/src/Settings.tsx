@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
 import { targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
-import { relationStyles, type Relation, type RelationStyle } from './model.ts'
+import { presetRelations, relationStyles, type Relation, type RelationStyle } from './model.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
 
@@ -469,6 +469,16 @@ function RelationsSection(props: RelationsSectionProps) {
       <section className="settings-group">
         <h3>{T.settings.relHead}</h3>
         <div className="settings-note">{T.settings.relNote}</div>
+        {presetRelations
+          .filter((p) => !rs.some((r) => r.name === p.name))
+          .map((p) => (
+            <div key={p.name} className="ai-add rel-row muted" title={T.settings.relPreset}>
+              <input className="rel-symbol" value={p.symbol} disabled />
+              <input value={p.label} disabled />
+              <code className="rel-name">{p.name}</code>
+              <span>{T.settings.relStyles[p.style]}</span>
+            </div>
+          ))}
         {!rs.length && <div className="muted">{T.settings.relNone}</div>}
         {rs.map((r, i) => (
           <div key={r.name} className="ai-add rel-row">

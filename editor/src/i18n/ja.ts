@@ -16,6 +16,8 @@ export const ja = {
     quote: (s: string) => `「${s}」`,
   },
   /** 子の関係の名前（ADR 0006〜0050） */
+  /** 宣言しなくても使える関係の呼び方（ADR 0099） */
+  presetRel: { order: '順序' },
   rel: {
     premise: '前提',
     '∋': '例',
@@ -221,6 +223,7 @@ export const ja = {
     relLabel: '呼び方',
     relSymbol: '記号',
     relStyles: { tree: 'ふつうの子', order: '列（タイムライン）', aside: '添える' },
+    relPreset: '組み込み（宣言しなくても使える。同じ名前で宣言すると置き換わる）',
     relBadName: '名前は英字で始まる英数字と _ だけ。同じ名前は使えない',
     wsHead: 'ワークスペース（文書を探すフォルダ）',
     backupHead: 'バックアップ',
@@ -448,9 +451,9 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
 - 量化・範囲・条件・否定・主張の強さを本文どおりに写す。「典型的には」「ふつうは」は \`→\` にしない。限定（\`∖\`）の子を持つ文も典型的に言える文で、例外なく言えるようには形式化しない：例外を列挙できるなら条件から除き（\`∀ x, Bird x → ¬ Penguin x → Flies x\`）、列挙できないなら自分の例外の述語を条件から除く（\`∀ x, Bird x → ¬ 例外 s_a x → Flies x\`。s_a はその文の ID。\`例外 s_a x\` は「x は文 s_a の例外」で、証明も反証もできない）。典型的な文を個体に当てはめる証明は、「t は s_a の例外でない」（\`¬ 例外 s_a t\`）と形式化した文を前提の組に入れる（典型性の仮定。書き手が引き受ける）。例外を述べる限定の子は \`∀ x, Penguin x → 例外 s_a x\` と形式化できる。経験則・価値判断・曖昧な文は無理に形式化しない。
 - ${mathlib.length ? `Lean 4 の標準ライブラリと、Mathlib のうち文書が import しているモジュール（${mathlib.map((m) => `\`${m}\``).join('・')}）とその依存先を使える。数学の概念は Mathlib の定義を使う。ほかのモジュールにしかない定義・定理は使えない（要るなら、どのモジュールを足せばよいかを書き手に伝える）。` : 'Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。'}\`sorry\`・\`axiom\` は使わない。
 - 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`,
-    relationsSpec: (lines: string) => `## 書き手が宣言した関係
+    relationsSpec: (lines: string) => `## 宣言した関係
 
-このワークスペースでは、次の関係も子に使える。親の側に \`⟨<名前>⟩ <ID>\` と書く（例：\`sentence s_p "…" ⟨stage⟩ s_1 ⟨stage⟩ s_2\`）。記録だけで、Lean の推論にはならない。合うときだけ使う。
+次の関係も子に使える（組み込みと、書き手が宣言したもの）。親の側に \`⟨<名前>⟩ <ID>\` と書く（例：\`sentence s_p "…" ⟨order⟩ s_1 ⟨order⟩ s_2\`）。記録だけで、Lean の推論にはならない。合うときだけ使う。
 ${lines}`,
     relationLine: (name: string, label: string, symbol: string, style: string) => `- \`⟨${name}⟩\`：${label}（記号 ${symbol}、${style}）`,
     textSpec: `## Leanings の文の本文

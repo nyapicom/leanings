@@ -281,10 +281,12 @@ syntax (name := sentenceCmd)
 /-! ## 書き手が宣言する関係（ADR 0077）
 
 ```
-sentence ⟨stage⟩ "時系列・段階" "→" order
 sentence ⟨source⟩ "出典" "※" aside
-sentence s_p "人生の段階" ⟨stage⟩ s_1 ⟨stage⟩ s_2
+sentence s_p "人生の段階" ⟨order⟩ s_1 ⟨order⟩ s_2
+sentence s_q "引用元" ⟨source⟩ s_3
 ```
+
+- `⟨order⟩`（順序。全順序。記号 →、描き方 order）は組み込みで、宣言しなくても使える（エディタが持つ。ADR 0099）。
 
 - `sentence ⟨名前⟩ "呼び方" "記号" 描き方` で関係を宣言する。名前は ASCII の識別子。
 - 描き方：`tree`（ふつうの子）・`order`（子を書いた順の列にする。全順序。タイムラインのように描く）・

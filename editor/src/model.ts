@@ -26,9 +26,18 @@ export interface Relation {
 export const relationKind = (name: string): ItemKind => `⟨${name}⟩`
 export const isRelationKind = (k: string): k is `⟨${string}⟩` => /^⟨.+⟩$/.test(k)
 
-/** 子の種類の宣言（書き手が宣言した関係でなければ undefined） */
+/** 宣言しなくても使える関係（正本には書かない。同じ名前を宣言すればそちら。ADR 0099） */
+export const presetRelations: Relation[] = [{ name: 'order', label: T.presetRel.order, symbol: '→', style: 'order' }]
+
+/** 使える関係：組み込みの関係と、書き手が宣言した関係 */
+export function allRelations(o: { relations?: Relation[] }): Relation[] {
+  const own = o.relations ?? []
+  return [...presetRelations.filter((p) => !own.some((r) => r.name === p.name)), ...own]
+}
+
+/** 子の種類の宣言（`⟨名前⟩` の関係でなければ undefined） */
 export function relationOf(o: { relations?: Relation[] }, kind: string): Relation | undefined {
-  return isRelationKind(kind) ? o.relations?.find((r) => relationKind(r.name) === kind) : undefined
+  return isRelationKind(kind) ? allRelations(o).find((r) => relationKind(r.name) === kind) : undefined
 }
 
 /** 子の種類の記号と呼び方 */

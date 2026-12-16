@@ -9,7 +9,7 @@
 //   ---
 //   手順…
 import { mathlibImports } from './workspace.ts'
-import { displayText, kindLabel, proofKey, type Outline, type Sentence } from './model.ts'
+import { allRelations, displayText, kindLabel, proofKey, type Outline, type Sentence } from './model.ts'
 import { get } from './ops.ts'
 import { allScopes, type EditScope } from './edits.ts'
 import { childrenOf, type Derived } from './layout.ts'
@@ -170,8 +170,9 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     if (cmd.edits.some((x) => x === 'text' || x === 'children' || x === 'arrange')) {
       parts.push(P.textSpec)
       // 書き手が宣言した関係（ADR 0077）
-      if (o.relations?.length)
-        parts.push(P.relationsSpec(o.relations.map((r) => P.relationLine(r.name, r.label, r.symbol, T.settings.relStyles[r.style])).join('\n')))
+      const rels = allRelations(o)
+      if (rels.length)
+        parts.push(P.relationsSpec(rels.map((r) => P.relationLine(r.name, r.label, r.symbol, T.settings.relStyles[r.style])).join('\n')))
     }
     if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec)
     else if (cmd.edits.includes('children')) parts.push(P.childrenSpec)
