@@ -39,6 +39,9 @@ export function sentenceRank(s: Sentence, label: string, picks: Picks, rels: Map
   return 2 * Math.log1p(pickWeight(picks, s.id, now)) + 0.5 * Math.log1p(rels.get(s.id) ?? 0) + 0.5 * (40 / (40 + label.length))
 }
 
+/** 論証の途中の文（ADR 0080）の点から引く分。同じ段の中で下げるだけで、探せなくはしない（選んだ重み 1 回ほど。ADR 0109） */
+export const STEP_PENALTY = 1.5
+
 /**
  * 文字の合い方（fuzzyScore。小さいほど良い。続けて含むものは 1000 未満）と文の点から、並べる鍵（小さいほど上）。
  * 続けて含むか・部分列で合うかの段を先に決め、段の中は文の点（合う位置が前なら少し上）

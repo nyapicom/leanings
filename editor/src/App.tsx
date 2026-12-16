@@ -9,7 +9,7 @@ import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
 import { cycleFix, dependentsOf, fileOutlines, homeOf, isSplitFile, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
-import { store } from './store.ts'
+import { store, type Attach } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { BACKUP_MODES, Settings, type BackupMode, type SettingsSection } from './Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
@@ -52,7 +52,8 @@ import {
   unplaceable,
 } from './editor/index.ts'
 import type { Placement } from './ops.ts'
-import { ranker, recordPick, setPickWorkspace } from './rank.ts'
+import { STEP_PENALTY, ranker, recordPick, setPickWorkspace } from './rank.ts'
+import { imageName } from './views.ts'
 import { argumentSteps } from './foundation.ts'
 import { alignMarks } from './editor/marks.ts'
 
@@ -421,77 +422,79 @@ export default function App() {
   // 探して選んだ文の記録はワークスペースごと（ADR 0079）
   useEffect(() => setPickWorkspace(workspace), [workspace])
 
-  // ---- 行に付けた HTML（ADR 0092）。`.leanings/views/<文の ID>.html` ----
+  // ---- 行の付けもの（ADR 0092・0098・0109）。`html/<文の ID>.html`・`images/<文の ID>-<時刻>.<拡張子>` ----
+  // store が持ち、取り消しの単位に入る。変わったら（付けた・外した・⌘Z）ファイルに書く
   const [views, setViews] = useState<Record<string, string>>({})
-  const viewsRef = useRef(views)
-  viewsRef.current = views
-  useEffect(() => {
-    setViews({})
-    if (!workspace) return
-    invoke<[string, string][]>('list_views', { dir: workspace })
-      .then((xs) => workspaceRef.current === workspace && setViews(Object.fromEntries(xs)))
-      .catch(() => {})
-  }, [workspace])
-  /** 行に HTML を付ける（html が空なら外す） */
-  const writeView = async (id: string, html: string) => {
-    if (!workspace) return false
-    try {
-      await invoke('write_view', { dir: workspace, id, html })
-    } catch (e) {
-      setStatus(T.common.error(String(e)))
-      return false
-    }
-    setViews((v) => {
-      const next = { ...v }
-      if (html) next[id] = html
-      else delete next[id]
-      return next
-    })
-    return true
-  }
-  viewActions.remove = (id) => void writeView(id, '')
-
-  // ---- 行に付けた画像（ADR 0098）。`.leanings/images/<文の ID>-<時刻>.<拡張子>` ----
   const [images, setImages] = useState<Record<string, AttachedImage[]>>({})
-  const loadImages = (ws: string) =>
-    invoke<[string, string, string][]>('list_images', { dir: ws })
-      .then((xs) => {
-        if (workspaceRef.current !== ws) return
-        const m: Record<string, AttachedImage[]> = {}
-        for (const [id, name, url] of xs) (m[id] ??= []).push({ name, url })
-        setImages(m)
+  store.onAttach = (prev, next) => {
+    setViews(next.views)
+    setImages(next.images)
+    const ws = workspaceRef.current
+    if (!ws || prev === next) return
+    const fail = (e: unknown) => setStatus(T.common.error(String(e)))
+    for (const id of new Set([...Object.keys(prev.views), ...Object.keys(next.views)]))
+      if (prev.views[id] !== next.views[id]) invoke('write_view', { dir: ws, id, html: next.views[id] ?? '' }).catch(fail)
+    const names = (a: Attach) => new Map(Object.values(a.images).flat().map((im) => [im.name, im.url]))
+    const [was, now] = [names(prev), names(next)]
+    for (const [name, url] of now)
+      if (!was.has(name)) invoke('write_image', { dir: ws, name, data: url.slice(url.indexOf(',') + 1) }).catch(fail)
+    for (const name of was.keys()) if (!now.has(name)) invoke('remove_image', { dir: ws, name }).catch(fail)
+  }
+  useEffect(() => {
+    store.loadAttach({ views: {}, images: {} })
+    if (!workspace) return
+    void Promise.all([
+      invoke<[string, string][]>('list_views', { dir: workspace }),
+      invoke<[string, string, string][]>('list_images', { dir: workspace }),
+    ])
+      .then(([vs, xs]) => {
+        if (workspaceRef.current !== workspace) return
+        const imgs: Record<string, AttachedImage[]> = {}
+        for (const [id, name, url] of xs) (imgs[id] ??= []).push({ name, url })
+        store.loadAttach({ views: Object.fromEntries(vs), images: imgs })
       })
       .catch((e) => setStatus(T.common.error(String(e))))
-  useEffect(() => {
-    setImages({})
-    if (workspace) void loadImages(workspace)
   }, [workspace])
-  /** 貼り付けた画像を行に付ける */
+  /** 行に HTML を付ける（html が空なら外す） */
+  const writeView = (id: string, html: string) => {
+    const views = { ...store.attach.views }
+    if (html) views[id] = html
+    else delete views[id]
+    store.commitAttach({ ...store.attach, views })
+  }
+  viewActions.remove = (id) => writeView(id, '')
+  /** 貼り付けた画像を行に付ける（何枚でも1回の取り消し） */
   viewActions.addImages = async (id, files) => {
     const ws = workspace
     if (!ws) return
+    const added: AttachedImage[] = []
     try {
       for (const f of files) {
+        const ext = imageExt(f)
+        if (!ext) continue
         const url = await new Promise<string>((ok, ng) => {
           const r = new FileReader()
           r.onload = () => ok(String(r.result))
           r.onerror = () => ng(r.error)
           r.readAsDataURL(f)
         })
-        const ext = imageExt(f)
-        if (ext) await invoke('add_image', { dir: ws, id, ext, data: url.slice(url.indexOf(',') + 1) })
+        added.push({ name: imageName(id, ext, store.attach, added), url })
       }
     } catch (e) {
       setStatus(T.common.error(String(e)))
     }
-    await loadImages(ws)
+    if (!added.length || workspaceRef.current !== ws) return
+    const a = store.attach
+    store.commitAttach({ ...a, images: { ...a.images, [id]: [...(a.images[id] ?? []), ...added] } })
   }
   viewActions.removeImage = (name) => {
-    const ws = workspace
-    if (!ws) return
-    invoke('remove_image', { dir: ws, name })
-      .catch((e) => setStatus(T.common.error(String(e))))
-      .finally(() => void loadImages(ws))
+    const a = store.attach
+    const images = Object.fromEntries(
+      Object.entries(a.images)
+        .map(([id, xs]) => [id, xs.filter((x) => x.name !== name)] as const)
+        .filter(([, xs]) => xs.length),
+    )
+    store.commitAttach({ ...a, images })
   }
   useEffect(() => {
     if (!editor) return
@@ -814,10 +817,10 @@ export default function App() {
   /** ⌘P で探す文（本文のある文。説明は祖先） */
   const sentenceItems = (): PaletteItem[] => {
     const rank = ranker(o, label)
-    // 論証の途中の文は探す対象から外す（結論から開いて読む。ADR 0080）
+    // 論証の途中の文は同じ段の中で下げる（外すとカーソルを移すのに使えない。ADR 0080・0109）
     const steps = argumentSteps(o)
     return o.sentences
-      .filter((s) => s.text.trim() && !steps.has(s.id))
+      .filter((s) => s.text.trim())
       .map((s) => {
         const up = store.ancestry(s.id) ?? []
         const t = label(s.id)
@@ -826,7 +829,7 @@ export default function App() {
           title: t,
           match: t,
           detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : T.app.sentenceDetail,
-          rank: rank(s.id),
+          rank: rank(s.id) - (steps.has(s.id) ? STEP_PENALTY : 0),
           run: () => {
             recordPick(s.id)
             store.jump({ id: s.id, end: true })
@@ -997,7 +1000,7 @@ export default function App() {
     const title = job.result.title
     const id = job.id
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
-    const view = cmd.output === 'html' ? viewsRef.current[ids[0]] : undefined
+    const view = cmd.output === 'html' ? store.attach.views[ids[0]] : undefined
     await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view), title, aiLabel(use), {
       ask: (prompt) => invoke('ai_run', { provider: providerOf(use), prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
@@ -1187,13 +1190,13 @@ export default function App() {
     })(),
     ...(
       [
-        ['premise', T.relSet.premise, '⌥1'],
-        ['+', T.relSet['+'], '⌥2'],
-        ['∋', T.relSet['∋'], '⌥3'],
-        ['-', T.relSet['-'], '⌥4'],
-        ['∖', T.relSet['∖'], '⌥5'],
-        ['⟨order⟩', T.presetRel.order, '⌥6'],
-        ['•', T.relSet['•'], '⌥7'],
+        ['•', T.relSet['•'], '⌥1'],
+        ['premise', T.relSet.premise, '⌥2'],
+        ['+', T.relSet['+'], '⌥3'],
+        ['∋', T.relSet['∋'], '⌥4'],
+        ['-', T.relSet['-'], '⌥5'],
+        ['∖', T.relSet['∖'], '⌥6'],
+        ['⟨order⟩', T.presetRel.order, '⌥7'],
       ] as const
     ).map(([kind, name, keys]) => ({
       id: `sentence.rel.${kind === '⟨order⟩' ? 'order' : kind}`,
@@ -1331,7 +1334,8 @@ export default function App() {
             const job = jobs.find((j) => j.id === openJob)
             const v = job?.result.view
             if (!job || !v) return
-            void writeView(v.id, v.html).then((ok) => ok && updateJob(job.id, (r) => ({ ...r, view: r.view && { ...r.view, attached: true } })))
+            writeView(v.id, v.html)
+            updateJob(job.id, (r) => ({ ...r, view: r.view && { ...r.view, attached: true } }))
           }}
           onPlace={(p) => {
             const job = jobs.find((j) => j.id === openJob)

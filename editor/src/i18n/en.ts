@@ -420,7 +420,6 @@ export const en: typeof ja = {
     viewFold: 'Fold',
     viewOpen: 'Open',
     viewRemove: 'Remove',
-    viewRemoveSure: 'Press again to remove',
     imageRemove: 'Remove image',
   },
   commands: {

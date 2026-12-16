@@ -233,10 +233,21 @@ pub fn create_command(dir: String, name: String, text: String) -> Result<String,
     Ok(p.to_string_lossy().into_owned())
 }
 
-/// 行に付けた HTML（ADR 0092）：`<dir>/.leanings/views/<文の ID>.html`。（文の ID, 中身）
+/// 行の付けものの置き場（ADR 0109）：ワークスペースの `<name>/`（`html`・`images`）。書き手が付けたものなので
+/// アプリの設定の `.leanings/` には置かない。前の置き場（`.leanings/views`・`.leanings/images`）にあれば移す
+pub fn attach_dir(dir: &str, name: &str) -> std::path::PathBuf {
+    let d = Path::new(dir).join(name);
+    let old = Path::new(dir).join(".leanings").join(if name == "html" { "views" } else { name });
+    if old.is_dir() && !d.exists() {
+        let _ = std::fs::rename(&old, &d);
+    }
+    d
+}
+
+/// 行に付けた HTML（ADR 0092）：`<dir>/html/<文の ID>.html`。（文の ID, 中身）
 #[tauri::command]
 pub fn list_views(dir: String) -> Vec<(String, String)> {
-    let d = Path::new(&dir).join(".leanings").join("views");
+    let d = attach_dir(&dir, "html");
     let mut out: Vec<(String, String)> = std::fs::read_dir(&d)
         .into_iter()
         .flatten()
@@ -254,7 +265,7 @@ fn view_path(dir: &str, id: &str) -> Result<std::path::PathBuf, String> {
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(format!("bad id: {id}"));
     }
-    Ok(Path::new(dir).join(".leanings").join("views").join(format!("{id}.html")))
+    Ok(attach_dir(dir, "html").join(format!("{id}.html")))
 }
 
 /// 行に HTML を付ける（あれば置き換える）。html が空なら外す

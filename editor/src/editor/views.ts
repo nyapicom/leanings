@@ -4,7 +4,10 @@ import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { T } from '../i18n/index.ts'
+import type { AttachedImage } from '../store.ts'
 import { viewFrame } from '../views.ts'
+
+export type { AttachedImage }
 
 export interface ViewsState {
   /** 文の ID → 付けた HTML */
@@ -15,19 +18,12 @@ export interface ViewsState {
   folded: string[]
 }
 
-export interface AttachedImage {
-  /** `.leanings/images` の中のファイル名 */
-  name: string
-  /** data: の URL */
-  url: string
-}
-
 export const viewsKey = new PluginKey<ViewsState>('views')
 
-/** 外す（App が `.leanings/views` から消す） */
+/** 付ける・外す（App が store の付けものを変え、`html/`・`images/` に書く。取り消せる。ADR 0109） */
 export const viewActions: {
   remove: (id: string) => void
-  /** 画像を文 id の行に付ける（App が `.leanings/images` に書く） */
+  /** 画像を文 id の行に付ける */
   addImages: (id: string, files: File[]) => void
   removeImage: (name: string) => void
 } = {
@@ -134,12 +130,8 @@ export const Views = Extension.create({
                     img.src = im.url
                     img.alt = ''
                     img.draggable = false
-                    // 取り消せないので、2回押して外す
-                    const x = button('✕', T.editor.imageRemove, (b) => {
-                      if (b.dataset.sure) return viewActions.removeImage(im.name)
-                      b.dataset.sure = '1'
-                      b.textContent = T.editor.viewRemoveSure
-                    })
+                    // ⌘Z で戻せるので1回で外す（ADR 0109）
+                    const x = button('✕', T.editor.imageRemove, () => viewActions.removeImage(im.name))
                     fig.append(img, x)
                     box.append(fig)
                   }
@@ -166,12 +158,8 @@ export const Views = Extension.create({
                 head.append(
                   name,
                   button(folded ? '▸' : '▾', folded ? T.editor.viewOpen : T.editor.viewFold, () => setFolded(id, !folded)),
-                  // 取り消せないので、2回押して外す
-                  button('✕', T.editor.viewRemove, (b) => {
-                    if (b.dataset.sure) return viewActions.remove(id)
-                    b.dataset.sure = '1'
-                    b.textContent = T.editor.viewRemoveSure
-                  }),
+                  // ⌘Z で戻せるので1回で外す（ADR 0109）
+                  button('✕', T.editor.viewRemove, () => viewActions.remove(id)),
                 )
                 box.append(head)
                 if (!folded) box.append(viewFrame(html, T.editor.viewTitle))

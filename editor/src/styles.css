@@ -416,4 +416,4 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
 .editor .image { position: relative; max-width: 100%; }
 .editor .image img { display: block; max-width: 100%; max-height: 480px; border: 1px solid var(--line); border-radius: 6px; }
 .editor .image button { position: absolute; top: 4px; right: 4px; padding: 0 6px; border-radius: 4px; background: var(--bg, Canvas); opacity: 0; }
-.editor .image:hover button, .editor .image button[data-sure] { opacity: 1; }
+.editor .image:hover button { opacity: 1; }

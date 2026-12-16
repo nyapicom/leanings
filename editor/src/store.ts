@@ -13,8 +13,19 @@ export type Clip = { ids: string[]; mode: 'move' | 'ref'; text: string }
 
 const TYPING_MS = 1000
 
-/** 取り消しの単位。at はその状態でのカーソル（⌘Z・⇧⌘Z で戻す先） */
-type Snapshot = { outline: Outline; clip: Clip | null; at?: Hint }
+/** 行に付けた画像（ADR 0098） */
+export interface AttachedImage {
+  /** `images/` の中のファイル名（`<文の ID>-<時刻>.<拡張子>`） */
+  name: string
+  /** data: の URL */
+  url: string
+}
+
+/** 行の付けもの（ADR 0092・0098・0109）：文の ID → 付けた HTML、文の ID → 付けた画像（付けた順） */
+export type Attach = { views: Record<string, string>; images: Record<string, AttachedImage[]> }
+
+/** 取り消しの単位。at はその状態でのカーソル（⌘Z・⇧⌘Z で戻す先）。付けものも書き手が付けたので一緒に戻す（ADR 0109） */
+type Snapshot = { outline: Outline; clip: Clip | null; attach: Attach; at?: Hint }
 
 /** 移動の履歴の1か所：ズームしている文と入ってきた道、カーソルのある出現（ADR 0039） */
 type Place = { focus: string | null; trail: string[]; at?: Hint }
@@ -25,6 +36,10 @@ class DocStore {
   outline: Outline = { header: 'import Leanings', sentences: [], rawAfter: {} }
   layout: Layout = layout(this.outline)
   clip: Clip | null = null
+  /** 行の付けもの（ADR 0109）。変わったら onAttach で保存する */
+  attach: Attach = { views: {}, images: {} }
+  /** 付けものが変わったとき（付けた・外した・取り消した）に呼ぶ。App がファイルに書く */
+  onAttach: ((prev: Attach, next: Attach) => void) | null = null
   /** その場で開いた2回目以降の出現の鍵（表示だけの状態。取り消しの単位にしない） */
   open = new Set<string>()
   /** 支え（∵・+）を出している出現の鍵。ほかは畳む（表示だけの状態。取り消しの単位にしない。ADR 0035） */
@@ -238,6 +253,21 @@ class DocStore {
     this.outline = splitLarge(withHomes(this.outline), this.derived)
   }
 
+  /** ワークスペースを開いたときの付けもの（取り消しの単位にしない） */
+  loadAttach(a: Attach) {
+    this.attach = a
+    this.onAttach?.(a, a)
+  }
+
+  /** 付けものを変える（1回の取り消しの単位。ADR 0109） */
+  commitAttach(next: Attach) {
+    this.history.push(this.snapshot())
+    if (this.history.length > 200) this.history.shift()
+    this.lastTyping = 0
+    this.future = []
+    this.restore({ outline: this.outline, clip: this.clip, attach: next }, false)
+  }
+
   /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
   setDerived(d: Derived, refs: Derived = this.refs, definitions: ReadonlySet<string> = this.definitions) {
     const key = (m: Derived) => JSON.stringify([...m].sort())
@@ -284,7 +314,7 @@ class DocStore {
     this.lastTyping = opts.typing ? now : 0
     this.future = []
     if (opts.clip !== undefined) this.clip = opts.clip
-    this.restore({ outline: next, clip: this.clip }, opts.render ?? !opts.typing, opts.hint)
+    this.restore({ outline: next, clip: this.clip, attach: this.attach }, opts.render ?? !opts.typing, opts.hint)
     return true
   }
 
@@ -354,11 +384,16 @@ class DocStore {
 
   /** 今の状態。at はカーソル（渡されなければ画面から読む） */
   private snapshot(at: Hint | undefined = this.locator?.()): Snapshot {
-    return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null, at }
+    return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null, attach: this.attach, at }
   }
 
   private restore(s: Snapshot, render: boolean, hint?: Hint) {
     this.outline = s.outline
+    if (s.attach !== this.attach) {
+      const prev = this.attach
+      this.attach = s.attach
+      this.onAttach?.(prev, s.attach)
+    }
     // 写し（⌘C）は取り消しに関わらず残す
     if (s.clip || this.clip?.mode === 'move') this.clip = s.clip
     this.relayout()

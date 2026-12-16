@@ -64,7 +64,7 @@ sentence s_w0521 "Sparrows are birds"
 sentence s_w0522 "Sparrows are not an exception to “Birds typically fly”"
 sentence s_w0600 "The right panel shows what the selected sentence rests on (the premises it traces back to), what rests on it (what falls if it fails) and Lean’s problems. ⌘⇧P lists the commands, including ones that ask an AI to formalize or organize" • s_w0601 • s_w0602
 sentence s_w0601 "“Make a figure or demo” reads this row as a title or an instruction (“a demo of the algorithm explained here”, etc.), builds an interactive figure from its parent and the sentences under it, and attaches it under this row (✕ removes it)"
-sentence s_w0602 "Paste an image (⌘V) or drop one from Finder onto a row to attach it under that row (press ✕ twice to remove it). It stays out of the text and Lean"
+sentence s_w0602 "Paste an image (⌘V) or drop one from Finder onto a row to attach it under that row (✕ removes it, ⌘Z brings it back). It stays out of the text and Lean, in the workspace’s images/ folder"
 
 sentence s_w0410 := h_s_w0411 4 4 h_s_w0412 h_s_w0412
 sentence s_w0411 := by

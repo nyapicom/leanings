@@ -152,7 +152,7 @@ export function dependents(o: Outline, id: string, derived: Derived, used: Used 
 
 /**
  * 論証の途中の文（ADR 0080）：自分の前提の組を持ち、ほかの文の前提としてだけ使われている文（その他・例などの子でも根でもない）。
- * 結論から論証の木を開いたときに読むもので、文を探す対象から外す
+ * 結論から論証の木を開いたときに読むもので、文を探すときは下げる（ADR 0109）
  */
 export function argumentSteps(o: Outline): Set<string> {
   const asPremise = new Set<string>()

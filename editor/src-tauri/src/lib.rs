@@ -69,7 +69,7 @@ pub fn run() {
             workspace::list_views,
             workspace::write_view,
             images::list_images,
-            images::add_image,
+            images::write_image,
             images::remove_image,
             workspace::open_path,
             library::fix_workspace,

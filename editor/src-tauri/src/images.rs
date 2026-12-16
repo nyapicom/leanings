@@ -1,5 +1,6 @@
-//! 行に付けた画像（ADR 0098）：`<dir>/.leanings/images/<文の ID>-<時刻>.<拡張子>`。
-//! 正本（Lean）には書かない。行に付けた HTML（ADR 0092）と同じく表示の層の付けもの。
+//! 行に付けた画像（ADR 0098）：`<dir>/images/<文の ID>-<時刻>.<拡張子>`（ADR 0109。前は `.leanings/images`）。
+//! 正本（Lean）には書かない。行に付けた HTML（ADR 0092）と同じく文の ID で付く付けもの。名前は画面が決め、
+//! 取り消しで外した画像を書き直すときも同じ名前で書く。
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +17,7 @@ fn mime(ext: &str) -> &'static str {
 }
 
 fn images_dir(dir: &str) -> PathBuf {
-    Path::new(dir).join(".leanings").join("images")
+    crate::workspace::attach_dir(dir, "images")
 }
 
 /// ファイル名（`<ID>-<時刻>.<拡張子>`）を確かめて、文の ID を返す。パスを外へ出さない
@@ -82,32 +83,15 @@ pub fn list_images(dir: String) -> Vec<(String, String, String)> {
     out
 }
 
-fn new_name(dir: &str, id: &str, ext: &str) -> Result<(String, PathBuf), String> {
-    let ext = ext.to_ascii_lowercase();
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis();
-    let d = images_dir(dir);
-    // 同じミリ秒に続けて付けても重ならないようにずらす
-    for k in 0..1000u128 {
-        let name = format!("{id}-{}.{ext}", ms + k);
-        if id_of(&name).is_none() {
-            return Err(format!("bad image: {name}"));
-        }
-        let p = d.join(&name);
-        if !p.exists() {
-            return Ok((name, p));
-        }
-    }
-    Err("no name".into())
-}
-
-/// 行に画像を付ける（data は base64）。付けたファイル名を返す
+/// 行に画像を付ける（data は base64。name は `<文の ID>-<時刻>.<拡張子>`。あれば上書き）
 #[tauri::command]
-pub fn add_image(dir: String, id: String, ext: String, data: String) -> Result<String, String> {
+pub fn write_image(dir: String, name: String, data: String) -> Result<(), String> {
+    if id_of(&name).is_none() {
+        return Err(format!("bad image: {name}"));
+    }
     let bytes = b64_decode(&data)?;
-    let (name, p) = new_name(&dir, &id, &ext)?;
     std::fs::create_dir_all(images_dir(&dir)).map_err(|e| e.to_string())?;
-    std::fs::write(&p, bytes).map_err(|e| e.to_string())?;
-    Ok(name)
+    std::fs::write(images_dir(&dir).join(&name), bytes).map_err(|e| e.to_string())
 }
 
 /// 付けた画像を外す
@@ -142,14 +126,16 @@ mod tests {
         let d = std::env::temp_dir().join(format!("leanings-img-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let dir = d.to_string_lossy().into_owned();
-        let a = add_image(dir.clone(), "s_a".into(), "PNG".into(), b64_encode(b"x")).unwrap();
-        let b = add_image(dir.clone(), "s_a".into(), "png".into(), b64_encode(b"y")).unwrap();
-        assert_ne!(a, b);
+        // 前の置き場（.leanings/images）にあれば移して読む
+        std::fs::create_dir_all(d.join(".leanings/images")).unwrap();
+        std::fs::write(d.join(".leanings/images/s_a-1.png"), b"x").unwrap();
+        write_image(dir.clone(), "s_a-2.png".into(), b64_encode(b"y")).unwrap();
         let xs = list_images(dir.clone());
-        assert_eq!(xs.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), vec![a.clone(), b]);
+        assert_eq!(xs.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), vec!["s_a-1.png", "s_a-2.png"]);
         assert_eq!(xs[0].2, "data:image/png;base64,eA==");
-        assert!(add_image(dir.clone(), "../x".into(), "png".into(), String::new()).is_err());
-        remove_image(dir.clone(), a).unwrap();
+        assert!(d.join("images/s_a-1.png").is_file() && !d.join(".leanings/images").exists());
+        assert!(write_image(dir.clone(), "../x-1.png".into(), String::new()).is_err());
+        remove_image(dir.clone(), "s_a-1.png".into()).unwrap();
         assert_eq!(list_images(dir).len(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }

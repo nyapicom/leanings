@@ -1,5 +1,5 @@
-// 行に付ける HTML（ADR 0092）。AI のコマンド（output: html）が作り、`.leanings/views/<文の ID>.html` に置く。
-// 正本（Lean）には書かない：表示の層の付けもの。行の下に、外へ触れられない iframe で出す。
+// 行に付ける HTML（ADR 0092）。AI のコマンド（output: html）が作り、ワークスペースの `html/<文の ID>.html` に置く（ADR 0109）。
+// 正本（Lean）には書かない：文の ID で付く付けもの。取り消しの単位には入る（store の Attach）。行の下に、外へ触れられない iframe で出す。
 
 /** 付けた HTML の中で許すもの：インラインのスクリプト・スタイルと data: の画像だけ。通信・外部の読み込みはさせない */
 export const VIEW_CSP =
@@ -51,4 +51,16 @@ export function viewFrame(html: string, title: string): HTMLIFrameElement {
   }
   addEventListener('message', onMessage)
   return f
+}
+
+/**
+ * 付ける画像のファイル名 `<文の ID>-<時刻>.<拡張子>`（ADR 0098・0109）。付けた順に並ぶよう時刻（ミリ秒）にし、
+ * 付いている画像（取り消しで戻るものは消えたので重ならない）と、一緒に付けるものと重ならないようずらす
+ */
+export function imageName(id: string, ext: string, a: { images: Record<string, { name: string }[]> }, adding: { name: string }[] = [], now = Date.now()): string {
+  const taken = new Set([...Object.values(a.images).flat(), ...adding].map((x) => x.name))
+  for (let t = now; ; t++) {
+    const name = `${id}-${t}.${ext.toLowerCase()}`
+    if (!taken.has(name)) return name
+  }
 }
