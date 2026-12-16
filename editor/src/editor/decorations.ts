@@ -189,7 +189,8 @@ export const Proved = Extension.create({
  * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の「定義」の行。ADR 0104）。
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
-type BasisOf = { premises: string[] }
+/** proved：結論から欄の前提まで、途中の文がすべて Lean で導いてある（欄を緑にする。ADR 0107） */
+type BasisOf = { premises: string[]; proved: boolean }
 let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
@@ -204,7 +205,7 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
       // 使った定義は欄に出さず、配下の畳んだ「定義」の行で見せる（ADR 0104）
       const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
       const premises = f.basis.filter((x) => !f.defs.includes(x))
-      if (premises.length) map.set(s.id, { premises })
+      if (premises.length) map.set(s.id, { premises, proved: !f.unproven.length })
     }
   basisCache = { o, st, derived: store.derived, refs: store.refs, map }
   return map
@@ -350,7 +351,7 @@ export const Basis = Extension.create({
               const b = premises
               if (!b.length) return true
               const box = document.createElement('div')
-              box.className = 'basis'
+              box.className = bo?.proved ? 'basis proved' : 'basis'
               box.contentEditable = 'false'
               box.dataset.key = n.attrs.key
               const key = n.attrs.key as string
@@ -369,12 +370,12 @@ export const Basis = Extension.create({
                 Decoration.widget(pos, box, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${b.join(' ')}|${texts}`,
+                  key: `basis|${key}|${b.join(' ')}|${texts}|${bo?.proved ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),
                 // 欄の縦線を結論の行の記号へ下ろし、欄がどの文の前提かを示す（ADR 0106）
-                Decoration.node(pos, pos + n.nodeSize, { class: 'has-basis' }),
+                Decoration.node(pos, pos + n.nodeSize, { class: bo?.proved ? 'has-basis basis-proved' : 'has-basis' }),
               )
               return true
             })

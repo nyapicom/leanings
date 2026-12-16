@@ -166,6 +166,15 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔。
    ≔ は本文の書体になく、canvas が測るインク（ADR 0086 の --mark-dy）が実際とずれて上に寄るので、縦位置は WKWebView で測った値で固定 */
 .editor li[data-formal][data-definition] > p::before { content: "≔"; top: -0.1em; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
+/* 点の行（根・その他の子で記号のない行）：定義の文は点の代わりに ≔ を記号の列に出し、状態の欄が空なら点・≔ と本文の間を詰める（ADR 0107）。
+   ✓ の行は欄を残す */
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):is(:not([data-formal]), [data-definition]) > p { padding-left: 0; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] { list-style: none; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] > p::before { content: none; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition]::before {
+  content: "≔"; position: absolute; left: -18px; top: calc(2px - 0.1em); width: 14px; text-align: center; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+.editor li.has-error:is([data-rel="root"], [data-rel="•"])[data-formal][data-definition]::before { color: var(--error); }
 /* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
 .editor li.established > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }
@@ -375,6 +384,9 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
   content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + 0.75em); width: 0;
   border-left: 2px solid color-mix(in srgb, var(--follows) 45%, var(--bg)); pointer-events: none;
 }
+/* 結論から欄の前提まで途中がすべて Lean で導いてあれば、欄とつなぐ線は緑（緑の → と同じ色。ADR 0107） */
+.editor .basis.proved { --basis-line: color-mix(in srgb, var(--proof) 45%, var(--bg)); }
+.editor li.has-basis.basis-proved:not([data-rel="def"]):not([data-rel-style="order"])::after { border-left-color: color-mix(in srgb, var(--proof) 45%, var(--bg)); }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved) { list-style: none; }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved)::before {
   content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
