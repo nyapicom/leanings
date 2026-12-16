@@ -97,8 +97,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="def"]::before { content: none; }
 .editor li[data-rel="def"] > p { font-size: 0.92em; }
 .editor li[data-rel="def"]::after {
-  content: ""; position: absolute; left: -12px; top: -2px; bottom: -2px; width: 0;
-  border-left: 2px solid color-mix(in srgb, var(--muted) 45%, transparent); pointer-events: none;
+  /* 前提の組の縦線（∵）と同じ列。隣の行の線と重なるので、半透明でなく地の色と混ぜて濃さを一定に */
+  content: ""; position: absolute; left: -8px; top: -2px; bottom: -2px; width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--muted) 45%, var(--bg)); pointer-events: none;
 }
 .editor li[data-rel="def"]:first-child { padding-top: 1.05em; margin-top: 2px; }
 .editor li[data-rel="def"]:first-child::before {
@@ -162,8 +163,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li > p { position: relative; padding-left: 1.02em; }
 .editor li > p::before { content: ""; position: absolute; left: 0; top: calc(var(--mark-dy, 0) * 1em); line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
-/* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔ */
-.editor li[data-formal][data-definition] > p::before { content: "≔"; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
+/* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔。
+   ≔ は本文の書体になく、canvas が測るインク（ADR 0086 の --mark-dy）が実際とずれて上に寄るので、縦位置は WKWebView で測った値で固定 */
+.editor li[data-formal][data-definition] > p::before { content: "≔"; top: -0.1em; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
 /* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
 .editor li.established > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }
@@ -365,12 +367,13 @@ header .panel-toggle .count { font-size: 10px; font-weight: 600; color: var(--bg
 header .ws.icon svg { display: block; width: 17px; height: 17px; }
 
 /* 結論の前の前提（ADR 0080）：たどった先の確立していない土台。表示だけで、押すとその文へ移る */
-.editor .basis { --basis-line: color-mix(in srgb, var(--follows) 45%, transparent); margin: 4px 0 0 -16px; padding: 2px 0 2px 26px; border-left: 2px solid var(--basis-line); font-size: 0.92em; color: var(--muted); user-select: none; }
+/* 線は結論の行の線と重なるので、半透明でなく地の色と混ぜて濃さを一定にする */
+.editor .basis { --basis-line: color-mix(in srgb, var(--follows) 45%, var(--bg)); margin: 4px 0 0 -16px; padding: 2px 0 2px 26px; border-left: 2px solid var(--basis-line); font-size: 0.92em; color: var(--muted); user-select: none; }
 /* 欄の縦線は記号の列にあり、下の結論の行の記号（緑の →・⊢ など）までつなぐ：欄は下の文の前提（ADR 0106）。
    記号のない結論（主張でも導いたのでもない）には青い →（前提から論じているが、Lean ではまだ導いていない） */
 .editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
   content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + 0.75em); width: 0;
-  border-left: 2px solid color-mix(in srgb, var(--follows) 45%, transparent); pointer-events: none;
+  border-left: 2px solid color-mix(in srgb, var(--follows) 45%, var(--bg)); pointer-events: none;
 }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved) { list-style: none; }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved)::before {
