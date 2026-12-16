@@ -398,6 +398,8 @@ export const ja = {
   },
   editor: {
     basis: '前提',
+    /** 使った定義の子の札と、畳んだ数の印（ADR 0104） */
+    defMark: '定義',
     basisJump: 'この文へ移る（論証の中で出す）',
     basisEdit: '押してここで直す（Enter で決める・Esc でやめる・↑↓ で次の前提へ）。→ でこの文へ移る',
     lockedRange: (name: string) => `「${name}」の実行中の範囲なので書き換えられない`,

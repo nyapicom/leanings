@@ -400,6 +400,7 @@ export const en: typeof ja = {
   },
   editor: {
     basis: 'Given',
+    defMark: 'def',
     basisJump: 'Go to this sentence (shown in the argument)',
     basisEdit: 'Click to edit here (Enter to confirm, Esc to cancel, ↑↓ for the next premise). → goes to the sentence',
     lockedRange: (name: string) => `In the range of running “${name}”; cannot be edited`,

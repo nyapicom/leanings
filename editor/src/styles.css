@@ -93,7 +93,10 @@ main { flex: 1; display: flex; min-height: 0; }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
 .editor li[data-rel="⇔"]::before { content: "⇔"; }
 /* 使った定義（ADR 0104）：形式化・証明が直接使った文。Lean の結果から出す表示だけの子で、支えと同じく畳む */
-.editor li[data-rel="def"]::before { content: "≝"; color: var(--muted); }
+.editor li[data-rel="def"]::before {
+  content: attr(data-symbol); left: -36px; top: 0.3em; width: auto; padding: 0 4px; font-size: 0.72em; line-height: 1.6;
+  color: var(--muted); border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent); border-radius: 4px;
+}
 /* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
 .editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
 .editor li[data-typical="true"] > p::after { content: var(--label-typical); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
@@ -135,6 +138,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .fold-mark { font-weight: normal; }
 .fold-mark.supports { color: var(--follows); }
 .fold-mark.supports .sym { margin-right: 0.12em; }
+.fold-mark.supports .sym.def { font-size: 0.78em; padding: 0 3px; margin-right: 0.2em; border: 1px solid currentColor; border-radius: 4px; position: relative; top: -0.08em; }
 .fold-mark.supports .sym.premise { font-size: 1.2em; position: relative; top: -0.08em; line-height: 0; margin-right: 0.1em; }
 .fold-mark.supports-shown { visibility: hidden; }
 .editor li > p:hover .fold-mark.supports-shown { visibility: visible; }

@@ -8,6 +8,7 @@ import type { Occ, Rel } from '../layout.ts'
 import { get, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
+import { T } from '../i18n/index.ts'
 
 // ---- 出現とモデルの対応 ----
 
@@ -87,9 +88,9 @@ function hasSupport(s: Sentence): boolean {
   return s.froms.some((g) => g.length > 0) || s.items.some((it) => it.kind === '+') || !!store.derived.get(s.id)?.length
 }
 
-/** 畳んだ支えと使った定義の印（`∵2 +1 ≝1`。ADR 0035・0104） */
+/** 畳んだ支えと使った定義の印（`∵2 +1 定義1`。ADR 0035・0104） */
 export function foldedLabel(f: { premise: number; plus: number; def: number }): string {
-  return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : '', f.def ? `≝${f.def}` : ''].filter(Boolean).join(' ')
+  return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : '', f.def ? `${T.editor.defMark}${f.def}` : ''].filter(Boolean).join(' ')
 }
 
 function occToJSON(o: Outline, occ: Occ): JSONContent {
@@ -114,7 +115,8 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
       typical: isTypical(s),
-      symbol: decl?.symbol ?? null,
+      // 使った定義の子は「定義」の札（ADR 0104）
+      symbol: occ.rel.kind === 'def' ? T.editor.defMark : (decl?.symbol ?? null),
       relStyle: decl?.style ?? null,
     },
     content: [

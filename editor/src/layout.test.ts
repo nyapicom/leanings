@@ -221,7 +221,7 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
   assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
 })
 
-test('使った定義（ADR 0104）：直接の子でないものを ≝ の子として先頭に出し、支えと同じく畳む', () => {
+test('使った定義（ADR 0104）：直接の子でないものを 「定義」の子として先頭に出し、支えと同じく畳む', () => {
   // A は定義 B・C を直接使う。C は A の • の子なので ≝ には出さない。B は D の子で、そこで展開する
   const o = doc(
     s('題', { items: [{ kind: '•', id: 'A' }, { kind: '•', id: 'D' }] }),

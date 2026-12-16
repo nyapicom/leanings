@@ -32,10 +32,12 @@ function mark(editor: Editor, cls: string, text: string, title: string, onPress:
 function supportsMark(b: HTMLElement, label: string): HTMLElement {
   for (const part of label.split(' ')) {
     if (b.childNodes.length > 1) b.append(' ')
+    // 記号と数（使った定義は「定義」の札。ADR 0104）
+    const [, mark, num] = part.match(/^(\D+)(\d+)$/) ?? [part, part, '']
     const sym = document.createElement('span')
-    sym.className = part[0] === '∵' ? 'sym premise' : part[0] === '≝' ? 'sym def' : 'sym'
-    sym.textContent = part[0]
-    b.append(sym, part.slice(1))
+    sym.className = mark === '∵' ? 'sym premise' : mark === T.editor.defMark ? 'sym def' : 'sym'
+    sym.textContent = mark
+    b.append(sym, num)
   }
   return b
 }
@@ -182,7 +184,7 @@ export const Proved = Extension.create({
 
 /**
  * 結論の前の前提（ADR 0080・0084・0088）：前提の組を持つ文の、論証の外（∵ の子でない）の最初の出現の直前に、
- * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の ≝ の行。ADR 0104）。
+ * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の「定義」の行。ADR 0104）。
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
 type BasisOf = { premises: string[] }
@@ -197,7 +199,7 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const map = new Map<string, BasisOf>()
   for (const s of o.sentences)
     if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
-      // 使った定義は欄に出さず、配下の畳んだ ≝ の行で見せる（ADR 0104）
+      // 使った定義は欄に出さず、配下の畳んだ「定義」の行で見せる（ADR 0104）
       const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
       const premises = f.basis.filter((x) => !f.defs.includes(x))
       if (premises.length) map.set(s.id, { premises })
