@@ -38,13 +38,14 @@ export const SentenceKeys = Extension.create({
       // Workflowy・Logseq と同じく ⌘↓ で開き、⌘↑ で畳む（2回目以降の出現。ほかの行ではいつもの動き）
       'Mod-ArrowDown': () => fold(ed(), true),
       'Mod-ArrowUp': () => fold(ed(), false),
-      // ⌥1〜⌥6 で親との関係を変える（右の欄の並び：前提・裏付け・例示・反証・限定・その他。その他は最後の数字。ADR 0032・0050）
+      // ⌥1〜⌥7 で親との関係を変える（右の欄の並び：前提・裏付け・例示・反証・限定・順序・その他。その他は最後の数字。ADR 0032・0050・0099）
       'Alt-1': () => setRelation(ed(), 'premise'),
       'Alt-2': () => setRelation(ed(), '+'),
       'Alt-3': () => setRelation(ed(), '∋'),
       'Alt-4': () => setRelation(ed(), '-'),
       'Alt-5': () => setRelation(ed(), '∖'),
-      'Alt-6': () => setRelation(ed(), '•'),
+      'Alt-6': () => setRelation(ed(), '⟨order⟩'),
+      'Alt-7': () => setRelation(ed(), '•'),
       // ⌘. でカーソルの文にズームし、⌘⇧. で1段戻る（ADR 0038）
       'Mod-.': () => zoomIn(ed()),
       'Shift-Mod-.': () => zoomOut(ed()),

@@ -1190,10 +1190,11 @@ export default function App() {
         ['∋', T.relSet['∋'], '⌥3'],
         ['-', T.relSet['-'], '⌥4'],
         ['∖', T.relSet['∖'], '⌥5'],
-        ['•', T.relSet['•'], '⌥6'],
+        ['⟨order⟩', T.presetRel.order, '⌥6'],
+        ['•', T.relSet['•'], '⌥7'],
       ] as const
     ).map(([kind, name, keys]) => ({
-      id: `sentence.rel.${kind}`,
+      id: `sentence.rel.${kind === '⟨order⟩' ? 'order' : kind}`,
       title: T.cmd.setRel(name),
       keys,
       disabled: editor ? undefined : T.common.noDoc,

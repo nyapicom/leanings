@@ -142,12 +142,19 @@ export function SentencePanel(props: {
                 backToEditor(e.target)
               }}
             >
-              {(Object.keys(relLabels) as ('premise' | ItemKind)[]).map((k) => (
+              {/* ⌥1〜⌥7 と同じ順：組み込みの関係、順序、その他、宣言した関係（ADR 0050・0099） */}
+              {(Object.keys(relLabels) as ('premise' | ItemKind)[]).filter((k) => k !== '•').map((k) => (
                 <option key={k} value={k}>
                   {relLabels[k as keyof typeof relLabels]}
                 </option>
               ))}
-              {allRelations(o).map((r) => (
+              {allRelations(o).filter((r) => r.name === 'order').map((r) => (
+                <option key={r.name} value={relationKind(r.name)}>
+                  {`${r.symbol} ${r.label}`}
+                </option>
+              ))}
+              <option value="•">{relLabels['•']}</option>
+              {allRelations(o).filter((r) => r.name !== 'order').map((r) => (
                 <option key={r.name} value={relationKind(r.name)}>
                   {`${r.symbol} ${r.label}`}
                 </option>

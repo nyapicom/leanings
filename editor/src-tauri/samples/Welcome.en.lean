@@ -18,7 +18,7 @@ sentence s_w0000 "Welcome to Leanings. Feel free to delete this introduction (yo
 sentence s_w0100 "Writing: each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above" • s_w0101 • s_w0102
 sentence s_w0101 "You don’t need to think about which file to write in. ⌘P finds a sentence; ⌘. zooms into it (⌘⇧. goes back)"
 sentence s_w0102 "Type “[” twice to link to another sentence (e.g. [[s_w0200]])"
-sentence s_w0200 "Relations: the symbol at the left of a line is its relation to the parent. Change it with ⌥1–⌥6 or the right panel (⌥⌘B)" • s_w0201 • s_w0210 • s_w0220 • s_w0230 • s_w0240 • s_w0250 • s_w0260 • s_w0270 • s_w0280 • s_w0290
+sentence s_w0200 "Relations: the symbol at the left of a line is its relation to the parent. Change it with ⌥1–⌥7 or the right panel (⌥⌘B)" • s_w0201 • s_w0210 • s_w0220 • s_w0230 • s_w0240 • s_w0250 • s_w0260 • s_w0270 • s_w0280 • s_w0290
 sentence s_w0201 "∵ premise, + support, ∋ example, − counter, ∖ exception, dot for other. ∵ and + start folded; click the count at the end of the line to show them"
 sentence s_w0210 "e.g. The ground is wet (two ∵ groups; either one is enough)" ⊢ ⇐ s_w0211 ⇐ s_w0212 + s_w0213 - s_w0214
 sentence s_w0211 "It rained"
