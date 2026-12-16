@@ -399,7 +399,9 @@ export const en: typeof ja = {
       `“${p}” ${sym} “${c}”: “${c}” is derived from “${p}”, so it makes no sense as ${example ? 'an example' : 'a support'}`,
   },
   editor: {
-    basisDefs: 'Uses the definitions of',
+    basisDefsOpen: 'Uses the definitions of ▾',
+    basisDefsFolded: (n: number) => `Uses the definitions of ${n} ▸`,
+    basisDefsToggle: 'Click to show or hide the definitions used',
     basis: 'Given',
     basisJump: 'Go to this sentence (shown in the argument)',
     basisEdit: 'Click to edit here (Enter to confirm, Esc to cancel, ↑↓ for the next premise). → goes to the sentence',

@@ -186,6 +186,8 @@ export const Proved = Extension.create({
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
 type BasisOf = { defs: string[]; premises: string[] }
+/** 「使う定義」を開いている結論の出現の鍵（既定は畳む。ADR 0103）。表示の層だけ */
+const openDefs = new Set<string>()
 let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
@@ -198,7 +200,11 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   for (const s of o.sentences)
     if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length || store.refs.get(s.id)?.length) {
       const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
-      if (f.basis.length) map.set(s.id, { defs: f.defs, premises: f.basis.filter((x) => !f.defs.includes(x)) })
+      // 直接の子として配下にある定義は、配下で子ごと読めるので欄に出さない（ADR 0103）
+      const kids = new Set([...s.items.map((i) => i.id), ...s.froms.flat()])
+      const defs = f.defs.filter((x) => !kids.has(x))
+      const premises = f.basis.filter((x) => !f.defs.includes(x))
+      if (defs.length || premises.length) map.set(s.id, { defs, premises })
     }
   basisCache = { o, st, derived: store.derived, refs: store.refs, map }
   return map
@@ -348,14 +354,31 @@ export const Basis = Extension.create({
               box.className = 'basis'
               box.contentEditable = 'false'
               box.dataset.key = n.attrs.key
-              for (const x of b) {
-                if (x === defs[0] || x === premises[0]) {
+              // 使う定義は畳んでおき、見出しを押すと開く（必要になってから見る。ADR 0103）
+              const key = n.attrs.key as string
+              const defsOpen = openDefs.has(key)
+              if (defs.length) {
+                const head = document.createElement('div')
+                head.className = 'basis-head basis-toggle'
+                head.textContent = defsOpen ? T.editor.basisDefsOpen : T.editor.basisDefsFolded(defs.length)
+                head.title = T.editor.basisDefsToggle
+                head.onmousedown = (e) => {
+                  e.preventDefault()
+                  if (defsOpen) openDefs.delete(key)
+                  else openDefs.add(key)
+                  editor.view.dispatch(editor.state.tr.setMeta('basisDefs', key))
+                }
+                box.append(head)
+                if (defsOpen) for (const x of defs) box.append(basisRow(editor, x, key))
+              }
+              for (const x of premises) {
+                if (x === premises[0]) {
                   const head = document.createElement('div')
                   head.className = 'basis-head'
-                  head.textContent = x === defs[0] ? T.editor.basisDefs : T.editor.basis
+                  head.textContent = T.editor.basis
                   box.append(head)
                 }
-                box.append(basisRow(editor, x, n.attrs.key))
+                box.append(basisRow(editor, x, key))
               }
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
               const texts = b.map((x) => get(o, x)?.text ?? '').join('\u0000')
@@ -363,7 +386,7 @@ export const Basis = Extension.create({
                 Decoration.widget(pos, box, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${n.attrs.key}|${b.join(' ')}|${texts}`,
+                  key: `basis|${key}|${defsOpen ? 'open' : 'folded'}|${b.join(' ')}|${texts}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),

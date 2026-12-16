@@ -57,7 +57,7 @@ sentence s_w0504 "Is a sparrow"
 sentence s_w0505 "A sentence that holds only typically is formalized with the exception predicate “例外 sentence x” excluded in its condition, and exceptions go under it as ∖ children"
 sentence s_w0510 "Birds typically fly" ∖ s_w0511
 sentence s_w0511 "Penguins don’t fly"
-sentence s_w0506 "The sentence below is derived in Lean from its premises, so it has a green → at its left. The box above it lists the definitions it uses and the premises not yet established. “Not an exception” is the writer’s assumption (a typicality assumption)"
+sentence s_w0506 "The sentence below is derived in Lean from its premises, so it has a green → at its left. The box above it lists the definitions it uses (folded; click to show) and the premises not yet established. “Not an exception” is the writer’s assumption (a typicality assumption)"
 sentence s_w0520 "Sparrows fly" ⇐ s_w0510 s_w0521 s_w0522
 sentence s_w0521 "Sparrows are birds"
 sentence s_w0522 "Sparrows are not an exception to “Birds typically fly”"
