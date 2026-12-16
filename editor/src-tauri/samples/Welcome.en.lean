@@ -58,7 +58,7 @@ sentence s_w0505 "A sentence that holds only typically is formalized with the ex
 sentence s_w0507 "A name or predicate sentence (its formalization is not a proposition) gets ≔ instead of ✓ (on a dotted line, ≔ replaces the dot). It has no truth value, so it cannot be claimed (⊢)"
 sentence s_w0510 "Birds typically fly" ∖ s_w0511
 sentence s_w0511 "Penguins don’t fly"
-sentence s_w0506 "The sentence below is derived in Lean from its premises, so it has a green → at its left. The box above it lists the premises not yet established. The line of the box runs down to this sentence’s mark (green once Lean derives this sentence all the way from those premises, blue until then). The definitions it uses (the name sentences) appear as children, grouped by a gray line, together with the premises when you click the ∵ count at the end of the line (a line without ∵ or + shows ▸). “Not an exception” is the writer’s assumption (a typicality assumption)"
+sentence s_w0506 "The sentence below is derived in Lean all the way from the premises in the box above, so the → at its left and the box are green (both blue while a step in between is unproved). The box lists the premises not yet established; its line runs down to this sentence’s mark. The definitions it uses (the name sentences) appear as children, grouped by a gray line, together with the premises when you click the ∵ count at the end of the line (a line without ∵ or + shows ▸). “Not an exception” is the writer’s assumption (a typicality assumption)"
 sentence s_w0520 "Sparrows fly" ⇐ s_w0510 s_w0521 s_w0522
 sentence s_w0521 "Sparrows are birds"
 sentence s_w0522 "Sparrows are not an exception to “Birds typically fly”"

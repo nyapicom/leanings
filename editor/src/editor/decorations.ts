@@ -167,8 +167,9 @@ export const Proved = Extension.create({
                 if (isUnusedPremise(st?.used[n.attrs.parent], premises, n.attrs.id)) cls.push('unused-premise')
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
-              // 前提から導いた（ADR 0085）：前提のある証明済みの組を持つが、定理でも主張でもない文。左に → を出す
-              else if (n.attrs.id && !n.attrs.claimed && [...done].some((k) => k.startsWith(n.attrs.id + '|') && k.length > n.attrs.id.length + 1))
+              // 前提から導いた（ADR 0085・0108）：定理でも主張でもなく、前提の欄の前提からこの文まで途中がすべて証明済みの文。
+              // 左に緑の →（欄も緑）。自分の組だけ済んだ文は欄と同じく青い →
+              else if (n.attrs.id && !n.attrs.claimed && basisMap(st).get(n.attrs.id)?.proved)
                 cls.push('follows-proved')
               if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
               // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
