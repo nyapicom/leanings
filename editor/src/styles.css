@@ -151,6 +151,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li > p { position: relative; padding-left: 1.02em; }
 .editor li > p::before { content: ""; position: absolute; left: 0; top: calc(var(--mark-dy, 0) * 1em); line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
+/* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔ */
+.editor li[data-formal][data-definition] > p::before { content: "≔"; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
 /* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
 .editor li.established > p::before { content: "✓"; color: var(--proof); }
 .editor li.has-error[data-formal] > p::before { color: var(--error); }

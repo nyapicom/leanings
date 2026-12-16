@@ -403,6 +403,7 @@ export const en: typeof ja = {
     defMark: 'def',
     basisJump: 'Go to this sentence (shown in the argument)',
     basisEdit: 'Click to edit here (Enter to confirm, Esc to cancel, ↑↓ for the next premise). → goes to the sentence',
+    claimDefinition: 'A definition (its formalization is not a proposition; it has no truth value) cannot be claimed',
     lockedRange: (name: string) => `In the range of running “${name}”; cannot be edited`,
     fold: 'Fold (⌘↑)',
     openHere: 'Open here (⌘↓)',

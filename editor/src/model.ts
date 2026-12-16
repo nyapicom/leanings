@@ -68,6 +68,8 @@ export interface SentenceJson {
   proofs: { premises: string[]; text: string; done: boolean; derived?: boolean }[]
   /** 形式化と証明が、前提の仮定を通さずに使った文（定義・名前・定理。ADR 0081） */
   refs?: string[]
+  /** 形式化の型が Prop でない：述語・名前など、真偽を持たない文（ADR 0105） */
+  definition?: boolean
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 

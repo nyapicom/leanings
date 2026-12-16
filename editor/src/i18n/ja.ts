@@ -402,6 +402,7 @@ export const ja = {
     defMark: '定義',
     basisJump: 'この文へ移る（論証の中で出す）',
     basisEdit: '押してここで直す（Enter で決める・Esc でやめる・↑↓ で次の前提へ）。→ でこの文へ移る',
+    claimDefinition: '定義の文（形式化が命題でない。真偽を持たない）は主張にできない',
     lockedRange: (name: string) => `「${name}」の実行中の範囲なので書き換えられない`,
     fold: '畳む（⌘↑）',
     openHere: 'ここで開く（⌘↓）',

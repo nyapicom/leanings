@@ -49,12 +49,13 @@ sentence s_w0401 "A formalized sentence can have a “Proof”. The proof can us
 sentence s_w0410 "e.g. 4 + 4 is even (its premises are all theorems, so this is a theorem too)" ⊢ ⇐ s_w0411 s_w0412
 sentence s_w0411 "The sum of two even numbers is even"
 sentence s_w0412 "4 is even"
-sentence s_w0500 "Names and typicality: a name shared by several sentences is a sentence of its own, with “∷ type” in its formalization" • s_w0501 • s_w0502 • s_w0503 • s_w0504 • s_w0505 • s_w0510 • s_w0506 • s_w0520
+sentence s_w0500 "Names and typicality: a name shared by several sentences is a sentence of its own, with “∷ type” in its formalization" • s_w0501 • s_w0502 • s_w0503 • s_w0504 • s_w0507 • s_w0505 • s_w0510 • s_w0506 • s_w0520
 sentence s_w0501 "Living thing"
 sentence s_w0502 "Is a bird"
 sentence s_w0503 "Flies"
 sentence s_w0504 "Is a sparrow"
 sentence s_w0505 "A sentence that holds only typically is formalized with the exception predicate “例外 sentence x” excluded in its condition, and exceptions go under it as ∖ children"
+sentence s_w0507 "A name or predicate sentence (its formalization is not a proposition) gets ≔ instead of ✓. It has no truth value, so it cannot be claimed (⊢)"
 sentence s_w0510 "Birds typically fly" ∖ s_w0511
 sentence s_w0511 "Penguins don’t fly"
 sentence s_w0506 "The sentence below is derived in Lean from its premises, so it has a green → at its left. The box above it lists the premises not yet established. The definitions it uses (the name sentences) appear as children when you click the “def” count at the end of the line. “Not an exception” is the writer’s assumption (a typicality assumption)"

@@ -50,6 +50,8 @@ export const SentenceItem = ListItem.extend({
       /** 主張しているのに支え（∵・+）がない（ADR 0036） */
       unsupported: dataAttr('unsupported', false),
       formal: dataAttr('formal', false),
+      /** 定義の文（形式化の型が Prop でない。真偽を持たない。ADR 0105） */
+      definition: dataAttr('definition', false),
       /** 限定（∖）の子を持つ：例外なくではなく典型的に言える（ADR 0049） */
       typical: dataAttr('typical', false),
       /** 書き手が宣言した関係の子：記号・描き方（tree・order・aside）・列の中の番号（ADR 0077） */

@@ -37,6 +37,8 @@ class DocStore {
   derived: Derived = new Map()
   /** 形式化・証明が定義で使った文（Lean の結果。ADR 0081）。表示の層のもの */
   refs: Derived = new Map()
+  /** 定義の文（形式化の型が Prop でない。Lean の結果。ADR 0105） */
+  definitions: ReadonlySet<string> = new Set()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
@@ -237,20 +239,23 @@ class DocStore {
   }
 
   /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
-  setDerived(d: Derived, refs: Derived = this.refs) {
+  setDerived(d: Derived, refs: Derived = this.refs, definitions: ReadonlySet<string> = this.definitions) {
     const key = (m: Derived) => JSON.stringify([...m].sort())
-    if (key(d) === key(this.derived) && key(refs) === key(this.refs)) return
+    const dkey = (s: ReadonlySet<string>) => [...s].sort().join(' ')
+    if (key(d) === key(this.derived) && key(refs) === key(this.refs) && dkey(definitions) === dkey(this.definitions)) return
     this.derived = d
     this.refs = refs
+    this.definitions = definitions
     this.relayout()
     this.renderer?.()
     this.notify()
   }
 
-  load(o: Outline, derived: Derived = new Map(), refs: Derived = new Map()) {
+  load(o: Outline, derived: Derived = new Map(), refs: Derived = new Map(), definitions: ReadonlySet<string> = new Set()) {
     this.outline = o
     this.derived = derived
     this.refs = refs
+    this.definitions = definitions
     this.clip = null
     this.open = new Set()
     this.shown = new Set()
@@ -288,6 +293,13 @@ class DocStore {
    * その文を指す関係（親との関係・どの親の下にあるか）を見る。エディタの表示は正本に戻す
    */
   private refuse(next: Outline): boolean {
+    // 定義の文（真偽を持たない）は主張にできない（ADR 0105）
+    const def = next.sentences.find((s) => s.claimed && this.definitions.has(s.id) && !this.outline.sentences.find((x) => x.id === s.id)?.claimed)
+    if (def) {
+      queueMicrotask(() => this.renderer?.())
+      this.onRefuse?.(T.editor.claimDefinition)
+      return true
+    }
     const name = lockedChange(this.outline, next, this.locked)
     if (!name) return false
     // 入力の途中で呼ばれることもあるので、描き直しは後で

@@ -56,6 +56,11 @@ export function refsOf(doc: DocJson | null): Map<string, string[]> {
   return m
 }
 
+/** 定義の文（ADR 0105）：形式化の型が Prop でない文。真偽を持たない */
+export function definitionsOf(doc: DocJson | null): Set<string> {
+  return new Set((doc?.sentences ?? []).filter((s) => s.definition).map((s) => s.id))
+}
+
 /** 済んだ証明（ADR 0019）が使った前提：結論の ID → 前提の ID（前提なしなら空の並び）。たどる組を絞るのに使う（ADR 0057） */
 export function usedOf(doc: DocJson | null): Map<string, string[]> {
   const m = new Map<string, string[]>()

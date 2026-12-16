@@ -47,6 +47,8 @@ structure SentenceJson where
   proofs   : Array ProofJson
   /-- 形式化と証明が、前提の仮定（`h_<ID>`）を通さずに使った文（定義・名前・定理。ADR 0081）。文書の順 -/
   refs     : Array String := #[]
+  /-- 形式化の型が `Prop` でない（述語・名前など、真偽を持たない文。ADR 0105） -/
+  definition : Bool := false
   range    : Lsp.Range
   deriving ToJson, FromJson
 
@@ -194,6 +196,7 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
         { premises := p.premises.map (·.toString), text := p.text, done := done p.thm, derived := p.derived }
       refs := refsOf e
+      definition := formals.any (·.id == e.id) && ((env.find? e.id).map (!·.type.isProp)).getD false
       range := r : SentenceJson }
   let relations := (relationExt.getState env).map fun r =>
     { name := r.name.toString, label := r.label, symbol := r.symbol, style := r.style, range := rangeOf r.startPos r.stopPos : RelationJson }

@@ -353,3 +353,16 @@ test('output: html のプロンプトは、付ける先の文と今付いてい�
   assert.ok(p.includes('```html') && p.includes('<p>old</p>') && p.includes('SOURCE'))
   assert.ok(!buildPrompt(cmd, o, 'Main.lean', 'SOURCE', ['s_a']).includes('<p>old</p>'))
 })
+
+test('定義の文（ADR 0105）は主張にできない。命題の文はできる', async () => {
+  const { store } = await import('./store.ts')
+  const { update } = await import('./ops.ts')
+  const o: Outline = { header: '', rawAfter: {}, sentences: [{ ...emptySentence('s_d', '有限整域'), formal: 'fun n : Nat => n = n' }, emptySentence('s_c', '主張')] }
+  store.load(o, new Map(), new Map(), new Set(['s_d']))
+  let said = ''
+  store.onRefuse = (m) => void (said = m)
+  assert.equal(store.commit(update(store.outline, 's_d', (s) => void (s.claimed = true))), false)
+  assert.match(said, /主張にできない/)
+  assert.equal(store.commit(update(store.outline, 's_c', (s) => void (s.claimed = true))), true)
+  store.onRefuse = null
+})

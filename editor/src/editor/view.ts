@@ -114,6 +114,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       claimed: s.claimed,
       unsupported: s.claimed && !hasSupport(s),
       formal: !!s.formal?.trim(),
+      definition: store.definitions.has(s.id),
       typical: isTypical(s),
       // 使った定義の子は「定義」の札（ADR 0104）
       symbol: occ.rel.kind === 'def' ? T.editor.defMark : (decl?.symbol ?? null),
