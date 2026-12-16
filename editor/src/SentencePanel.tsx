@@ -71,7 +71,7 @@ export function SentencePanel(props: {
     return { err: extraErrors[`prove:${sel.id}`], done: !!p?.done, premises: p?.premises ?? [] }
   })()
 
-  const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' ? null : cur.rel.kind
+  const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' || cur.rel.kind === 'def' ? null : cur.rel.kind
   const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
   const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
 

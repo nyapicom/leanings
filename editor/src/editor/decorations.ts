@@ -33,7 +33,7 @@ function supportsMark(b: HTMLElement, label: string): HTMLElement {
   for (const part of label.split(' ')) {
     if (b.childNodes.length > 1) b.append(' ')
     const sym = document.createElement('span')
-    sym.className = part[0] === '∵' ? 'sym premise' : 'sym'
+    sym.className = part[0] === '∵' ? 'sym premise' : part[0] === '≝' ? 'sym def' : 'sym'
     sym.textContent = part[0]
     b.append(sym, part.slice(1))
   }
@@ -182,12 +182,10 @@ export const Proved = Extension.create({
 
 /**
  * 結論の前の前提（ADR 0080・0084・0088）：前提の組を持つ文の、論証の外（∵ の子でない）の最初の出現の直前に、
- * 使う定義と、たどった先の確立していない土台（定理でない葉）を出す。
+ * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の ≝ の行。ADR 0104）。
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
-type BasisOf = { defs: string[]; premises: string[] }
-/** 「使う定義」を開いている結論の出現の鍵（既定は畳む。ADR 0103）。表示の層だけ */
-const openDefs = new Set<string>()
+type BasisOf = { premises: string[] }
 let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
@@ -198,13 +196,11 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const doneGroups = (x: string) => done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
   const map = new Map<string, BasisOf>()
   for (const s of o.sentences)
-    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length || store.refs.get(s.id)?.length) {
+    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
+      // 使った定義は欄に出さず、配下の畳んだ ≝ の行で見せる（ADR 0104）
       const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
-      // 直接の子として配下にある定義は、配下で子ごと読めるので欄に出さない（ADR 0103）
-      const kids = new Set([...s.items.map((i) => i.id), ...s.froms.flat()])
-      const defs = f.defs.filter((x) => !kids.has(x))
       const premises = f.basis.filter((x) => !f.defs.includes(x))
-      if (defs.length || premises.length) map.set(s.id, { defs, premises })
+      if (premises.length) map.set(s.id, { premises })
     }
   basisCache = { o, st, derived: store.derived, refs: store.refs, map }
   return map
@@ -346,31 +342,14 @@ export const Basis = Extension.create({
               seen.add(id)
               const bo = first ? map.get(id) : undefined
               // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
-              const defs = bo?.defs ?? []
               const premises = bo?.premises ?? []
-              const b = [...defs, ...premises]
+              const b = premises
               if (!b.length) return true
               const box = document.createElement('div')
               box.className = 'basis'
               box.contentEditable = 'false'
               box.dataset.key = n.attrs.key
-              // 使う定義は畳んでおき、見出しを押すと開く（必要になってから見る。ADR 0103）
               const key = n.attrs.key as string
-              const defsOpen = openDefs.has(key)
-              if (defs.length) {
-                const head = document.createElement('div')
-                head.className = 'basis-head basis-toggle'
-                head.textContent = defsOpen ? T.editor.basisDefsOpen : T.editor.basisDefsFolded(defs.length)
-                head.title = T.editor.basisDefsToggle
-                head.onmousedown = (e) => {
-                  e.preventDefault()
-                  if (defsOpen) openDefs.delete(key)
-                  else openDefs.add(key)
-                  editor.view.dispatch(editor.state.tr.setMeta('basisDefs', key))
-                }
-                box.append(head)
-                if (defsOpen) for (const x of defs) box.append(basisRow(editor, x, key))
-              }
               for (const x of premises) {
                 if (x === premises[0]) {
                   const head = document.createElement('div')
@@ -386,7 +365,7 @@ export const Basis = Extension.create({
                 Decoration.widget(pos, box, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${defsOpen ? 'open' : 'folded'}|${b.join(' ')}|${texts}`,
+                  key: `basis|${key}|${b.join(' ')}|${texts}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),

@@ -397,9 +397,6 @@ export const ja = {
       `「${p}」${sym}「${c}」：「${c}」は「${p}」から導かれるので、${example ? '例示' : '裏付け'}としてはおかしい`,
   },
   editor: {
-    basisDefsOpen: '使う定義 ▾',
-    basisDefsFolded: (n: number) => `使う定義 ${n} ▸`,
-    basisDefsToggle: '押して使う定義を開く・畳む',
     basis: '前提',
     basisJump: 'この文へ移る（論証の中で出す）',
     basisEdit: '押してここで直す（Enter で決める・Esc でやめる・↑↓ で次の前提へ）。→ でこの文へ移る',

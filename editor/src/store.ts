@@ -67,7 +67,7 @@ class DocStore {
     if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) this.focus = null
     if (!this.focus) this.trail = []
     else this.trail = this.trail.filter((id) => this.outline.sentences.some((s) => s.id === id))
-    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown, this.focus)
+    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown, this.focus, this.refs)
   }
 
   private hiddenIds() {
@@ -76,7 +76,7 @@ class DocStore {
 
   /** 支えを畳まない配置（検索や、隠れた文を出すときに使う） */
   fullLayout(): Layout {
-    return layout(this.outline, this.hiddenIds(), this.open, this.derived, undefined, this.focus)
+    return layout(this.outline, this.hiddenIds(), this.open, this.derived, undefined, this.focus, this.refs)
   }
 
   /** ズームしない、支えも畳まない配置での、文の祖先（根から親まで。ADR 0038） */

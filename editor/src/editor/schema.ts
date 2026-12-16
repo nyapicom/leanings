@@ -122,7 +122,7 @@ export const LeanLink = Node.create({
 export function relOf(attrs: Record<string, unknown>): Rel {
   const r = attrs.rel as string
   if (r === 'premise') return { kind: 'premise', group: Number(attrs.group ?? 0) }
-  if (r === '∋' || r === '+' || r === '-' || r === '∖' || r === '•' || r === '⇔') return { kind: r }
+  if (r === '∋' || r === '+' || r === '-' || r === '∖' || r === '•' || r === '⇔' || r === 'def') return { kind: r }
   if (isRelationKind(r)) return { kind: r }
   return { kind: 'root' }
 }

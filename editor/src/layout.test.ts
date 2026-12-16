@@ -211,14 +211,37 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
   const l = layout(o, undefined, undefined, undefined, new Set())
   assert.deepEqual(show(l.roots), ['題', '  •主張', '    ∋例2', '  •別', '    •P'])
   const occs = flatten(l.roots)
-  assert.deepEqual(occs.find((x) => x.id === '主張')!.folded, { premise: 2, plus: 1 })
-  assert.deepEqual(occs.find((x) => x.id === 'P')!.folded, { premise: 1, plus: 0 })
+  assert.deepEqual(occs.find((x) => x.id === '主張')!.folded, { premise: 2, plus: 1, def: 0 })
+  assert.deepEqual(occs.find((x) => x.id === 'P')!.folded, { premise: 1, plus: 0, def: 0 })
   assert.deepEqual(l.warnings, [])
   // 主張の支えを出すと、P は主張の下で最初に出る（別の下は2回目）
   const key = occs.find((x) => x.id === '主張')!.key
   const l2 = layout(o, undefined, undefined, undefined, new Set([key]))
   assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
   assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
+})
+
+test('使った定義（ADR 0104）：直接の子でないものを ≝ の子として先頭に出し、支えと同じく畳む', () => {
+  // A は定義 B・C を直接使う。C は A の • の子なので ≝ には出さない。B は D の子で、そこで展開する
+  const o = doc(
+    s('題', { items: [{ kind: '•', id: 'A' }, { kind: '•', id: 'D' }] }),
+    s('A', { items: [{ kind: '•', id: 'C' }] }),
+    s('B', { items: [{ kind: '•', id: 'B1' }] }),
+    s('B1'),
+    s('C'),
+    s('D', { items: [{ kind: '•', id: 'B' }] }),
+  )
+  const refs = new Map([['A', ['B', 'C']]])
+  const l = layout(o, undefined, undefined, undefined, new Set(), null, refs)
+  assert.deepEqual(show(l.roots), ['題', '  •A', '    •C', '  •D', '    •B', '      •B1'])
+  assert.deepEqual(flatten(l.roots).find((x) => x.id === 'A')!.folded, { premise: 0, plus: 0, def: 1 })
+  const key = flatten(l.roots).find((x) => x.id === 'A')!.key
+  const l2 = layout(o, undefined, undefined, undefined, new Set([key]), null, refs)
+  assert.deepEqual(show(l2.roots), ['題', '  •A', '    defB', '      •B1', '    •C', '  •D', '    •B…'])
+  // ≝ の行は外せない。関係を変えると書いた子になる
+  const defRel = { kind: 'def' as const }
+  assert.equal(removeRel(o, 'A', defRel, 'B'), o)
+  assert.deepEqual(setRels(o, [{ parent: 'A', rel: defRel, child: 'B' }], '∋').sentences[1].items, [{ kind: '•', id: 'C' }, { kind: '∋', id: 'B' }])
 })
 
 test('focus を渡せば、その文だけを根にしてその下を作る。祖先は最初に出るところまでの道（ADR 0038）', () => {

@@ -82,6 +82,8 @@ export function removeRel(o: Outline, parent: string | null, rel: Rel, child: st
   if (!parent || rel.kind === 'root') return o
   // ⇔（同値類）：子を類から外す（類の文との1つだけの前提の組を両向きとも外す。ADR 0052）
   if (rel.kind === '⇔') return detachEquiv(o, child, equivClasses(o).get(child) ?? [])
+  // 使った定義（ADR 0104）は Lean の結果なので、外せない（形式化・証明を変えると変わる）
+  if (rel.kind === 'def') return o
   return update(o, parent, (p) => {
     if (rel.kind === 'premise') {
       const g = p.froms[rel.group]
@@ -115,6 +117,8 @@ export function addRel(
   anchor?: { id: string; after: boolean },
 ): Outline {
   if (!parent || rel.kind === 'root' || parent === child) return o
+  // 使った定義の行（ADR 0104）の隣に書いた文は、その他の子にする
+  if (rel.kind === 'def') rel = { kind: '•' }
   if (rel.kind === '⇔') {
     // 同値（ADR 0051）：互いに前提1つの組を足す
     const one = (x: string, p: string) => (o: Outline) =>
@@ -158,7 +162,7 @@ export function setRels(
   // 外す・その場で変える：前提の組の番号がずれないよう、下から
   for (const e of [...todo].reverse()) {
     // ⇔ の行は類から外してから、親との関係を足す（ADR 0052）
-    if (kind !== 'premise' && e.rel.kind !== 'premise' && e.rel.kind !== '⇔') {
+    if (kind !== 'premise' && e.rel.kind !== 'premise' && e.rel.kind !== '⇔' && e.rel.kind !== 'def') {
       o = update(o, e.parent!, (p) => {
         const i = p.items.findIndex((it) => it.kind === e.rel.kind && it.id === e.child)
         if (i < 0) return
@@ -173,7 +177,7 @@ export function setRels(
       const p = get(o, e.parent!)
       if (!p) continue
       o = addRel(o, e.parent, { kind: 'premise', group: Math.max(p.froms.length - 1, 0) }, e.child)
-    } else if (e.rel.kind === 'premise' || e.rel.kind === '⇔') o = addRel(o, e.parent, { kind }, e.child)
+    } else if (e.rel.kind === 'premise' || e.rel.kind === '⇔' || e.rel.kind === 'def') o = addRel(o, e.parent, { kind }, e.child)
   }
   return o
 }
@@ -219,7 +223,7 @@ export type Placement = { id: string; parent: string | null; rel: Rel }
 export function placeUnder(o: Outline, at: Placement[], dest: string, mode: 'move' | 'ref'): Outline {
   if (mode === 'move') for (const p of [...at].reverse()) if (!(p.parent === dest)) o = removeRel(o, p.parent, p.rel, p.id)
   for (const p of at) {
-    const kind: ItemKind = p.rel.kind === 'root' || p.rel.kind === 'premise' || p.rel.kind === '⇔' ? '•' : p.rel.kind
+    const kind: ItemKind = p.rel.kind === 'root' || p.rel.kind === 'premise' || p.rel.kind === '⇔' || p.rel.kind === 'def' ? '•' : p.rel.kind
     if (p.parent === dest && mode === 'move') continue
     o = addRel(o, dest, { kind }, p.id)
   }

@@ -37,9 +37,9 @@ function childRows(node: PMNode): PMNode[] {
   return out
 }
 
-/** 最初の子の項目。⇔ の行（同値類。ADR 0051）は飛ばす（新しい文を同値にはしない） */
+/** 最初の子の項目。⇔ の行（同値類。ADR 0051）と使った定義の行（ADR 0104）は飛ばす（新しい文を同値・定義にはしない） */
 function firstChildRow(node: PMNode): PMNode | null {
-  return childRows(node).find((n) => n.attrs.rel !== '⇔') ?? null
+  return childRows(node).find((n) => n.attrs.rel !== '⇔' && n.attrs.rel !== 'def') ?? null
 }
 
 /** 表示の上で1つ前・後の項目 */
@@ -262,8 +262,9 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
   const nid = n.attrs.id as string
   const nRel = relOf(n.attrs)
   const rels = ts.map((r) => relOf(r.node.attrs))
-  // ⇔ の行（ADR 0051）は類の順（ファイルの順）に並ぶので、入れ替えない
-  if (nRel.kind === '⇔' || rels.some((r) => r.kind === '⇔')) return true
+  // ⇔ の行（ADR 0051）は類の順（ファイルの順）に、使った定義の行（ADR 0104）は Lean の結果の順に並ぶので、入れ替えない
+  const fixed = (r: Rel) => r.kind === '⇔' || r.kind === 'def'
+  if (fixed(nRel) || rels.some(fixed)) return true
   const ids = ts.map(idOf)
   const parent = parentOf(ts[0])
   const last = ids[ids.length - 1]

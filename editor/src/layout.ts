@@ -14,7 +14,8 @@
 import { T } from './i18n/index.ts'
 import { isRelationKind, proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
 
-export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' }
+/** def：形式化・証明が直接使った定義（ADR 0104）。Lean の結果から求める表示だけの子で、支えと同じく畳む */
+export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' } | { kind: 'def' }
 
 export interface Occ {
   /** 出現を区別する鍵（根からの道） */
@@ -31,7 +32,7 @@ export interface Occ {
   /** 子を持つか（展開していなくても） */
   hasChildren: boolean
   /** 支え（∵・+）を畳んでいるときの数（ADR 0035） */
-  folded?: { premise: number; plus: number }
+  folded?: { premise: number; plus: number; def: number }
   /** 支えを畳めるのに、出している（ADR 0035） */
   supportsShown?: boolean
   children: Occ[]
@@ -53,9 +54,9 @@ export interface Layout {
   equiv: Map<string, string[]>
 }
 
-/** 支え（前提と裏付け）か（ADR 0035） */
+/** 支え（前提と裏付け）と、使った定義（ADR 0104）か：畳むもの（ADR 0035） */
 export function isSupport(r: Rel): boolean {
-  return r.kind === 'premise' || r.kind === '+'
+  return r.kind === 'premise' || r.kind === '+' || r.kind === 'def'
 }
 
 export function relKey(r: Rel): string {
@@ -184,6 +185,7 @@ export function layout(
   derived?: Derived,
   shown?: ReadonlySet<string>,
   focus?: string | null,
+  refs?: Derived,
 ): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
@@ -257,7 +259,11 @@ export function layout(
   // 子の一覧に同値類（ADR 0051）を当てる：類の中の1つだけの前提の組を除き、⇔ の行でない出現には類のほかの文を ⇔ で先頭に
   const eq = equivClasses(o, derived)
   const kidsOf = (id: string, rel: Rel): Child[] => {
-    const base = childrenOf(byId.get(id)!, exists, derived)
+    const written = childrenOf(byId.get(id)!, exists, derived)
+    // 使った定義（ADR 0104）：直接の子（書いた関係・証明が使った前提）でないものを先頭に
+    const have = new Set(written.map((k) => k.id))
+    const defs = [...new Set(refs?.get(id) ?? [])].filter((x) => x !== id && exists(x) && !have.has(x))
+    const base = [...defs.map((x): Child => ({ id: x, rel: { kind: 'def' } })), ...written]
     const cls = eq.get(id)
     if (!cls) return base
     const rest = base.filter((k) => !(k.rel.kind === 'premise' && k.gstart && k.gend && cls.includes(k.id)))
@@ -296,7 +302,9 @@ export function layout(
       ...(opened ? { opened } : {}),
       ...(mirror ? { mirror } : {}),
       hasChildren: kids.length > 0,
-      ...(fold ? { folded: { premise: count((k) => k.rel.kind === 'premise'), plus: count((k) => k.rel.kind === '+') } } : {}),
+      ...(fold
+        ? { folded: { premise: count((k) => k.rel.kind === 'premise'), plus: count((k) => k.rel.kind === '+'), def: count((k) => k.rel.kind === 'def') } }
+        : {}),
       ...(foldable && !fold ? { supportsShown: true } : {}),
       children: expanded ? visible.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
       ...extra,

@@ -56,8 +56,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
 /* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
 .editor li { position: relative; }
-.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"], .editor li[data-rel="⇔"] { list-style: none; }
-.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before {
+.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"], .editor li[data-rel="⇔"], .editor li[data-rel="def"] { list-style: none; }
+.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before, .editor li[data-rel="def"]::before {
   /* 縦位置は記号のインクの中心を行の中心に合わせる（--mark-dy は editor/marks.ts が測る。ADR 0086） */
   position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
@@ -92,6 +92,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
 .editor li[data-rel="⇔"]::before { content: "⇔"; }
+/* 使った定義（ADR 0104）：形式化・証明が直接使った文。Lean の結果から出す表示だけの子で、支えと同じく畳む */
+.editor li[data-rel="def"]::before { content: "≝"; color: var(--muted); }
 /* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
 .editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
 .editor li[data-typical="true"] > p::after { content: var(--label-typical); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
@@ -348,8 +350,6 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
 /* 結論の前の前提（ADR 0080）：たどった先の確立していない土台。表示だけで、押すとその文へ移る */
 .editor .basis { margin: 4px 0 2px; padding: 2px 0 2px 10px; border-left: 2px solid color-mix(in srgb, var(--follows) 45%, transparent); font-size: 0.92em; color: var(--muted); user-select: none; }
 .editor .basis-head { font-size: 0.82em; letter-spacing: 0.05em; }
-.editor .basis-toggle { cursor: pointer; }
-.editor .basis-toggle:hover { color: var(--fg); }
 .editor .basis-item { color: var(--fg); line-height: 1.6; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
 /* 欄で本文を直す（ADR 0093）。→ でその文へ移る */
