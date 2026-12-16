@@ -113,7 +113,7 @@ test('結論の前に出す前提と、論証の途中の文（ADR 0080）', asy
   assert.deepEqual([...argumentSteps(o)], ['M'])
 })
 
-test('定義で使った文（ADR 0081）：前提の先の定義もたどり、結論の前に定義、前提の順で出す', async () => {
+test('定義で使った文（ADR 0081・0102）：直接使ったものだけ、結論の前に定義、前提の順で出す', async () => {
   const { definedUsers, foundation } = await import('./foundation.ts')
   const { emptySentence } = await import('./model.ts')
   const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
@@ -124,4 +124,11 @@ test('定義で使った文（ADR 0081）：前提の先の定義もたどり、
   assert.deepEqual(f.defs, ['L'])
   assert.deepEqual(f.basis, ['L', 'P'])
   assert.deepEqual(definedUsers(o, 'L', refs), ['P', 'C'])
+  // A は定義 B を、B は定義 C を使う：A の定義は B だけ、C を使うのは B だけ。前提 P が使う定義も出さない
+  const o2 = { header: '', rawAfter: {}, sentences: [s('A', { formal: 'B' }), s('B', { formal: 'C' }), s('C', { formal: '∷ Prop' }), s('P', { formal: 'C' })] }
+  const refs2 = new Map([['A', ['B']], ['B', ['C']], ['P', ['C']]])
+  const g = foundation(o2, 'A', new Map([['A', ['P']]]), new Set(), () => [['P']], new Map([['A', ['P']]]), refs2)
+  assert.deepEqual(g.defs, ['B'])
+  assert.deepEqual(g.basis, ['B', 'P'])
+  assert.deepEqual(definedUsers(o2, 'C', refs2), ['B', 'P'])
 })
