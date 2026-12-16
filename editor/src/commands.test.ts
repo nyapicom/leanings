@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
-import { applyEdits, commandKeys, currentOf, describeError, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
+import { applyEdits, commandKeys, currentOf, describeError, editLabel, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
 import { rowOfEdit, settleRows, toggleRows } from './runCommand.ts'
 import { emptySentence, type Outline } from './model.ts'
 
@@ -236,6 +236,34 @@ test('子の並びを置き換える（ADR 0034）：読み取り・本文は変
   assert.match(pr, /書いた並びに置き換える/)
   assert.match(pr, /- s_r（対象の根）：題/)
   assert.doesNotMatch(pr, /- s_a（対象の根）/)
+})
+
+test('本文も変えてよい子の並び（ADR 0101）：今ある文の本文も替わる・同じなら案にならない・プロンプト', () => {
+  const o: Outline = {
+    header: 'import Leanings',
+    rawAfter: {},
+    sentences: [{ ...emptySentence('s_r', 'R を有限整域とする'), items: [{ kind: '•', id: 's_a' }] }, emptySentence('s_a', 'あ')],
+  }
+  const a = '```leanings-edits\nsentence s_r "R を [[new_1]] とする" • new_1\nsentence new_1 "有限整域" • s_a\nsentence new_1 ≝ fun n : Nat => n = n\n```'
+  const es = parseEdits(a, ['text', 'arrange', 'formal'])
+  assert.equal(es.length, 3)
+  const o2 = applyEdits(o, realizeIds(o, es, () => 's_n'))
+  assert.equal(o2.sentences[0].text, 'R を [[s_n]] とする')
+  const n = o2.sentences.find((s) => s.id === 's_n')!
+  assert.equal(n.formal, 'fun n : Nat => n = n')
+  assert.deepEqual(n.items, [{ kind: '•', id: 's_a' }])
+  assert.equal(editLabel(es[0], o), '本文と子の並び')
+  // 新しい文の形式化は、その文と一緒に入れる
+  const g = linkedGroups(o, es)
+  assert.equal(g.get('formal:new_1'), g.get('arrange:new_1'))
+  // 本文も子も同じなら案にならない。本文を変えてよくないときは本文を変えない
+  assert.ok(unchanged(o, { kind: 'arrange', id: 's_r', text: 'R を有限整域とする', claimed: false, froms: [], items: o.sentences[0].items, retext: true }))
+  assert.ok(!unchanged(o, { kind: 'arrange', id: 's_r', text: '別', claimed: false, froms: [], items: o.sentences[0].items, retext: true }))
+  assert.equal(applyEdits(o, parseEdits(a, ['arrange'])).sentences[0].text, 'R を有限整域とする')
+  const cmd = parseCommand('builtin:refactor', 'refactor', '---\noutput: edits\nedits: text, arrange, formal, proof\n---\n整える')
+  const pr = buildPrompt(cmd, o, 'x.lean', '', ['s_r'])
+  assert.match(pr, /今ある文の本文は書いたものに替わる/)
+  assert.doesNotMatch(pr, /変えても入らない/)
 })
 
 test('並べて動かす（ADR 0041）：範囲の重なりと、頼んだ後に変わった文への案', async () => {

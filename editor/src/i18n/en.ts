@@ -368,6 +368,7 @@ export const en: typeof ja = {
     text: 'Text',
     addChildren: 'Add children',
     textAndChildren: 'Text and children',
+    textAndArrange: 'Text and order of children',
     formal: 'Formalization',
     proof: 'Proof',
     groupProof: (g: string) => `Group proof ⇐ ${g}`,
@@ -474,16 +475,16 @@ ${lines}`,
 - A new sentence must be pointed to by a relation of some sentence (existing or new). New sentences nothing points to are not applied.
 - Adding premises: \`⇐ <IDs …>\` is a new group. To add to an existing group, write all of that group's sentences too (\`⇐ s_a s_b new_3\` replaces the group \`s_a s_b\`).
 - \`[[new_1]]\` in a text may refer to a new sentence.`,
-    arrangeSpec: `## Replacing the order of children (rearranging)
+    arrangeSpec: (retext: boolean) => `## Replacing the order of children (rearranging)
 
 - Writing a sentence's line \`sentence <ID> "<text>" <relations…>\` **replaces** its relations (\`⇐\`, \`∋\`, \`+\`, \`•\`) **with the ones written, in that order** (the written order is the display order; current relations not written are removed; writing no relations removes all children). Sentences not written stay as they are.
-- Existing sentences keep their text and \`⊢\` (copy the current text as is; changes are not applied).
+- ${retext ? 'Existing sentences get the text written (copy the current text as is to keep it). \`⊢\` does not change.' : 'Existing sentences keep their text and \`⊢\` (copy the current text as is; changes are not applied).'}
 - Write new sentences in the same form with a temporary ID not in the document (\`new_1\`, \`new_2\`, …; letters, digits and \`_\`), pointed to by some sentence's relation. The editor replaces them with real IDs when applying.
 - Sentences never disappear. Do not detach an existing sentence so that nothing points to it (always put it back as a child of some sentence).
 - Write relations only for the target sentences (and those below). Do not write relations of sentences outside the target (they are not applied).
 - Suggestions that move children are applied together as one rearrangement (cannot be partially chosen). Suggestions that keep the same children and only change relation kinds, groups or order can be chosen per sentence.`,
-    formArrange:
-      '`sentence <ID> "<text>" <relations…>` (replaces that sentence\'s relations with these. For existing sentences copy the current text as is. New sentences use the same form. A Lean string: escape `"` and `\\` with `\\`)',
+    formArrange: (retext: boolean) =>
+      `\`sentence <ID> "<text>" <relations…>\` (replaces that sentence's relations with these. ${retext ? 'To keep the text, copy' : 'For existing sentences copy'} the current text as is. New sentences use the same form. A Lean string: escape \`"\` and \`\\\` with \`\\\`)`,
     exampleArrange: [
       'sentence s_abc "current text" • new_1 • new_2',
       'sentence new_1 "heading of a cluster" • s_a • s_b',

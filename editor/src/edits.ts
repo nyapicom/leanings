@@ -25,9 +25,9 @@ export type Edit =
   | { kind: 'text'; id: string; text: string; claimed?: boolean; froms?: string[][]; items?: Item[] }
   /**
    * 子の並び（ADR 0034）：文の関係（⇐・∋・+・•）をこの並びに置き換える。今ある文の本文と ⊢ は変えない。
-   * 文書にない ID なら新しい文（text が本文）
+   * 文書にない ID なら新しい文（text が本文）。retext：本文も変えてよいとき（ADR 0101）は今ある文の本文も text に替える
    */
-  | { kind: 'arrange'; id: string; text: string; claimed: boolean; froms: string[][]; items: Item[] }
+  | { kind: 'arrange'; id: string; text: string; claimed: boolean; froms: string[][]; items: Item[]; retext?: boolean }
   | { kind: 'formal'; id: string; text: string }
   | { kind: 'proof'; id: string; text: string }
   | { kind: 'groupProof'; id: string; group: string[]; text: string }
@@ -38,7 +38,11 @@ export function editKey(e: Edit): string {
 
 /** 案の見出し */
 export function editLabel(e: Edit, o?: Outline): string {
-  if (e.kind === 'arrange') return o && !get(o, e.id) ? T.edits.newSentence : T.edits.arrange
+  if (e.kind === 'arrange') {
+    const cur = o && get(o, e.id)
+    if (o && !cur) return T.edits.newSentence
+    return cur && retexts(cur, e) ? T.edits.textAndArrange : T.edits.arrange
+  }
   if (e.kind === 'text') {
     const cur = o && get(o, e.id)
     if (o && !cur) return T.edits.newSentence
@@ -109,7 +113,8 @@ export function parseEdits(answer: string, scopes: EditScope[] = ['text', 'child
       let e: Edit | null = null
       if (t && rel && scopes.includes('arrange')) {
         // 子の並びを置き換えてよいときは、本文の行を子の並びの案として読む（ADR 0034）
-        e = { kind: 'arrange', id: t[1], text: unescapeLean(t[2]).trim(), ...rel }
+        // 本文も変えてよいときは、今ある文の本文も替える（ADR 0101）
+        e = { kind: 'arrange', id: t[1], text: unescapeLean(t[2]).trim(), ...rel, ...(scopes.includes('text') && { retext: true }) }
       } else if (t && rel) {
         e = { kind: 'text', id: t[1], text: unescapeLean(t[2]).trim() }
         // 子を足してよいときだけ関係を読む（ADR 0031）
@@ -169,7 +174,8 @@ export function editProblem(o: Outline, e: Edit, all: Edit[] = [e]): string | un
   const known = (id: string) => !!get(o, id) || fresh.has(id)
   const bad = relTargets(e).filter((id) => !known(id) || id === e.id)
   if (bad.length) return T.edits.unknownRefs(bad.join(' '))
-  if (isLine(e) && fresh.has(e.id)) return undefined
+  // 新しい文の形式化・証明も入れられる（ADR 0101。組の証明は今ある組にだけ）
+  if (fresh.has(e.id) && e.kind !== 'groupProof') return undefined
   const s = get(o, e.id)
   if (!s) return isLine(e) && idRe.test(e.id) ? T.edits.orphanNew : T.edits.notInDoc
   if (e.kind === 'arrange') {
@@ -210,6 +216,11 @@ function mergeLine(s: Sentence, e: Extract<Edit, { kind: 'text' }>): void {
   for (const it of e.items ?? []) if (!s.items.some((x) => x.kind === it.kind && x.id === it.id)) s.items = [...s.items, it]
 }
 
+/** 子の並びの案が今ある文の本文を替えるか（ADR 0101） */
+function retexts(s: Sentence, e: Extract<Edit, { kind: 'arrange' }>): boolean {
+  return !!e.retext && s.text !== e.text
+}
+
 /** 子の並びの案を今の文に重ねる：関係を置き換える。残った組の証明は残す（ADR 0034） */
 function arrangeLine(s: Sentence, e: Extract<Edit, { kind: 'arrange' }>): void {
   const proofs: Record<string, string> = {}
@@ -227,7 +238,7 @@ function arrangeLine(s: Sentence, e: Extract<Edit, { kind: 'arrange' }>): void {
 export function unchanged(o: Outline, e: Edit): boolean {
   if (e.kind === 'arrange') {
     const s = get(o, e.id)
-    return !!s && JSON.stringify(s.froms) === JSON.stringify(e.froms) && JSON.stringify(s.items) === JSON.stringify(e.items)
+    return !!s && !retexts(s, e) && JSON.stringify(s.froms) === JSON.stringify(e.froms) && JSON.stringify(s.items) === JSON.stringify(e.items)
   }
   if (e.kind === 'text') {
     const s = get(o, e.id)
@@ -249,11 +260,11 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
     return update(acc, e.id, (s) => {
       if (e.kind === 'text') mergeLine(s, e)
       else if (e.kind === 'arrange') {
-        // 新しい文は本文と ⊢ も入れる。今ある文の本文は変えない
+        // 新しい文は本文と ⊢ も入れる。今ある文の本文は、本文も変えてよいときだけ替える（ADR 0101）
         if (fresh.has(e.id)) {
           s.text = e.text
           s.claimed = e.claimed
-        }
+        } else if (e.retext) s.text = e.text
         arrangeLine(s, e)
       }
       else if (e.kind === 'formal') s.formal = e.text
@@ -315,6 +326,11 @@ export function linkedGroups(o: Outline, edits: Edit[]): Map<string, string> {
   const arr = edits.filter((e) => e.kind === 'arrange' && !keepsChildren(o, e)).map(editKey)
   for (const k of arr.slice(1)) parent.set(find(k), find(arr[0]))
   // 子を足す案（本文の案）と新しい文は、まとめずに依存でつなぐ（editNeeds。ADR 0040）。子の並びの案だけまとめる
+  // 新しい文の形式化・証明は、その文と一緒に入れる（ADR 0101）
+  for (const e of edits) {
+    const k = !isLine(e) ? byNew.get(e.id) : undefined
+    if (k) parent.set(find(editKey(e)), find(k))
+  }
   for (const e of edits)
     for (const t of [...relTargets(e), ...links(e)]) {
       const k = byNew.get(t)
@@ -382,7 +398,13 @@ export function treeText(o: Outline, roots: string[], max = 60): string {
 
 /** 今がないときの言い方 */
 export function emptyOld(o: Outline, e: Edit): string {
-  if (e.kind === 'arrange') return get(o, e.id) ? relationLines(o, [], get(o, e.id)!).join('\n') || T.edits.noChildren : T.edits.newSentenceParen
+  if (e.kind === 'arrange') {
+    const cur = get(o, e.id)
+    if (!cur) return T.edits.newSentenceParen
+    const rels = relationLines(o, [], cur)
+    if (retexts(cur, e)) return [displayText(cur.text, (x) => quote(o, [], x, 40).slice(1, -1)), ...rels].join('\n')
+    return rels.join('\n') || T.edits.noChildren
+  }
   if (e.kind !== 'text') return e.kind === 'formal' ? T.edits.unformal : T.edits.noProof
   return !!get(o, e.id) ? T.common.emptyShort : T.edits.newSentenceParen
 }
@@ -418,7 +440,9 @@ function relationLines(o: Outline, all: Edit[], s: { froms: string[][]; items: I
 export function editShow(o: Outline, e: Edit, all: Edit[]): string {
   if (e.kind === 'arrange') {
     const rels = relationLines(o, all, e)
-    if (get(o, e.id)) return rels.join('\n') || T.edits.noChildren
+    const cur = get(o, e.id)
+    if (cur && retexts(cur, e)) return [displayText(e.text, (x) => quote(o, all, x, 40).slice(1, -1)), ...rels].join('\n')
+    if (cur) return rels.join('\n') || T.edits.noChildren
     return [displayText(e.text, (x) => quote(o, all, x, 40).slice(1, -1)), ...(e.claimed ? [T.edits.claimed] : []), ...rels].join('\n')
   }
   if (e.kind !== 'text') return e.text

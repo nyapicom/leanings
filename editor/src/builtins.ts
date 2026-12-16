@@ -7,7 +7,7 @@ const ja = import.meta.glob('./commands/*.md', { query: '?raw', import: 'default
 const en = import.meta.glob('./commands/en/*.md', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
 /** パレットに出す順 */
-const names = ['formalize-prove', 'fix-formal', 'fix-errors', 'review-argument', 'review-relations', 'fill-rows', 'build-tree', 'arrange', 'place', 'demo']
+const names = ['formalize-prove', 'fix-formal', 'fix-errors', 'review-argument', 'review-relations', 'fill-rows', 'build-tree', 'arrange', 'refactor', 'place', 'demo']
 
 export const builtinCommands: AiCommand[] = names.map((n) =>
   parseCommand(`builtin:${n}`, n, (lang === 'en' ? en[`./commands/en/${n}.md`] : undefined) ?? ja[`./commands/${n}.md`], true),

@@ -121,7 +121,7 @@ function editsSpec(scopes: EditScope[]): string {
   const forms: string[] = []
   const example: string[] = []
   if (scopes.includes('arrange')) {
-    forms.push(P.formArrange)
+    forms.push(P.formArrange(scopes.includes('text')))
     example.push(...P.exampleArrange)
   } else if (scopes.includes('children')) {
     forms.push(P.formChildren)
@@ -174,7 +174,7 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
       if (rels.length)
         parts.push(P.relationsSpec(rels.map((r) => P.relationLine(r.name, r.label, r.symbol, T.settings.relStyles[r.style])).join('\n')))
     }
-    if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec)
+    if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec(cmd.edits.includes('text')))
     else if (cmd.edits.includes('children')) parts.push(P.childrenSpec)
     if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec(mathlibImports(source)))
     parts.push(editsSpec(cmd.edits))
