@@ -22,7 +22,7 @@ import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, real
 import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
 import { derivedOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
-import { aiEntries, emptyAiSettings, firstAi, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
+import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
 import {
   currentOcc,
@@ -902,6 +902,7 @@ export default function App() {
   const openSettingsRef = useRef(openSettings)
   openSettingsRef.current = openSettings
   const ais = aiEntries(aiFound, aiSettings)
+  const firstUse = firstAi(ais)
 
   /** ワークスペースのコマンドを読み直す（ADR 0026） */
   const loadCommands = useCallback(async (dir: string) => {
@@ -958,7 +959,7 @@ export default function App() {
     const id = ++jobSeq.current
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
     const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || T.app.emptySentence
-    const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, use.name)
+    const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, aiLabel(use))
     // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
     const clash = jobsRef.current.find((j) => active(j) && rangesOverlap(j.range, range))
     const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
@@ -996,8 +997,8 @@ export default function App() {
     const id = job.id
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
     const view = cmd.output === 'html' ? viewsRef.current[ids[0]] : undefined
-    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view), title, use.name, {
-      ask: (prompt) => invoke('ai_run', { provider: { id: use.id, command: use.command ?? null }, prompt, path: p }),
+    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view), title, aiLabel(use), {
+      ask: (prompt) => invoke('ai_run', { provider: providerOf(use), prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
       show: (r) => updateJob(id, () => r),
       patch: (f) => updateJob(id, f),
@@ -1064,7 +1065,7 @@ export default function App() {
       T.app.pickAi(commandTitle(c, t)),
       ais.map((a) => ({
         key: a.id,
-        title: a.name,
+        title: aiLabel(a),
         detail: a.detail,
         disabled: a.available ? undefined : T.app.notFound,
         run: () => void runCommand(c, t, a),
@@ -1090,7 +1091,7 @@ export default function App() {
     ...commandEntries.map(({ c, t }) => ({
       id: `ai:${c.id}:${t}`,
       title: T.cmd.aiSuffix(commandTitle(c, t)),
-      detail: [firstAi(ais)?.name, c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
+      detail: [firstUse && aiLabel(firstUse), c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
       disabled: c.error ?? noDoc,
       run: () => void runCommand(c, t),
     })),

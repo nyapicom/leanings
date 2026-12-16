@@ -234,6 +234,9 @@ header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex
 /* AI の設定（ADR 0023） */
 .ai-row { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .ai-row.unavailable { opacity: 0.55; }
+.ai-model { display: flex; gap: 4px; flex-shrink: 0; }
+.ai-model select, .ai-model input { font-size: 12px; }
+.ai-model-name { width: 140px; }
 .ai-move { display: flex; gap: 2px; }
 .ai-move button:disabled { opacity: 0.3; }
 .ai-name { flex: none; font-weight: 600; }

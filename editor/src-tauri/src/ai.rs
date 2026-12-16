@@ -36,6 +36,17 @@ const KNOWN: &[Known] = &[
     },
 ];
 
+/// 選べるモデル（ADR 0100）
+#[derive(Serialize)]
+pub struct Model {
+    /// CLI に渡す名前
+    id: String,
+    /// 見せる名前
+    name: String,
+    /// 選べる推論の強さ（空なら選べない）
+    efforts: Vec<String>,
+}
+
 /// 見つけた AI
 #[derive(Serialize)]
 pub struct Found {
@@ -44,13 +55,87 @@ pub struct Found {
     /// 見つからなければ None
     path: Option<String>,
     version: Option<String>,
+    /// 選べるモデルの候補（分からなければ空。名前を手で書ける）
+    models: Vec<Model>,
+    /// モデルを選ばない（CLI の既定の）ときに選べる推論の強さ。空なら CLI が受けない
+    efforts: Vec<String>,
 }
 
-/// 使う AI。知っている CLI（id）か、ユーザーが書いたコマンド（command。プロンプトは標準入力に渡す）
+/// 使う AI。知っている CLI（id）か、ユーザーが書いたコマンド（command。プロンプトは標準入力に渡す）。
+/// model・effort は知っている CLI のときだけ使う。None なら CLI の既定（ADR 0100）
 #[derive(Deserialize)]
 pub struct Provider {
     id: String,
     command: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+fn strs(xs: &[&str]) -> Vec<String> {
+    xs.iter().map(|x| x.to_string()).collect()
+}
+
+/// Claude Code の推論の強さ（`claude --help` の --effort）
+const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// AI ごとのモデルの候補と推論の強さ。Claude Code は別名（最新のモデルを指す）、
+/// Codex は `codex debug models` の一覧のうち見せるもの、Gemini は一覧を出せないので空
+fn models_of(id: &str, bin: &Path, env_path: &str) -> (Vec<Model>, Vec<String>) {
+    match id {
+        "claude" => (
+            ["fable", "opus", "sonnet", "haiku"]
+                .iter()
+                .map(|m| Model {
+                    id: m.to_string(),
+                    name: format!("{}{}", m[..1].to_uppercase(), &m[1..]),
+                    efforts: strs(CLAUDE_EFFORTS),
+                })
+                .collect(),
+            strs(CLAUDE_EFFORTS),
+        ),
+        "codex" => {
+            let models = Command::new(bin)
+                .args(["debug", "models"])
+                .env("PATH", env_path)
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+                .and_then(|o| codex_models(&String::from_utf8_lossy(&o.stdout)))
+                .unwrap_or_default();
+            // 既定のモデルの強さは分からないので、候補のどれかが受けるものを並べる
+            let mut efforts: Vec<String> = vec![];
+            for m in &models {
+                for e in &m.efforts {
+                    if !efforts.contains(e) {
+                        efforts.push(e.clone());
+                    }
+                }
+            }
+            (models, efforts)
+        }
+        _ => (vec![], vec![]),
+    }
+}
+
+/// `codex debug models` の JSON から、一覧に見せるモデルを取り出す
+fn codex_models(json: &str) -> Option<Vec<Model>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let ms = v.get("models")?.as_array()?;
+    Some(
+        ms.iter()
+            .filter(|m| m.get("visibility").and_then(|x| x.as_str()) != Some("hide"))
+            .filter_map(|m| {
+                let id = m.get("slug")?.as_str()?.to_string();
+                let name = m.get("display_name").and_then(|x| x.as_str()).unwrap_or(&id).to_string();
+                let efforts = m
+                    .get("supported_reasoning_levels")
+                    .and_then(|x| x.as_array())
+                    .map(|a| a.iter().filter_map(|e| Some(e.get("effort")?.as_str()?.to_string())).collect())
+                    .unwrap_or_default();
+                Some(Model { id, name, efforts })
+            })
+            .collect(),
+    )
 }
 
 /// 手元にある AI の CLI を探す
@@ -76,11 +161,14 @@ pub async fn ai_detect() -> Vec<Found> {
                         .to_string();
                     Some(v)
                 });
+                let (models, efforts) = p.as_ref().map(|p| models_of(k.id, p, &path)).unwrap_or_default();
                 Found {
                     id: k.id.into(),
                     name: k.name.into(),
                     path: p.map(|p| p.to_string_lossy().into_owned()),
                     version,
+                    models,
+                    efforts,
                 }
             })
             .collect()
@@ -113,6 +201,8 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
+    let model = provider.model.as_deref().filter(|m| !m.trim().is_empty());
+    let effort = provider.effort.as_deref().filter(|e| !e.trim().is_empty());
     let mut stdin_prompt = false;
     let mut cmd = match (provider.id.as_str(), &provider.command) {
         (_, Some(c)) => {
@@ -133,6 +223,12 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
                 "--allowedTools",
                 "Read,Grep,Glob,Bash(lake env lean:*)",
             ]);
+            if let Some(m) = model {
+                c.args(["--model", m]);
+            }
+            if let Some(e) = effort {
+                c.args(["--effort", e]);
+            }
             c
         }
         ("codex", None) => {
@@ -148,13 +244,23 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
                 "never",
                 "-o",
             ])
-            .arg(&tmp)
-            .arg(&prompt);
+            .arg(&tmp);
+            if let Some(m) = model {
+                c.args(["--model", m]);
+            }
+            if let Some(e) = effort {
+                // 推論の強さには専用の引数がないので設定を上書きする
+                c.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
+            }
+            c.arg(&prompt);
             c
         }
         ("gemini", None) => {
             let mut c = Command::new(bin("gemini")?);
             c.args(["-p", &prompt, "--approval-mode", "plan", "-o", "text"]);
+            if let Some(m) = model {
+                c.args(["--model", m]);
+            }
             c
         }
         (id, None) => return Err(tr(&format!("知らない AI：{id}"), &format!("Unknown AI: {id}"))),
@@ -192,6 +298,15 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
 mod tests {
     use super::*;
 
+    #[test]
+    fn codex_models_hides_hidden() {
+        let j = r#"{"models":[{"slug":"a","display_name":"A","visibility":"list","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},{"slug":"b","visibility":"hide"}]}"#;
+        let ms = codex_models(j).unwrap();
+        assert_eq!(ms.len(), 1);
+        assert_eq!(ms[0].name, "A");
+        assert_eq!(ms[0].efforts, vec!["low", "high"]);
+    }
+
     /// 実際に AI を呼ぶ（時間と料金がかかるので普段は飛ばす）。
     /// LEANINGS_AI=codex LEANINGS_DOC=/path/to/doc.lean cargo test ai_run_real -- --ignored --nocapture
     #[test]
@@ -199,10 +314,12 @@ mod tests {
     fn ai_run_real() {
         let id = std::env::var("LEANINGS_AI").unwrap_or("claude".into());
         let command = std::env::var("LEANINGS_AI_COMMAND").ok();
+        let model = std::env::var("LEANINGS_AI_MODEL").ok();
+        let effort = std::env::var("LEANINGS_AI_EFFORT").ok();
         let doc = std::env::var("LEANINGS_DOC").expect("LEANINGS_DOC");
         let text = std::fs::read_to_string(&doc).unwrap();
         let prompt = format!("次の Leanings の文書の、形式化の誤訳を確かめて短く報告して。\n\n{text}");
-        let r = run_blocking(Provider { id, command }, prompt, doc);
+        let r = run_blocking(Provider { id, command, model, effort }, prompt, doc);
         println!("{r:?}");
         assert!(r.is_ok());
     }

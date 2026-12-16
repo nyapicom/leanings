@@ -200,7 +200,12 @@ export const en: typeof ja = {
     detecting: 'Searching…',
     detectAgain: 'Search again',
     aiNote: (first: string) =>
-      `The first available and enabled AI from the top is used. Currently: ${first}. Select a row and move it with ⌥↑↓; Space toggles it on or off.`,
+      `The first available and enabled AI from the top is used. Currently: ${first}. Select a row and move it with ⌥↑↓; Space toggles it on or off. Choose the model and reasoning effort at the right of each row ("Default" keeps the CLI's own setting).`,
+    model: 'Model',
+    modelName: 'Model name (empty: the CLI default)',
+    modelDefault: 'Default model',
+    effort: 'Reasoning effort',
+    effortDefault: 'Default effort',
     up: 'Up (⌥↑)',
     down: 'Down (⌥↓)',
     use: 'Use (Space)',

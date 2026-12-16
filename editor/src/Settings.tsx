@@ -2,7 +2,7 @@
 // ⌘, で開く。パレットの「AI の設定…」は AI の節を開く。
 import { langNames, langSetting, setLangSetting, T, type Lang, type LangSetting } from './i18n/index.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { moveAi, type AiEntry, type AiSettings } from './ai.ts'
+import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, type AiSettings } from './ai.ts'
 import { targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationStyles, type Relation, type RelationStyle } from './model.ts'
@@ -128,6 +128,7 @@ function AiSection(props: AiSectionProps) {
       disabled: s.disabled.filter((x) => x !== id),
     })
   const first = entries.find((e) => e.enabled && e.available)
+  const choose = (id: string, c: AiChoice) => props.onChange({ ...s, choice: { ...s.choice, [id]: c } })
 
   return (
     <div className="settings-pane">
@@ -139,7 +140,7 @@ function AiSection(props: AiSectionProps) {
           </button>
         </div>
         <div className="settings-note">
-          {T.settings.aiNote(first ? first.name : T.common.none)}
+          {T.settings.aiNote(first ? aiLabel(first) : T.common.none)}
         </div>
         <div className="settings-list">
           {entries.map((e, i) => (
@@ -177,6 +178,7 @@ function AiSection(props: AiSectionProps) {
               <input type="checkbox" tabIndex={-1} checked={e.enabled} onChange={(ev) => toggle(e.id, ev.target.checked)} title={T.settings.use} />
               <span className="ai-name">{e.name}</span>
               <span className="ai-detail">{e.detail}</span>
+              {e.known && e.available && <ModelPicker entry={e} onChange={(c) => choose(e.id, c)} />}
               {e.command && (
                 <button className="link" tabIndex={-1} onClick={() => remove(e.id)} title={T.settings.removeTitle}>
                   {T.settings.remove}
@@ -203,6 +205,47 @@ function AiSection(props: AiSectionProps) {
         </div>
       </section>
     </div>
+  )
+}
+
+/** モデルと推論の強さを選ぶ（ADR 0100）。候補がなければ名前を手で書く。空は CLI の既定 */
+function ModelPicker({ entry: e, onChange }: { entry: AiEntry; onChange: (c: AiChoice) => void }) {
+  const model = e.choice.model ?? ''
+  const efforts = effortsOf(e)
+  return (
+    <span className="ai-model">
+      {e.models.length ? (
+        <select value={model} onChange={(ev) => onChange(withModel(e, ev.target.value))} title={T.settings.model}>
+          <option value="">{T.settings.modelDefault}</option>
+          {e.models.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+          {model && !e.models.some((m) => m.id === model) && <option value={model}>{model}</option>}
+        </select>
+      ) : (
+        <input
+          key={model}
+          className="ai-model-name"
+          placeholder={T.settings.modelDefault}
+          title={T.settings.modelName}
+          defaultValue={model}
+          onBlur={(ev) => ev.target.value.trim() !== model && onChange(withModel(e, ev.target.value.trim()))}
+          onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()}
+        />
+      )}
+      {efforts.length > 0 && (
+        <select value={e.choice.effort ?? ''} onChange={(ev) => onChange({ ...e.choice, effort: ev.target.value || undefined })} title={T.settings.effort}>
+          <option value="">{T.settings.effortDefault}</option>
+          {efforts.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </select>
+      )}
+    </span>
   )
 }
 
