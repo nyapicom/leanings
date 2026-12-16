@@ -32,10 +32,10 @@ function mark(editor: Editor, cls: string, text: string, title: string, onPress:
 function supportsMark(b: HTMLElement, label: string): HTMLElement {
   for (const part of label.split(' ')) {
     if (b.childNodes.length > 1) b.append(' ')
-    // 記号と数（使った定義は「定義」の札。ADR 0104）
+    // 記号と数（使った定義だけなら汎用の ▸。ADR 0106）
     const [, mark, num] = part.match(/^(\D+)(\d+)$/) ?? [part, part, '']
     const sym = document.createElement('span')
-    sym.className = mark === '∵' ? 'sym premise' : mark === T.editor.defMark ? 'sym def' : 'sym'
+    sym.className = mark === '∵' ? 'sym premise' : 'sym'
     sym.textContent = mark
     b.append(sym, num)
   }
@@ -74,7 +74,9 @@ export const FoldMarks = Extension.create({
               if (a.folded)
                 add(`folded:${a.folded}`, () =>
                   supportsMark(
-                    mark(editor, 'supports', ' ', T.editor.showSupports, () => store.toggleSupports(key, true, here)),
+                    a.folded === '▸'
+                      ? mark(editor, 'supports generic', ' ', T.editor.showDefs, () => store.toggleSupports(key, true, here))
+                      : mark(editor, 'supports', ' ', T.editor.showSupports, () => store.toggleSupports(key, true, here)),
                     a.folded,
                   ),
                 )
@@ -371,6 +373,8 @@ export const Basis = Extension.create({
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),
+                // 欄の縦線を結論の行の記号へ下ろし、欄がどの文の前提かを示す（ADR 0106）
+                Decoration.node(pos, pos + n.nodeSize, { class: 'has-basis' }),
               )
               return true
             })

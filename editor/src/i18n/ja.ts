@@ -407,6 +407,7 @@ export const ja = {
     fold: '畳む（⌘↑）',
     openHere: 'ここで開く（⌘↓）',
     showSupports: '前提・裏付けを出す（⌘↓）',
+    showDefs: '使った定義を出す（⌘↓）',
     foldSupports: '前提・裏付けを畳む（⌘↑）',
     running: (name: string) => `${name} を実行中（書き換えられない）`,
     openResult: '結果を開く',

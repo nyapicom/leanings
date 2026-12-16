@@ -88,9 +88,13 @@ function hasSupport(s: Sentence): boolean {
   return s.froms.some((g) => g.length > 0) || s.items.some((it) => it.kind === '+') || !!store.derived.get(s.id)?.length
 }
 
-/** 畳んだ支えと使った定義の印（`∵2 +1 定義1`。ADR 0035・0104） */
+/**
+ * 畳んだ支えの印（`∵2 +1`。ADR 0035）。使った定義は数を出さず、∵・+ があればそれと一緒に畳み、
+ * なければ汎用の印 ▸ だけ（ADR 0106）
+ */
 export function foldedLabel(f: { premise: number; plus: number; def: number }): string {
-  return [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : '', f.def ? `${T.editor.defMark}${f.def}` : ''].filter(Boolean).join(' ')
+  const s = [f.premise ? `∵${f.premise}` : '', f.plus ? `+${f.plus}` : ''].filter(Boolean).join(' ')
+  return s || (f.def ? '▸' : '')
 }
 
 function occToJSON(o: Outline, occ: Occ): JSONContent {
@@ -116,7 +120,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       formal: !!s.formal?.trim(),
       definition: store.definitions.has(s.id),
       typical: isTypical(s),
-      // 使った定義の子は「定義」の札（ADR 0104）
+      // 使った定義の子は灰色の線でまとめ、最初の行の上に「定義」（ADR 0106）
       symbol: occ.rel.kind === 'def' ? T.editor.defMark : (decl?.symbol ?? null),
       relStyle: decl?.style ?? null,
     },

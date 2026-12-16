@@ -408,6 +408,7 @@ export const en: typeof ja = {
     fold: 'Fold (⌘↑)',
     openHere: 'Open here (⌘↓)',
     showSupports: 'Show premises and supports (⌘↓)',
+    showDefs: 'Show the definitions it uses (⌘↓)',
     foldSupports: 'Fold premises and supports (⌘↑)',
     running: (name: string) => `Running ${name} (cannot be edited)`,
     openResult: 'Open the result',

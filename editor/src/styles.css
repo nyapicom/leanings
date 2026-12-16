@@ -92,11 +92,20 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
 /* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
 .editor li[data-rel="⇔"]::before { content: "⇔"; }
-/* 使った定義（ADR 0104）：形式化・証明が直接使った文。Lean の結果から出す表示だけの子で、支えと同じく畳む */
-.editor li[data-rel="def"]::before {
-  content: attr(data-symbol); left: -36px; top: 0.3em; width: auto; padding: 0 4px; font-size: 0.72em; line-height: 1.6;
-  color: var(--muted); border: 1px solid color-mix(in srgb, var(--muted) 55%, transparent); border-radius: 4px;
+/* 使った定義（ADR 0104・0106）：形式化・証明が直接使った文。Lean の結果から出す表示だけの子で、支えと同じく畳む。
+   子の先頭に並ぶので、前提の欄と同じく灰色の縦線でまとめ、最初の行の上に小さく「定義」と出す */
+.editor li[data-rel="def"]::before { content: none; }
+.editor li[data-rel="def"] > p { font-size: 0.92em; }
+.editor li[data-rel="def"]::after {
+  content: ""; position: absolute; left: -12px; top: -2px; bottom: -2px; width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--muted) 45%, transparent); pointer-events: none;
 }
+.editor li[data-rel="def"]:first-child { padding-top: 1.05em; margin-top: 2px; }
+.editor li[data-rel="def"]:first-child::before {
+  content: attr(data-symbol); position: absolute; left: 0; top: 0; width: auto; line-height: 1.3;
+  font-size: 0.75em; letter-spacing: 0.05em; color: var(--muted); user-select: none;
+}
+.editor li[data-rel="def"]:not(:has(+ li[data-rel="def"])) { margin-bottom: 4px; }
 /* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
 .editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
 .editor li[data-typical="true"] > p::after { content: var(--label-typical); margin-left: 6px; padding: 0 4px; font-size: 0.72em; font-weight: normal; color: var(--qualifies); border: 1px solid currentColor; border-radius: 3px; vertical-align: 0.15em; user-select: none; }
@@ -138,7 +147,9 @@ main { flex: 1; display: flex; min-height: 0; }
 .fold-mark { font-weight: normal; }
 .fold-mark.supports { color: var(--follows); }
 .fold-mark.supports .sym { margin-right: 0.12em; }
-.fold-mark.supports .sym.def { font-size: 0.78em; padding: 0 3px; margin-right: 0.2em; border: 1px solid currentColor; border-radius: 4px; position: relative; top: -0.08em; }
+/* 使った定義だけを畳んだ行の汎用の印 ▸（ADR 0106）。支えではないので灰色 */
+.fold-mark.supports.generic { color: var(--muted); }
+.fold-mark.supports.generic:hover { color: var(--link); }
 .fold-mark.supports .sym.premise { font-size: 1.2em; position: relative; top: -0.08em; line-height: 0; margin-right: 0.1em; }
 .fold-mark.supports-shown { visibility: hidden; }
 .editor li > p:hover .fold-mark.supports-shown { visibility: visible; }
@@ -354,7 +365,17 @@ header .panel-toggle .count { font-size: 10px; font-weight: 600; color: var(--bg
 header .ws.icon svg { display: block; width: 17px; height: 17px; }
 
 /* 結論の前の前提（ADR 0080）：たどった先の確立していない土台。表示だけで、押すとその文へ移る */
-.editor .basis { margin: 4px 0 2px; padding: 2px 0 2px 10px; border-left: 2px solid color-mix(in srgb, var(--follows) 45%, transparent); font-size: 0.92em; color: var(--muted); user-select: none; }
+.editor .basis { --basis-line: color-mix(in srgb, var(--follows) 45%, transparent); margin: 4px 0 0 -16px; padding: 2px 0 2px 26px; border-left: 2px solid var(--basis-line); font-size: 0.92em; color: var(--muted); user-select: none; }
+/* 欄の縦線は記号の列にあり、下の結論の行の記号（緑の →・⊢ など）までつなぐ：欄は下の文の前提（ADR 0106）。
+   記号のない結論（主張でも導いたのでもない）には青い →（前提から論じているが、Lean ではまだ導いていない） */
+.editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
+  content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + 0.75em); width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--follows) 45%, transparent); pointer-events: none;
+}
+.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved) { list-style: none; }
+.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved)::before {
+  content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
+}
 .editor .basis-head { font-size: 0.82em; letter-spacing: 0.05em; }
 .editor .basis-item { color: var(--fg); line-height: 1.6; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
