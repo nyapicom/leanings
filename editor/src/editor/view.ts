@@ -8,6 +8,7 @@ import type { Occ, Rel } from '../layout.ts'
 import { get, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
+import { patchDoc } from './diffDoc.ts'
 import { T } from '../i18n/index.ts'
 
 // ---- 出現とモデルの対応 ----
@@ -160,35 +161,37 @@ function posOf(doc: PMNode, h: Hint): number | undefined {
   return hit.pos + 2 + (h.end ? para.content.size : Math.min(h.offset ?? 0, para.content.size))
 }
 
-/** モデルから描き直し、カーソルを hint の場所に置く */
+/** モデルから最小差分で描き直し、カーソルを hint の場所に置く（ADR 0126） */
 export function render(editor: Editor, hint?: Hint) {
   const o = store.outline
   const h = hint ?? hintHere(editor)
   const roots = store.layout.roots
-  const content: JSONContent = {
-    type: 'doc',
-    content: [
-      {
-        type: 'bulletList',
-        content: roots.length
-          ? roots.map((r) => occToJSON(o, r))
-          : [{ type: 'listItem', attrs: { key: '', id: null }, content: [{ type: 'paragraph' }] }],
-      },
-    ],
-  }
+  const newRoots: JSONContent[] = roots.length
+    ? roots.map((r) => occToJSON(o, r))
+    : [{ type: 'listItem', attrs: { key: '', id: null }, content: [{ type: 'paragraph' }] }]
   store.rendering = true
   try {
-    editor.commands.setContent(content, { emitUpdate: false })
-    const at = h && posOf(editor.state.doc, h)
+    const tr = editor.state.tr
+    patchDoc(tr, editor.schema, newRoots)
+    const at = h && posOf(tr.doc, h)
     if (at !== undefined && h) {
-      const head = (h.to && posOf(editor.state.doc, h.to)) ?? at
-      const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, head))
-      editor.view.dispatch(tr.setMeta('leanings', true).scrollIntoView())
+      const head = (h.to && posOf(tr.doc, h.to)) ?? at
+      const curSel = tr.selection
+      if (tr.docChanged || curSel.anchor !== at || curSel.head !== head) {
+        tr.setSelection(TextSelection.create(tr.doc, at, head))
+        if (hint !== undefined || tr.docChanged) tr.scrollIntoView()
+      }
+    }
+    if (tr.docChanged || tr.selectionSet) {
+      editor.view.dispatch(tr.setMeta('leanings', true))
     }
   } finally {
     store.rendering = false
   }
 }
+
+/** 変換中に見送った他出現・リンクラベルの同期がまだ残っているか */
+let pendingOccSync = false
 
 /**
  * エディタで打った本文をモデルへ写す。同じ文の他の出現と、その文へのリンクの表示も合わせる。
@@ -198,9 +201,13 @@ export function pullTexts(editor: Editor) {
   if (store.rendering) return
   const changed = new Map<string, string>()
   const here = currentOcc(editor)
-  // カーソルのある出現を優先する（同じ文のほかの出現は古いままのことがある）
-  const all = rows(editor.state.doc).sort((a, b) => (a.node.attrs.key === here?.key ? -1 : b.node.attrs.key === here?.key ? 1 : 0))
-  for (const r of all) {
+  // カーソルのある出現を優先する（ソートせずに先頭だけ先に見る）
+  if (here && here.id) {
+    const t = paragraphText(here.node.firstChild)
+    const s = get(store.outline, here.id)
+    if (s && s.text !== t) changed.set(here.id, t)
+  }
+  for (const r of rows(editor.state.doc)) {
     const id = r.node.attrs.id as string | null
     if (!id || changed.has(id)) continue
     const t = paragraphText(r.node.firstChild)
@@ -211,8 +218,12 @@ export function pullTexts(editor: Editor) {
     let o = store.outline
     for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
     store.commit(o, { typing: true })
+    pendingOccSync = true
   }
-  if (!editor.view.composing) syncOccurrences(editor)
+  if (!editor.view.composing && pendingOccSync) {
+    pendingOccSync = false
+    syncOccurrences(editor)
+  }
 }
 
 /** 同じ文の出現どうしと、リンクの表示を、モデルに合わせる */

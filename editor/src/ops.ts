@@ -17,8 +17,20 @@ export function clone(o: Outline): Outline {
   }
 }
 
+/** sentences 配列ごとの ID 索引キャッシュ（ADR 0126）。要素数が変われば張り直す */
+const sentenceIndexCache = new WeakMap<readonly Sentence[], { len: number; map: Map<string, Sentence> }>()
+
+function indexOf(sentences: readonly Sentence[]): Map<string, Sentence> {
+  const hit = sentenceIndexCache.get(sentences)
+  if (hit && hit.len === sentences.length) return hit.map
+  const map = new Map<string, Sentence>()
+  for (const s of sentences) map.set(s.id, s)
+  sentenceIndexCache.set(sentences, { len: sentences.length, map })
+  return map
+}
+
 export function get(o: Outline, id: string): Sentence | undefined {
-  return o.sentences.find((s) => s.id === id)
+  return indexOf(o.sentences).get(id)
 }
 
 /** 文を足す。anchor の後ろ（before なら前）に置く。anchor がなければ末尾 */

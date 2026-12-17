@@ -43,17 +43,42 @@ export function baselineOf(s: Sentence): FormalBaseline {
  * - 形式化が変わった文：新しい状態を基準にする（見直し済み）
  * - 形式化が消えた文・文書から消えた文：基準から外す
  * - 形式化は同じで本文や限定だけ変わった文：基準はそのまま残す（ズレとして検知される）
+ * 変化がなければ prev の参照をそのまま返す（不要な JSON.stringify / localStorage 書き込みを避ける。ADR 0126）
  */
 export function syncBaselines(o: Outline, prev: FormalBaselines): FormalBaselines {
   const next: FormalBaselines = {}
+  let changed = false
+  let count = 0
   for (const s of o.sentences) {
     const formal = (s.formal ?? '').trim()
     if (!formal) continue
+    count++
     const old = prev[s.id]
-    if (!old || old.formal !== formal) next[s.id] = baselineOf(s)
-    else next[s.id] = old
+    if (!old || old.formal !== formal) {
+      next[s.id] = baselineOf(s)
+      changed = true
+    } else {
+      next[s.id] = old
+    }
   }
+  if (!changed && count === Object.keys(prev).length) return prev
   return next
+}
+
+/** 2 つの StaleMap が内容として等しいか（JSON.stringify を使わずに比較。ADR 0126） */
+export function sameStaleMap(a: StaleMap, b: StaleMap): boolean {
+  if (a === b) return true
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of aKeys) {
+    const x = a[k]
+    const y = b[k]
+    if (!y || x.textChanged !== y.textChanged || x.qualifiersChanged !== y.qualifiersChanged || x.prevText !== y.prevText) {
+      return false
+    }
+  }
+  return true
 }
 
 /** 指定した文（例：「合っている」を押した文、「誤訳を直す」を通した文）を今の状態で確認済みにする */

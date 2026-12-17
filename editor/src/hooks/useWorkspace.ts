@@ -14,13 +14,15 @@ import { BACKUP_MODES, type BackupMode } from '../Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
 import type { PaletteItem } from '../Palette.tsx'
 import { definitionsOf, errorsOf, provedGroups, refsOf, usedOf } from '../leanResult.ts'
-import { markChecked, parseBaselines, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
+import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
 import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
 import { recall, remember } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
 import { dropUnshown, hintHere, provedKey, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
 
 const DEBOUNCE_MS = 400
+// 形式化ズレ検知のデバウンス（毎打鍵での全走査を避ける。ADR 0126）
+const STALE_DEBOUNCE_MS = 350
 // 書くのが止まってから自動コミットするまで（ADR 0097）
 const AUTOCOMMIT_MS = 5 * 60 * 1000
 // 初回読み込み時に言語サーバーへ並列投入する上限（LRU 上限以下に抑える）
@@ -86,6 +88,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const [cycles, setCycles] = useState<ScopeNeed[]>([])
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
+  const staleTimer = useRef<number | undefined>(undefined)
+  const lastOutlineRef = useRef<Outline>(store.outline)
 
   // バックアップの方式と、自動コミットを待つ時計（ADR 0097）
   const [backup, setBackup] = useState<BackupMode | null>(null)
@@ -133,7 +137,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   /** 形式化ズレの印を画面とエディタへ反映する（変化がなければ再描画しない） */
   const pushStale = useCallback(
     (next: StaleMap) => {
-      const same = JSON.stringify(staleRef.current) === JSON.stringify(next)
+      const same = sameStaleMap(staleRef.current, next)
       staleRef.current = next
       if (!same) setStaleMap(next)
       if (!editor) return
@@ -146,8 +150,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     (o: Outline, dir = workspaceRef.current) => {
       if (!dir) return
       const synced = syncBaselines(o, baselinesRef.current)
-      baselinesRef.current = synced
-      remember(`staleFormal:${dir}`, JSON.stringify(synced))
+      if (synced !== baselinesRef.current) {
+        baselinesRef.current = synced
+        remember(`staleFormal:${dir}`, JSON.stringify(synced))
+      }
       pushStale(staleFormals(o, synced))
     },
     [pushStale],
@@ -276,17 +282,25 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     }
   }, [applyAll, check, setStatus])
 
-  // 文書が変わったら、画面を更新し、少し待って Lean に確かめさせる
+  // 文書が変わったら、画面を更新し、少し待ってズレ検知と Lean 確認を行う（表示だけの変更では走らせない。ADR 0126）
   useEffect(() => {
     if (!editor) return
     store.renderer = (hint) => render(editor, hint)
     store.locator = () => hintHere(editor)
-    return store.subscribe(() => {
+    lastOutlineRef.current = store.outline
+    const unsub = store.subscribe(() => {
       onTick()
-      refreshStale(store.outline)
+      if (store.outline === lastOutlineRef.current) return
+      lastOutlineRef.current = store.outline
+      clearTimeout(staleTimer.current)
+      staleTimer.current = window.setTimeout(() => refreshStale(store.outline), STALE_DEBOUNCE_MS)
       clearTimeout(timer.current)
       timer.current = window.setTimeout(() => sync(), DEBOUNCE_MS)
     })
+    return () => {
+      unsub()
+      clearTimeout(staleTimer.current)
+    }
   }, [editor, sync, refreshStale, onTick])
 
   useEffect(() => {
@@ -303,6 +317,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     async (dir: string, opts?: { guide?: boolean }) => {
       const guide = !!opts?.guide
       clearTimeout(timer.current)
+      clearTimeout(staleTimer.current)
       if (workspaceRef.current) await sync()
       clearTimeout(commitTimer.current)
       const mode = await invoke<BackupMode>('backup_open', { dir }).catch(() => null)

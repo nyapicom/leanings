@@ -1,6 +1,6 @@
 // 画面全体：上の欄、エディタ、右の欄と、各フック（ワークスペース・AI・付けもの）の組み立て。
 import { langNames, langSetting, setLangSetting, T, type LangSetting } from './i18n/index.ts'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
@@ -747,6 +747,7 @@ export default function App() {
   const docItems: PaletteItem[] = palette === 'docs' ? sentenceItems() : []
 
   const otherDiags = ws.diags.filter((x) => x.d.severity === 1)
+  const diagLabelMap = useMemo(() => buildLabelMap(o), [o])
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
   const problemCount = ws.problems.length + otherDiags.length + store.layout.warnings.length + ws.cycles.length
 
@@ -1080,7 +1081,7 @@ export default function App() {
                 <div key={i} className="problem">
                   <LeanRichText
                     text={T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
-                    labelMap={buildLabelMap(o)}
+                    labelMap={diagLabelMap}
                     readable
                     onJump={(id) => {
                       store.jump({ id, end: true })
