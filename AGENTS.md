@@ -30,7 +30,7 @@
 
 ## 進め方（トークンを節約する。ADR 0068）
 
-- 会話はこまめに `/clear` される。始めに `docs/progress.md` だけを読む。ほかは要る箇所だけ：`editor/README.md` は節を選んで読み、ADR はコードのコメントや progress の番号から `docs/adr/00NN-*` を開く（一覧や全文検索から始めない）。`docs/concept/`・`reports/`・`research_notes/`・`experiments/` は頼まれたときだけ。
+- 会話はこまめに `/clear` される。始めに `docs/progress.md` だけを読む。ほかは要る箇所だけ：`editor/README.md` は節を選んで読み、ADR はコードのコメントや progress の番号から `docs/adr/00NN-*` を開く（一覧や全文検索から始めない）。`docs/concept/` は頼まれたときだけ。
 - サブエージェントは頼まれたときだけ使う。
 - 区切り（1つの依頼を終えたとき）にすること。1回のコミットにまとめ、確認なしで push してよい（force push・履歴の書き換えは除く）：
   1. 意思決定をしたら ADR を足す（索引は作らない）。置き換えた古い ADR は状態を書き換える。ADR は短く：背景・決定・結果を数行ずつ。経緯の詳細はコミットに任せる。
@@ -50,10 +50,8 @@
 - `docs/concept/`: コンセプトのメモ（`init.md` は最初の構想と「決めること」のチェックリスト）
 - `docs/adr/`: 意思決定の記録
 - `docs/progress.md`: 作業の引き継ぎ（いまの状態と次にやること）
-- `experiments/`: 実験の成果物（0002 は終了）
 - `lean/`: Leanings の Lean ライブラリ（データモデル、1文1コマンドの構文、エディタ向け RPC）と、ユーザーが書いている文書（`Docs/`）
 - `editor/`: エディタ。起動方法・ファイルの構成・開発の手順は `editor/README.md`
-- `reports/`・`research_notes/`: 調査レポートとその元ノート（先行研究調査など）
 
 ## 環境
 
