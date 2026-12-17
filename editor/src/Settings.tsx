@@ -320,16 +320,18 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
       {props.path && props.backup && (
         <section className="settings-group">
           <h3>{T.settings.backupHead}</h3>
-          {BACKUP_MODES.map((m) => {
-            const off = m !== 'files' && !props.gitReady
-            return (
-              <label key={m} className="settings-radio">
-                <input type="radio" name="backup" checked={props.backup === m} disabled={off} onChange={() => props.onBackup(m)} />
-                {T.settings.backupModes[m]}
-                <div className="settings-note">{off ? T.settings.noGit : T.settings.backupNotes[m]}</div>
-              </label>
-            )
-          })}
+          <div className="settings-list">
+            {BACKUP_MODES.map((m) => {
+              const off = m !== 'files' && !props.gitReady
+              return (
+                <label key={m} className="settings-radio">
+                  <input type="radio" name="backup" checked={props.backup === m} disabled={off} onChange={() => props.onBackup(m)} />
+                  {T.settings.backupModes[m]}
+                  <div className="settings-note">{off ? T.settings.noGit : T.settings.backupNotes[m]}</div>
+                </label>
+              )
+            })}
+          </div>
           {props.backup === 'files' && (
             <div className="settings-actions">
               <button onClick={props.onRestore}>{T.cmd.restoreBackup}</button>
@@ -512,7 +514,7 @@ function RelationsSection(props: RelationsSectionProps) {
       <section className="settings-group">
         <h3>{T.settings.relHead}</h3>
         <div className="settings-note">{T.settings.relNote}</div>
-        {!rs.length && <div className="muted">{T.settings.relNone}</div>}
+        {!rs.length && <div className="settings-empty">{T.settings.relNone}</div>}
         {rs.length > 0 && (
           <div className="rel-list">
             {rs.map((r, i) => (
@@ -533,13 +535,19 @@ function RelationsSection(props: RelationsSectionProps) {
         <div className="rel-grid">
           <input className="rel-symbol" placeholder={T.settings.relSymbol} value={symbol} onChange={(e) => setSymbol(e.target.value)} />
           <input placeholder={T.settings.relLabel} value={label} onChange={(e) => setLabel(e.target.value)} />
-          <input placeholder={T.settings.relName} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <input
+            placeholder={T.settings.relName}
+            value={name}
+            aria-invalid={!!name && !okName}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && add()}
+          />
           {styleSelect(style, setStyle)}
           <button onClick={add} disabled={!okName || !label.trim() || !symbol.trim()}>
             {T.settings.add}
           </button>
         </div>
-        {name && !okName && <div className="settings-note">{T.settings.relBadName}</div>}
+        {name && !okName && <div className="settings-note error-text">{T.settings.relBadName}</div>}
       </section>
     </div>
   )
