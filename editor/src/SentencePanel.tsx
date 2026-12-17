@@ -1,5 +1,5 @@
 // 右の欄の「選択中の文」：主張、形式化、親との関係、出てくる場所、前提の組と証明（前提なしを含む）、乗っているもの、土台にしているもの。
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
 import { allRelations, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
@@ -10,7 +10,7 @@ import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
 import { provedGroups, usedForGroup, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
-import { buildLabelMap } from './leanDisplay.ts'
+import { applyEmptyProofEdit, applyGroupProofEdit, buildLabelMap, extractHypPremises } from './leanDisplay.ts'
 import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEditor.tsx'
 import { recall, remember } from './util.ts'
 
@@ -48,8 +48,12 @@ export function SentencePanel(props: {
   backToEditor: (el?: EventTarget | null) => void
 }) {
   const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, onAddPremise, checkSeq, queryLeanInfo, backToEditor } = props
-  /** 前提の組がある文で「前提なしで証明」枠を手動で開いた文の ID（文を切り替えると自動で閉じる） */
+  /** 「証明を追加」で開いた空の証明枠（前提なし証明がまだない文用） */
   const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
+  /** 前提なし証明が既にある文で「証明を追加」を押したときの下書き枠（ADR 0123） */
+  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null)
+  /** 空の証明枠が h_ID 参照で組へ昇格した直後にフォーカスを引き継ぐ先 */
+  const promotedFocusRef = useRef<{ sentenceId: string; groupIdx: number; offset: number } | null>(null)
   /** Lean の式・証明・エラーで s_ID / h_ID を本文チップに置換するか（ADR 0122） */
   const [readable, setReadableState] = useState(() => recall('leanReadable') !== 'raw')
   const toggleReadable = () => {
@@ -60,6 +64,13 @@ export function SentencePanel(props: {
     })
   }
   const labelMap = useMemo(() => buildLabelMap(o), [o])
+  const formalPropIds = useMemo(
+    () =>
+      o.sentences
+        .filter((s) => s.id !== sel.id && !!s.formal?.trim() && !store.definitions.has(s.id))
+        .map((s) => s.id),
+    [o, sel.id],
+  )
   const jumpTo = (id: string) => {
     store.jump({ id, end: true })
     editor.commands.focus()
@@ -111,8 +122,11 @@ export function SentencePanel(props: {
     return { err, done: !!p?.done && !err }
   })()
   const isDef = store.definitions.has(sel.id)
+  const isFormalProp = !!sel.formal?.trim() && !isDef
   const hasEmptyProof = !!sel.proof?.trim()
-  const showEmptyBox = hasEmptyProof || showEmptyFor === sel.id || (sel.froms.length === 0 && !!sel.formal?.trim() && !isDef)
+  const showEmptyBox = hasEmptyProof || showEmptyFor === sel.id || (sel.froms.length === 0 && isFormalProp)
+  const showDraftBox = isFormalProp && hasEmptyProof && draft?.id === sel.id
+  const canAddProof = isFormalProp && (!showEmptyBox || (hasEmptyProof && !showDraftBox))
 
   const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' || cur.rel.kind === 'def' ? null : cur.rel.kind
   const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
@@ -291,6 +305,11 @@ export function SentencePanel(props: {
             const st = groupStatus(g)
             const unformal = [...g, sel.id].filter((x) => !formalOf(x))
             const proofText = sel.proofs[key] ?? ''
+            const autoFocusOffset =
+              promotedFocusRef.current?.sentenceId === sel.id && promotedFocusRef.current.groupIdx === gi
+                ? promotedFocusRef.current.offset
+                : null
+            if (autoFocusOffset !== null) promotedFocusRef.current = null
             return (
               <div key={gi} className="group">
                 <div className="group-head">
@@ -322,23 +341,33 @@ export function SentencePanel(props: {
                     </button>
                   </div>
                 )}
-                {g.map((f) => (
-                  <div key={f} className="from">
-                    <span>{label(f)}</span>
-                    <button
-                      onClick={(e) => {
-                        commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
-                        backToEditor(e.currentTarget)
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                <code className="prop">
-                  <LeanRichText text={[...g, sel.id].join(' → ')} labelMap={labelMap} readable={readable} onJump={jumpTo} />
-                </code>
-                {unformal.length === 0 ? (
+                <div className="premise-pills">
+                  {g.map((f) => (
+                    <span key={f} className={`premise-pill${!formalOf(f) ? ' unformal' : ''}`} title={`${label(f)} (${f})`}>
+                      <button className="pill-label" onClick={() => jumpTo(f)}>
+                        {label(f)}
+                      </button>
+                      <button
+                        className="pill-x"
+                        title={T.editor.basisRemove}
+                        onClick={(e) => {
+                          commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
+                          backToEditor(e.currentTarget)
+                        }}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    className="premise-pill add"
+                    title={T.panel.addToGroup}
+                    onClick={() => onAddPremise(sel.id, gi)}
+                  >
+                    +
+                  </button>
+                </div>
+                {isFormalProp && (unformal.length === 0 || proofText.trim()) ? (
                   <>
                     <LeanCodeEditor
                       value={proofText}
@@ -346,7 +375,9 @@ export function SentencePanel(props: {
                       labelMap={labelMap}
                       readable={readable}
                       premises={g}
+                      formalPropIds={formalPropIds}
                       isProof
+                      autoFocusOffset={autoFocusOffset}
                       checkSeq={checkSeq}
                       queryInfo={
                         queryLeanInfo
@@ -355,16 +386,19 @@ export function SentencePanel(props: {
                           : undefined
                       }
                       onJump={jumpTo}
-                      onChange={(next) =>
-                        change(
-                          (s) => {
-                            if (next) s.proofs[key] = next
-                            else delete s.proofs[key]
-                          },
-                          { render: false },
-                        )
-                      }
+                      onChange={(next) => {
+                        let added = false
+                        pullTexts(editor)
+                        const updated = update(store.outline, sel.id, (s) => {
+                          const r = applyGroupProofEdit(s, gi, next, store.outline, store.definitions)
+                          added = r.added.length > 0
+                        })
+                        store.commit(updated, { hint: hintHere(editor), render: added })
+                      }}
                     />
+                    {unformal.length > 0 && (
+                      <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
+                    )}
                     {st.err && (
                       <div className="error">
                         <LeanRichText text={st.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
@@ -374,9 +408,6 @@ export function SentencePanel(props: {
                 ) : proofText.trim() || formalOf(sel.id) ? (
                   <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
                 ) : null}
-                <button className="panel-pick" onClick={() => onAddPremise(sel.id, gi)}>
-                  {T.panel.addToGroup}
-                </button>
               </div>
             )
           })}
@@ -394,17 +425,29 @@ export function SentencePanel(props: {
                   )}
                 </span>
               </div>
-              {sel.formal?.trim() ? (
+              {isFormalProp ? (
                 <>
-                  <code className="prop">
-                    <LeanRichText text={sel.id} labelMap={labelMap} readable={readable} onJump={jumpTo} />
-                  </code>
+                  <div className="premise-pills">
+                    <span className="premise-hint">{T.panel.emptyPremiseHint}</span>
+                    <button
+                      className="premise-pill add"
+                      title={T.panel.addPremise}
+                      onClick={() => {
+                        setShowEmptyFor(null)
+                        onAddPremise(sel.id, sel.froms.length)
+                      }}
+                    >
+                      +
+                    </button>
+                  </div>
                   <LeanCodeEditor
                     value={sel.proof ?? ''}
                     placeholder={T.panel.emptyProofPlaceholder}
                     labelMap={labelMap}
                     readable={readable}
+                    formalPropIds={formalPropIds}
                     isProof
+                    autoFocusOffset={showEmptyFor === sel.id && !hasEmptyProof ? 0 : null}
                     checkSeq={checkSeq}
                     queryInfo={
                       queryLeanInfo
@@ -413,7 +456,19 @@ export function SentencePanel(props: {
                         : undefined
                     }
                     onJump={jumpTo}
-                    onChange={(next) => change((s) => void (s.proof = next || null), { render: false })}
+                    onChange={(next, head) => {
+                      let promoted: number | null = null
+                      pullTexts(editor)
+                      const updated = update(store.outline, sel.id, (s) => {
+                        const r = applyEmptyProofEdit(s, next, store.outline, store.definitions)
+                        promoted = r.groupIndex
+                      })
+                      if (promoted !== null) {
+                        promotedFocusRef.current = { sentenceId: sel.id, groupIdx: promoted, offset: head }
+                        setShowEmptyFor(null)
+                      }
+                      store.commit(updated, { hint: hintHere(editor), render: promoted !== null })
+                    }}
                   />
                   {emptyStatus.err && (
                     <div className="error">
@@ -426,11 +481,72 @@ export function SentencePanel(props: {
               )}
             </div>
           )}
-          <button className="panel-pick" onClick={() => onAddPremise(sel.id, sel.froms.length)}>
-            {sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
-          </button>
-          {!showEmptyBox && !!sel.formal?.trim() && !isDef && (
-            <button onClick={() => setShowEmptyFor(sel.id)}>{T.panel.addEmptyProof}</button>
+          {showDraftBox && (
+            <div className="group">
+              <div className="group-head">
+                <span>{T.panel.newProof}</span>
+                <button onClick={() => setDraft(null)}>×</button>
+              </div>
+              <div className="premise-pills">
+                <span className="premise-hint">{T.panel.draftPremiseHint}</span>
+                <button
+                  className="premise-pill add"
+                  title={T.panel.addPremise}
+                  onClick={() => {
+                    setDraft(null)
+                    onAddPremise(sel.id, sel.froms.length)
+                  }}
+                >
+                  +
+                </button>
+              </div>
+              <LeanCodeEditor
+                value={draft.text}
+                placeholder={T.panel.groupProofPlaceholder}
+                labelMap={labelMap}
+                readable={readable}
+                formalPropIds={formalPropIds}
+                isProof
+                autoFocusOffset={0}
+                onJump={jumpTo}
+                onChange={(next, head) => {
+                  const hyps = extractHypPremises(next, store.outline, sel.id, store.definitions)
+                  if (!hyps.length) return setDraft({ id: sel.id, text: next })
+                  let groupIdx = 0
+                  pullTexts(editor)
+                  const updated = update(store.outline, sel.id, (s) => {
+                    const key = proofKey(hyps)
+                    const existing = s.froms.findIndex((g) => proofKey(g) === key)
+                    if (existing >= 0) groupIdx = existing
+                    else {
+                      groupIdx = s.froms.length
+                      s.froms.push(hyps)
+                    }
+                    s.proofs[key] = next
+                  })
+                  promotedFocusRef.current = { sentenceId: sel.id, groupIdx, offset: head }
+                  setDraft(null)
+                  store.commit(updated, { hint: hintHere(editor), render: true })
+                }}
+              />
+            </div>
+          )}
+          {isFormalProp ? (
+            canAddProof && (
+              <button
+                className="panel-pick"
+                onClick={() => {
+                  if (!showEmptyBox) setShowEmptyFor(sel.id)
+                  else setDraft({ id: sel.id, text: '' })
+                }}
+              >
+                {T.panel.addProof}
+              </button>
+            )
+          ) : (
+            <button className="panel-pick" onClick={() => onAddPremise(sel.id, sel.froms.length)}>
+              {sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
+            </button>
           )}
         </div>
       </div>

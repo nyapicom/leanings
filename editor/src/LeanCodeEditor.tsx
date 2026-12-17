@@ -227,6 +227,8 @@ const unicodeAutoExpand = EditorView.inputHandler.of((view, from, to, text) => {
 function makeCompletionSource(
   labelMapRef: { current: ReadonlyMap<string, string> },
   premisesRef: { current: readonly string[] },
+  formalPropIdsRef: { current: readonly string[] },
+  isProofRef: { current: boolean },
 ) {
   return (ctx: CompletionContext): CompletionResult | null => {
     // 1. Unicode 記法（`\forall` 等）
@@ -277,8 +279,26 @@ function makeCompletionSource(
         detail: hName,
         type: 'variable',
         apply: hName,
-        boost: 50 + Math.max(0, score ?? 0),
+        boost: 60 + Math.max(0, score ?? 0),
       })
+    }
+
+    // 証明欄では、他の形式化済み命題も `h_...`（選ぶと自動で前提に追加）として提示（ADR 0123）
+    if (isProofRef.current && !raw.startsWith('s_')) {
+      for (const pid of formalPropIdsRef.current) {
+        if (premSet.has(pid)) continue
+        const lbl = map.get(pid) ?? pid
+        const hName = hypNameFor(pid)
+        const score = query ? bestScore(query, lbl, hName, pid) : 0
+        if (query && score === null) continue
+        options.push({
+          label: `h:[${lbl}]`,
+          detail: `${hName} (${T.leanEditor.autoAddPremise})`,
+          type: 'variable',
+          apply: hName,
+          boost: 35 + Math.max(0, score ?? 0),
+        })
+      }
     }
 
     // 全文から `s_...` を検索
@@ -351,14 +371,18 @@ export interface LeanInfoResult {
 
 export function LeanCodeEditor(props: {
   value: string
-  onChange: (next: string) => void
+  onChange: (next: string, headOffset: number) => void
   placeholder?: string
   labelMap: ReadonlyMap<string, string>
   readable: boolean
   /** 組の証明のときは前提 ID 一覧を渡す（仮定補完に使う） */
   premises?: readonly string[]
+  /** 証明欄で自動前提追加の候補になる形式化済み命題 ID 一覧（ADR 0123） */
+  formalPropIds?: readonly string[]
   /** 証明欄なら true（高さを少し広げ、ゴール状態を表示） */
   isProof?: boolean
+  /** マウント時に自動フォーカスして置くカーソル位置（昇格時や新規追加時のフォーカス維持） */
+  autoFocusOffset?: number | null
   /** Lean のチェック完了のたびに増える連番（ゴールを再取得する） */
   checkSeq?: number
   /** カーソル位置のゴール・ホバー情報を問い合わせる */
@@ -366,7 +390,20 @@ export function LeanCodeEditor(props: {
   /** チップをクリック・⌘クリックして対応する文へ移動 */
   onJump?: (id: string) => void
 }) {
-  const { value, onChange, placeholder, labelMap, readable, premises = [], isProof, checkSeq, queryInfo, onJump } = props
+  const {
+    value,
+    onChange,
+    placeholder,
+    labelMap,
+    readable,
+    premises = [],
+    formalPropIds = [],
+    isProof = false,
+    autoFocusOffset,
+    checkSeq,
+    queryInfo,
+    onJump,
+  } = props
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const onChangeRef = useRef(onChange)
@@ -375,6 +412,10 @@ export function LeanCodeEditor(props: {
   labelMapRef.current = labelMap
   const premisesRef = useRef(premises)
   premisesRef.current = premises
+  const formalPropIdsRef = useRef(formalPropIds)
+  formalPropIdsRef.current = formalPropIds
+  const isProofRef = useRef(isProof)
+  isProofRef.current = isProof
   const onJumpRef = useRef(onJump)
   onJumpRef.current = onJump
   const queryInfoRef = useRef(queryInfo)
@@ -416,13 +457,13 @@ export function LeanCodeEditor(props: {
           placeholderComp.current.of(placeholder ? cmPlaceholder(placeholder) : []),
           unicodeAutoExpand,
           autocompletion({
-            override: [makeCompletionSource(labelMapRef, premisesRef)],
+            override: [makeCompletionSource(labelMapRef, premisesRef, formalPropIdsRef, isProofRef)],
             activateOnTyping: true,
             maxRenderedOptions: 20,
           }),
           createChipExtension({ labelMap, readable, onJump: (id) => onJumpRef.current?.(id) }),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged) onChangeRef.current(u.state.doc.toString())
+            if (u.docChanged) onChangeRef.current(u.state.doc.toString(), u.state.selection.main.head)
             if (u.focusChanged) {
               setFocused(u.view.hasFocus)
               if (u.view.hasFocus) {
@@ -440,6 +481,11 @@ export function LeanCodeEditor(props: {
       }),
     })
     viewRef.current = view
+    if (autoFocusOffset !== undefined && autoFocusOffset !== null) {
+      const pos = Math.max(0, Math.min(autoFocusOffset, view.state.doc.length))
+      view.dispatch({ selection: { anchor: pos } })
+      view.focus()
+    }
     return () => {
       clearTimeout(queryTimerRef.current)
       view.destroy()

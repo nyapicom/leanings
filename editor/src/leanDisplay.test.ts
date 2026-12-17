@@ -1,9 +1,12 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  applyEmptyProofEdit,
+  applyGroupProofEdit,
   buildLabelMap,
   chipDisplayText,
   exactUnicode,
+  extractHypPremises,
   hypNameFor,
   mapLocalToFilePos,
   matchUnicodePrefix,
@@ -117,5 +120,43 @@ describe('leanDisplay', () => {
     const p3 = mapLocalToFilePos(src, proofEx, 1, 6)
     assert.deepEqual(p3, { line: 6, character: 8 })
     assert.equal(src.split('\n')[p3!.line][p3!.character], 'h')
+  })
+
+  it('extractHypPremises・applyGroupProofEdit・applyEmptyProofEdit が h_ID 参照から前提を自動追加・昇格する（ADR 0123）', () => {
+    const a = emptySentence('s_111111', '前提A')
+    a.formal = 'Prop'
+    const b = emptySentence('s_222222', '前提B')
+    b.formal = '1 = 1'
+    const def = emptySentence('s_333333', '定義D')
+    def.formal = '∷ Type'
+    const unformal = emptySentence('s_444444', '未形式化')
+    const c = emptySentence('s_999999', '結論C')
+    c.formal = '1 = 1'
+    c.froms = [['s_111111']]
+    const o: Outline = { header: 'import Leanings', sentences: [a, b, def, unformal, c], rawAfter: {} }
+    const defs = new Set(['s_333333'])
+
+    // 定義・未形式化・自分自身・文字列内は抽出しない
+    assert.deepEqual(
+      extractHypPremises('fun h_111111 h_222222 h_333333 h_444444 h_999999 => "h_222222"', o, 's_999999', defs),
+      ['s_111111', 's_222222'],
+    )
+
+    // 既存の組に h_222222 を書くと s_222222 が自動追加され、proofs のキーも移る
+    const target: typeof c = structuredClone(c)
+    const r1 = applyGroupProofEdit(target, 0, 'fun h_111111 h_222222 => h_222222', o, defs)
+    assert.deepEqual(r1.added, ['s_222222'])
+    assert.deepEqual(target.froms[0], ['s_111111', 's_222222'])
+    assert.equal(target.proofs['s_111111'], undefined)
+    assert.equal(target.proofs['s_111111 s_222222'], 'fun h_111111 h_222222 => h_222222')
+
+    // 前提 0 個の証明欄に h_222222 を書くと新しい組へ自動昇格する
+    const target2: typeof c = structuredClone(c)
+    target2.froms = []
+    const r2 = applyEmptyProofEdit(target2, 'fun h_222222 => h_222222', o, defs)
+    assert.equal(r2.groupIndex, 0)
+    assert.equal(target2.proof, null)
+    assert.deepEqual(target2.froms, [['s_222222']])
+    assert.equal(target2.proofs['s_222222'], 'fun h_222222 => h_222222')
   })
 })

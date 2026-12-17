@@ -1,6 +1,5 @@
 // Lean の式・証明・エラー・ゴールを自然言語の文で読みやすく表示し、Unicode 入力・位置対応を支える純粋ロジック（ADR 0122）。
-import type { ExtraJson, Outline } from './model.ts'
-import { parsePieces } from './model.ts'
+import { parsePieces, proofKey, type ExtraJson, type Outline, type Sentence } from './model.ts'
 
 export interface ResolvedRef {
   raw: string
@@ -275,4 +274,114 @@ export function mapLocalToFilePos(
   const lineText = lines[targetLine]
   const addedIndent = lineText.startsWith('  ') ? 2 : 0
   return { line: targetLine, character: Math.min(lineText.length, addedIndent + localChar) }
+}
+
+/**
+ * 証明テキスト内に現れる仮定 `h_...` から、形式化済みの命題文 ID（自分自身・定義を除く）を出現順に取り出す（ADR 0123）。
+ * 文字列リテラル内やドット直後は無視する。
+ */
+export function extractHypPremises(
+  proofText: string,
+  o: Outline,
+  selfId: string,
+  definitions: ReadonlySet<string>,
+): string[] {
+  if (!proofText) return []
+  const eligible = new Set(
+    o.sentences
+      .filter((s) => s.id !== selfId && !!s.formal?.trim() && !definitions.has(s.id))
+      .map((s) => s.id),
+  )
+  if (!eligible.size) return []
+  const found: string[] = []
+  let i = 0
+  let inString = false
+  while (i < proofText.length) {
+    const ch = proofText[i]
+    if (inString) {
+      if (ch === '\\') i += 2
+      else {
+        if (ch === '"') inString = false
+        i++
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      i++
+      continue
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = i
+      i++
+      while (i < proofText.length && /[A-Za-z0-9_']/.test(proofText[i])) i++
+      const before = start > 0 ? proofText[start - 1] : ''
+      if (before !== '.') {
+        const raw = proofText.slice(start, i)
+        if (raw.startsWith('h_') && raw.length > 2) {
+          const rest = raw.slice(2)
+          const hit = eligible.has(rest) ? rest : eligible.has('s_' + rest) ? 's_' + rest : null
+          if (hit && !found.includes(hit)) found.push(hit)
+        }
+      }
+      continue
+    }
+    i++
+  }
+  return found
+}
+
+/**
+ * 組 gi の証明テキストを更新し、新たに参照された仮定 `h_...` があればその文を同じ組の前提へ自動追加する（ADR 0123）。
+ * 戻り値 `added` は自動追加された前提 ID 一覧（空なら構造変化なし）。
+ */
+export function applyGroupProofEdit(
+  s: Sentence,
+  gi: number,
+  nextText: string,
+  o: Outline,
+  definitions: ReadonlySet<string>,
+): { added: string[] } {
+  const g = s.froms[gi]
+  if (!g) return { added: [] }
+  const oldKey = proofKey(g)
+  const added = extractHypPremises(nextText, o, s.id, definitions).filter((id) => !g.includes(id))
+  if (added.length > 0) {
+    const nextGroup = [...g, ...added]
+    s.froms[gi] = nextGroup
+    delete s.proofs[oldKey]
+    const nextKey = proofKey(nextGroup)
+    if (nextText) s.proofs[nextKey] = nextText
+    else delete s.proofs[nextKey]
+  } else {
+    if (nextText) s.proofs[oldKey] = nextText
+    else delete s.proofs[oldKey]
+  }
+  return { added }
+}
+
+/**
+ * 前提 0 個の証明テキスト内に仮定 `h_...` が現れたら、新しい前提の組へ昇格させる（ADR 0123）。
+ * 同じ前提の組が既にあればそこへ移す。戻り値 `groupIndex` は昇格先の組番号（昇格しなければ null）。
+ */
+export function applyEmptyProofEdit(
+  s: Sentence,
+  nextText: string,
+  o: Outline,
+  definitions: ReadonlySet<string>,
+): { groupIndex: number | null } {
+  const hyps = extractHypPremises(nextText, o, s.id, definitions)
+  if (!hyps.length) {
+    s.proof = nextText || null
+    return { groupIndex: null }
+  }
+  const key = proofKey(hyps)
+  let gi = s.froms.findIndex((g) => proofKey(g) === key)
+  if (gi < 0) {
+    gi = s.froms.length
+    s.froms.push(hyps)
+  }
+  s.proof = null
+  s.proofs[key] = nextText
+  return { groupIndex: gi }
 }

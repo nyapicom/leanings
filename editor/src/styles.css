@@ -1801,3 +1801,72 @@ header .status.loading::before {
   color: var(--fg-secondary);
 }
 .lean-infoview-goal:first-of-type { border-top: none; padding-top: 0; }
+
+/* 証明カード内のコンパクトな前提チップ行（ADR 0123） */
+.premise-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.premise-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  background: color-mix(in srgb, var(--follows) 9%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--follows) 28%, var(--line));
+  border-radius: 999px;
+  padding: 1px 4px 1px 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+.premise-pill.unformal {
+  border-style: dashed;
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+.premise-pill .pill-label {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 210px;
+}
+.premise-pill .pill-label:hover { text-decoration: underline; }
+.premise-pill .pill-x {
+  border: none;
+  background: transparent;
+  padding: 0 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.premise-pill .pill-x:hover { color: var(--error); background: var(--surface-hover); }
+.premise-pill.add {
+  padding: 1px 7px;
+  background: var(--bg);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  cursor: pointer;
+  font-weight: 500;
+}
+.premise-pill.add:hover {
+  color: var(--follows);
+  border-color: var(--follows);
+  background: var(--surface-elevated);
+}
+.premise-hint {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 2px;
+}

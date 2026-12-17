@@ -340,6 +340,10 @@ export const ja = {
     emptyProofPlaceholder: '前提なしの証明（Lean の項）。例：\nby decide',
     emptyUnproved: '未証明',
     addEmptyProof: '前提なしで証明（定理）を追加',
+    addProof: '+ 証明を追加',
+    newProof: '新しい証明',
+    emptyPremiseHint: '前提なし（@ や h_… で前提を自動追加）',
+    draftPremiseHint: '@ や h_… で前提を参照するか + で追加',
     group: (n: number) => `組 ${n}`,
     groupProvedConditional: '証明済み（条件付き）',
     groupProved: '証明済み',
@@ -494,6 +498,7 @@ export const ja = {
     chipJumpTitle: (full: string, raw: string) => `${full}（${raw}）— クリックで文へ移動`,
     goals: 'ゴール状態',
     noGoals: '✓ ゴールなし（証明完了）',
+    autoAddPremise: '+前提',
   },
   commands: {
     badOutput: (x: string) => `output は report・edits・place・html のどれか（${x}）`,

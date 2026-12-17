@@ -342,6 +342,10 @@ export const en: typeof ja = {
     emptyProofPlaceholder: 'Proof without premises (a Lean term). e.g.\nby decide',
     emptyUnproved: 'Unproved',
     addEmptyProof: 'Add proof without premises (theorem)',
+    addProof: '+ Add proof',
+    newProof: 'New proof',
+    emptyPremiseHint: 'No premises (type @ or h_… to add automatically)',
+    draftPremiseHint: 'Reference a premise with @ / h_… or click +',
     group: (n: number) => `Group ${n}`,
     groupProvedConditional: 'Proved (conditional)',
     groupProved: 'Proved',
@@ -495,6 +499,7 @@ export const en: typeof ja = {
     chipJumpTitle: (full: string, raw: string) => `${full} (${raw}) — click to jump`,
     goals: 'Goal state',
     noGoals: '✓ No goals (proof complete)',
+    autoAddPremise: '+premise',
   },
   commands: {
     badOutput: (x: string) => `output must be report, edits, place or html (${x})`,
