@@ -117,23 +117,23 @@ export function Result(props: {
       >
         <div className="report-head">
           <strong>{r.title}</strong>
-          <span style={{ display: 'flex', gap: 16 }}>
+          <span className="report-head-actions">
             {hasEdits && !r.applied && (
-              <button className="link" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
+              <button className="btn-primary" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
                 {T.result.apply(chosen.length)}
               </button>
             )}
             {r.view && !r.view.attached && (
-              <button className="link" autoFocus onClick={props.onAttach}>
+              <button className="btn-primary" autoFocus onClick={props.onAttach}>
                 {props.hasView(r.view.id) ? T.result.attachReplace : T.result.attach}
               </button>
             )}
             {r.busy && (
-              <button className="link" onClick={props.onCancel} title={T.result.discardTitle}>
+              <button className="btn-ghost" onClick={props.onCancel} title={T.result.discardTitle}>
                 {T.result.discard}
               </button>
             )}
-            <button className="link" onClick={props.onClose} title={r.busy ? T.result.hideTitle : undefined}>
+            <button className="btn-ghost" onClick={props.onClose} title={r.busy ? T.result.hideTitle : undefined}>
               {r.busy ? T.result.hide : T.common.close}
             </button>
           </span>

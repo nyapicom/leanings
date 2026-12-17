@@ -1441,7 +1441,8 @@ export default function App() {
       )}
       <header>
         <button className="ws" onClick={chooseWorkspace} title={T.app.workspaceTitle(workspace)}>
-          {baseName(workspace) || T.app.workspace} ▾
+          {baseName(workspace) || T.app.workspace}
+          <span className="chevron" aria-hidden>▾</span>
         </button>
         <span className="spacer" />
         {jobs.map((j) => (
@@ -1514,10 +1515,10 @@ export default function App() {
               <p>{needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
               <div className="settings-actions">
                 {needLean ? (
-                  <button onClick={() => void installLean()}>{T.app.installLean}</button>
+                  <button className="btn-primary" onClick={() => void installLean()}>{T.app.installLean}</button>
                 ) : (
                   <>
-                    <button onClick={() => void newWorkspace()}>{T.cmd.newWorkspace}</button>
+                    <button className="btn-primary" onClick={() => void newWorkspace()}>{T.cmd.newWorkspace}</button>
                     <button onClick={() => void chooseWorkspace()}>{T.cmd.openWorkspace}</button>
                   </>
                 )}

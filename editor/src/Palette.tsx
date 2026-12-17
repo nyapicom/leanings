@@ -84,21 +84,27 @@ export function Palette(props: {
   return (
     <div className="palette-backdrop" onMouseDown={props.onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
-        <input
-          ref={input}
-          value={query}
-          placeholder={isPick ? props.pick?.placeholder : isCmd ? T.palette.findCommand : T.palette.findDoc}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return
-            if (e.key === 'ArrowDown') setIndex((i) => Math.min(i + 1, items.length - 1))
-            else if (e.key === 'ArrowUp') setIndex((i) => Math.max(i - 1, 0))
-            else if (e.key === 'Enter') pick(items[index])
-            else if (e.key === 'Escape') props.onClose()
-            else return
-            e.preventDefault()
-          }}
-        />
+        <div className="palette-input-wrap">
+          <svg className="search-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="M10.5 10.5L14 14" />
+          </svg>
+          <input
+            ref={input}
+            value={query}
+            placeholder={isPick ? props.pick?.placeholder : isCmd ? T.palette.findCommand : T.palette.findDoc}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return
+              if (e.key === 'ArrowDown') setIndex((i) => Math.min(i + 1, items.length - 1))
+              else if (e.key === 'ArrowUp') setIndex((i) => Math.max(i - 1, 0))
+              else if (e.key === 'Enter') pick(items[index])
+              else if (e.key === 'Escape') props.onClose()
+              else return
+              e.preventDefault()
+            }}
+          />
+        </div>
         <div className="palette-list" ref={list}>
           {items.length === 0 && <div className="palette-item muted">{isPick ? T.palette.noMatch : isCmd ? T.palette.noCommand : T.palette.noDoc}</div>}
           {items.map((it, i) => (

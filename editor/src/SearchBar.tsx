@@ -88,6 +88,10 @@ export function useSearch(editor: Editor | null, backToEditor: () => void) {
 
   const bar = search && (
     <div className="search-bar">
+      <svg className="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+        <circle cx="7" cy="7" r="4.5" />
+        <path d="M10.5 10.5L14 14" />
+      </svg>
       <input
         ref={input}
         autoFocus

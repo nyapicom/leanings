@@ -52,7 +52,7 @@ export function Settings(props: {
       >
         <div className="report-head">
           <strong>{T.settings.title}</strong>
-          <button className="link" onClick={props.onClose}>
+          <button className="btn-ghost" onClick={props.onClose}>
             {T.common.close}
           </button>
         </div>

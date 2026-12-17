@@ -123,6 +123,7 @@ export function SentencePanel(props: {
               <div className="stale-actions">
                 {onFixFormal && (
                   <button
+                    className="btn-primary"
                     onClick={(e) => {
                       onFixFormal()
                       backToEditor(e.target)
