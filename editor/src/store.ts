@@ -375,6 +375,24 @@ class DocStore {
   }
 
   /**
+   * 外部エディタ等による変更を取り込む（ADR 0125）。
+   * ズーム先・折りたたみ・カーソル文は可能な限り維持し、取り消し履歴はリセットする。
+   */
+  reloadExternal(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set()) {
+    const at = this.locator?.()
+    this.outline = o
+    this.refs = refs
+    this.definitions = definitions
+    this.clip = null
+    this.history = []
+    this.future = []
+    this.relayout()
+    const keepHint = at && o.sentences.some((s) => s.id === at.id) ? { id: at.id, offset: at.offset } : undefined
+    this.renderer?.(keepHint)
+    this.notify()
+  }
+
+  /**
    * 文書を変える。typing なら続けて打った変更を1つの取り消し単位にまとめる。
    * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）
    */

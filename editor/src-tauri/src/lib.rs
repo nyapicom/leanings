@@ -18,6 +18,7 @@ mod library;
 mod lsp;
 mod mathlib;
 mod views;
+mod watcher;
 mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -26,6 +27,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(lsp::AppState::default())
+        .manage(watcher::WatcherState::default())
         .register_uri_scheme_protocol("leanings-view", |_ctx, req| views::handle_protocol(req.uri().path()))
         .setup(|app| {
             // アプリのメニューに「設定…」（⌘,）を足す（ADR 0025）。押されたら画面に知らせる
@@ -45,6 +47,7 @@ pub fn run() {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 backup::on_close();
                 ai::shutdown();
+                win.state::<watcher::WatcherState>().shutdown();
                 win.state::<lsp::AppState>().shutdown();
             }
         })
@@ -92,6 +95,7 @@ pub fn run() {
             backup::list_backups,
             backup::restore_backup,
             backup::git_autocommit,
+            watcher::watch_workspace,
             i18n::set_lang
         ])
         .run(tauri::generate_context!())

@@ -15,6 +15,7 @@ import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
 import type { PaletteItem } from '../Palette.tsx'
 import { definitionsOf, errorsOf, provedGroups, refsOf, usedOf } from '../leanResult.ts'
 import { markChecked, parseBaselines, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
+import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
 import { recall, remember } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
 import { dropUnshown, hintHere, provedKey, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
@@ -47,14 +48,21 @@ interface FixResult {
   app_version: number
 }
 
+export interface ExternalPending {
+  docChanged: string[]
+  auxChanged: string[]
+  reason: 'conflict' | 'ai'
+}
+
 export interface UseWorkspaceDeps {
   editor: Editor | null
   setStatus: (s: string) => void
   onTick: () => void
   showPick: (placeholder: string, items: PaletteItem[]) => void
+  aiBusyRef?: { current: boolean }
 }
 
-export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspaceDeps) {
+export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }: UseWorkspaceDeps) {
   const lean = useRef(new LeanClient())
   const [workspace, setWorkspace] = useState('')
   const workspaceRef = useRef('')
@@ -101,6 +109,23 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
   const [needLean, setNeedLean] = useState(false)
   /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる） */
   const [loading, setLoading] = useState(false)
+  const loadingRef = useRef(false)
+  const setLoadingBoth = useCallback((v: boolean) => {
+    loadingRef.current = v
+    setLoading(v)
+  }, [])
+  /** 外部ファイル変更監視と競合状態（ADR 0125） */
+  const [externalPending, setExternalPending] = useState<ExternalPending | null>(null)
+  const externalPendingRef = useRef<ExternalPending | null>(null)
+  const setExternalBoth = useCallback((next: ExternalPending | null) => {
+    externalPendingRef.current = next
+    setExternalPending(next)
+  }, [])
+  const syncingRef = useRef(false)
+  const cleanOutlineRef = useRef<Outline>(store.outline)
+  const checkingExternalRef = useRef(false)
+  const checkQueuedRef = useRef<string[] | null>(null)
+  const checkExternalRef = useRef<(paths?: string[]) => Promise<void>>(async () => {})
 
   // 探して選んだ文の記録はワークスペースごと（ADR 0079）
   useEffect(() => setPickWorkspace(workspace), [workspace])
@@ -192,6 +217,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
    */
   const sync = useCallback(async () => {
     if (!workspaceRef.current) return
+    // 外部変更と競合中は、書き手が選ぶまでローカル内容で上書きしない（ADR 0125）
+    if (externalPendingRef.current?.reason === 'conflict') return
     store.settleHomes()
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
@@ -209,10 +236,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     if (o.files?.length)
       for (const p of lastTexts.current.keys())
         if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
-    if (!changed.size) return
+    if (!changed.size) {
+      cleanOutlineRef.current = store.outline
+      return
+    }
     const reopen = new Set<string>()
     for (const c of changed.keys()) for (const d of dependentsOf(imports, [c])) reopen.add(d)
     const t0 = performance.now()
+    syncingRef.current = true
     setStatus(T.app.checking)
     try {
       for (const [p, text] of changed) {
@@ -222,8 +253,16 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
       await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
       const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
       for (const p of order) await check(p, lastTexts.current.get(p) ?? '', true)
+      cleanOutlineRef.current = store.outline
     } catch (e) {
       return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+    } finally {
+      syncingRef.current = false
+      if (checkQueuedRef.current) {
+        const queued = checkQueuedRef.current
+        checkQueuedRef.current = null
+        void checkExternalRef.current(queued)
+      }
     }
     applyAll()
     setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
@@ -287,8 +326,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
       setCycles([])
       baselinesRef.current = {}
       pushStale({})
+      setExternalBoth(null)
+      checkQueuedRef.current = null
       setNeedLean(false)
-      setLoading(true)
+      setLoadingBoth(true)
       setStatus(T.app.loadingWorkspace)
       const t0 = performance.now()
       let upgradeNote = ''
@@ -319,8 +360,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
         if (!list.length) {
           const first: string = await invoke('new_doc_path', { dir })
           store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
+          cleanOutlineRef.current = store.outline
           baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
           refreshStale(store.outline, dir)
+          void invoke('watch_workspace', { dir }).catch(() => {})
           return setStatus(upgradeNote || T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
@@ -341,18 +384,196 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
         if (workspaceRef.current !== dir) return
         const merged = mergeDocs(loaded.map((l) => l.doc))
         store.load(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged))
+        cleanOutlineRef.current = store.outline
         baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
         refreshStale(store.outline, dir)
         applyAll()
+        void invoke('watch_workspace', { dir }).catch(() => {})
         setStatus(upgradeNote || `✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
       } finally {
-        if (workspaceRef.current === dir) setLoading(false)
+        if (workspaceRef.current === dir) setLoadingBoth(false)
       }
     },
-    [applyAll, pushStale, refreshStale, setStatus, sync],
+    [applyAll, pushStale, refreshStale, setExternalBoth, setLoadingBoth, setStatus, sync],
   )
+
+  /** 外部で変更されたファイルをディスクから読み込み、表示状態を保ったまま反映する（ADR 0125） */
+  const reloadFromDisk = useCallback(
+    async (dir: string, docChanged: string[], auxChanged: string[]) => {
+      if (!dir || workspaceRef.current !== dir) return
+      clearTimeout(timer.current)
+      setStatus(T.app.checking)
+      try {
+        // 補助 .lean ファイルだけの変更なら、文書の中身は触らず LSP で確かめ直すだけ
+        if (!docChanged.length && auxChanged.length) {
+          const opened = [...lastTexts.current.entries()].filter(([, text]) => text.length > 0)
+          await mapLimit(opened, LOAD_CONCURRENCY, async ([p, text]) => {
+            await check(p, text, true)
+          })
+          if (workspaceRef.current !== dir) return
+          applyAll()
+          setStatus(T.external.auxRechecked)
+          return
+        }
+        const list: string[] = await invoke('list_docs', { dir })
+        if (workspaceRef.current !== dir) return
+        const diskSet = new Set(list)
+        // 消えたファイルの後始末
+        for (const oldPath of [...lastTexts.current.keys()]) {
+          if (!diskSet.has(oldPath)) {
+            lastTexts.current.delete(oldPath)
+            fileDocs.current.delete(oldPath)
+            fileDiags.current.delete(oldPath)
+            latest.current.delete(oldPath)
+          }
+        }
+        if (!list.length) {
+          const first: string = await invoke('new_doc_path', { dir })
+          store.reloadExternal({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
+          cleanOutlineRef.current = store.outline
+          refreshStale(store.outline, dir)
+          applyAll()
+          setStatus(T.external.reloaded(docChanged.length))
+          return
+        }
+        const sources = await mapLimit(list, LOAD_CONCURRENCY, async (p) => ({
+          path: p,
+          source: await invoke<string>('read_file', { path: p }),
+        }))
+        if (workspaceRef.current !== dir) return
+        const changedSet = new Set(docChanged)
+        const needRecheckAll = auxChanged.length > 0 || sources.some((s) => !fileDocs.current.has(s.path))
+        const changedStems = [...changedSet].map((p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.lean$/, ''))
+        await lean.current.start(list[0])
+        const loaded = await mapLimit(sources, LOAD_CONCURRENCY, async ({ path: p, source }) => {
+          const prev = lastTexts.current.get(p)
+          const direct = prev !== source || changedSet.has(p) || !fileDocs.current.has(p)
+          const maybeDep = !direct && changedStems.some((st) => st && source.includes(st))
+          lastTexts.current.set(p, source)
+          if (direct || maybeDep || needRecheckAll) {
+            const v = ++version.current
+            latest.current.set(p, v)
+            if (lean.current.isOpen(p)) lean.current.reopen(p, source, v)
+            else lean.current.open(p, source, v)
+            await lean.current.waitDone(p, v)
+            const doc = await lean.current.getDoc(p)
+            fileDocs.current.set(p, doc)
+            return { path: p, source, doc }
+          }
+          return { path: p, source, doc: fileDocs.current.get(p)! }
+        })
+        if (workspaceRef.current !== dir) return
+        const merged = mergeDocs(loaded.map((l) => l.doc))
+        store.reloadExternal(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged))
+        cleanOutlineRef.current = store.outline
+        refreshStale(store.outline, dir)
+        applyAll()
+        setStatus(T.external.reloaded(docChanged.length || auxChanged.length))
+      } catch (e) {
+        setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+      }
+    },
+    [applyAll, check, refreshStale, setStatus],
+  )
+
+  /** ワークスペースの外部変更を確かめ、安全なら自動リロード・編集中ならバナーで通知する（ADR 0125） */
+  const checkExternalChanges = useCallback(
+    async (notifiedPaths: string[] = []) => {
+      const dir = workspaceRef.current
+      if (!dir || loadingRef.current) return
+      if (syncingRef.current || checkingExternalRef.current) {
+        checkQueuedRef.current = [...new Set([...(checkQueuedRef.current ?? []), ...notifiedPaths])]
+        return
+      }
+      checkingExternalRef.current = true
+      try {
+        const list: string[] = await invoke('list_docs', { dir })
+        if (workspaceRef.current !== dir) return
+        const entries = await mapLimit(list, LOAD_CONCURRENCY, async (p) => [p, await invoke<string>('read_file', { path: p })] as const)
+        if (workspaceRef.current !== dir) return
+        const diskDocs = new Map<string, string>(entries)
+        const { docChanged, auxChanged } = classifyExternalChanges(lastTexts.current, diskDocs, notifiedPaths)
+        if (!docChanged.length && !auxChanged.length) {
+          if (externalPendingRef.current) setExternalBoth(null)
+          return
+        }
+        const hasActiveAi = !!aiBusyRef?.current
+        if (!docChanged.length && auxChanged.length) {
+          if (!hasActiveAi && !loadingRef.current) await reloadFromDisk(dir, [], auxChanged)
+          return
+        }
+        const isComposing = !!editor?.view?.composing
+        const hasUnsavedLocal = cleanOutlineRef.current !== store.outline
+        if (canAutoReloadExternal({ loading: loadingRef.current, syncing: syncingRef.current, hasUnsavedLocal, hasActiveAi, isComposing })) {
+          setExternalBoth(null)
+          await reloadFromDisk(dir, docChanged, auxChanged)
+        } else {
+          clearTimeout(timer.current)
+          setExternalBoth({
+            docChanged,
+            auxChanged,
+            reason: hasActiveAi && !hasUnsavedLocal ? 'ai' : 'conflict',
+          })
+        }
+      } catch {
+        // 読み取り途中の一時エラーは次回のチェックで拾う
+      } finally {
+        checkingExternalRef.current = false
+        if (checkQueuedRef.current) {
+          const queued = checkQueuedRef.current
+          checkQueuedRef.current = null
+          void checkExternalRef.current(queued)
+        }
+      }
+    },
+    [aiBusyRef, editor, reloadFromDisk, setExternalBoth],
+  )
+  checkExternalRef.current = checkExternalChanges
+
+  // バックグラウンド監視イベントとウィンドウ復帰で外部変更を検知（ADR 0125）
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let gone = false
+    listen<{ dir: string; paths: string[] }>('workspace-files-changed', (e) => {
+      if (e.payload.dir === workspaceRef.current) void checkExternalRef.current(e.payload.paths)
+    }).then(
+      (f) => (gone ? f() : (off = f)),
+      () => {},
+    )
+    const onFocus = () => {
+      if (workspaceRef.current) void checkExternalRef.current([])
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      gone = true
+      off?.()
+      window.removeEventListener('focus', onFocus)
+      void invoke('watch_workspace', { dir: null }).catch(() => {})
+    }
+  }, [])
+
+  /** バナーから外部の変更を明示的に読み込む */
+  const applyExternalReload = useCallback(async () => {
+    const dir = workspaceRef.current
+    const pending = externalPendingRef.current
+    if (!dir) return
+    if (cleanOutlineRef.current !== store.outline) {
+      const ok = await ask(T.external.reloadConfirm, { title: T.external.reloadNow })
+      if (!ok) return
+    }
+    setExternalBoth(null)
+    await reloadFromDisk(dir, pending?.docChanged ?? ['*'], pending?.auxChanged ?? [])
+  }, [reloadFromDisk, setExternalBoth])
+
+  /** バナーから今のローカル編集を優先して上書き保存する */
+  const keepLocalOverExternal = useCallback(async () => {
+    setExternalBoth(null)
+    await sync()
+  }, [setExternalBoth, sync])
+
+  const dismissExternal = useCallback(() => setExternalBoth(null), [setExternalBoth])
 
   // 起動：前に開いていたワークスペースと文書（なければ既定の文書のフォルダ）を開く（1回だけ）
   const started = useRef(false)
@@ -471,13 +692,13 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
   const installLean = async () => {
     if (!(await ask(T.app.installLeanAsk, { title: T.app.installLean }))) return
     setStatus(T.app.installingLean)
-    setLoading(true)
+    setLoadingBoth(true)
     try {
       await invoke('install_elan')
     } catch (e) {
       return setStatus(T.common.error(String(e)))
     } finally {
-      setLoading(false)
+      setLoadingBoth(false)
     }
     if (workspace) await openWorkspace(workspace)
   }
@@ -524,7 +745,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     clearTimeout(timer.current)
     await sync()
     setStatus(on ? T.app.fetchingMathlib : T.app.checking)
-    setLoading(true)
+    setLoadingBoth(true)
     const start: MathlibProgress = { phase: 'start', done: 0, total: 0, detail: '' }
     if (on) setMathlibProgress(start)
     const off = on
@@ -536,7 +757,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     try {
       await invoke('set_mathlib', { dir: workspace, on })
     } catch (e) {
-      setLoading(false)
+      setLoadingBoth(false)
       return setStatus(T.common.error(String(e)))
     } finally {
       off?.()
@@ -635,5 +856,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     confirmFormal,
     fixCycle,
     queryLeanInfo,
+    externalPending,
+    checkExternalChanges,
+    applyExternalReload,
+    keepLocalOverExternal,
+    dismissExternal,
   }
 }

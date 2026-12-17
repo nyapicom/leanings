@@ -378,7 +378,10 @@ button.place { text-align: left; cursor: pointer; font: inherit; color: inherit;
 
 /* メインレイアウト */
 main { flex: 1; display: flex; min-height: 0; }
+.panes { flex: 1; display: flex; min-width: 0; min-height: 0; }
 .editor-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.panes.split .editor-wrap { padding: 20px 28px 100px; }
+.panes.split .crumbs { padding: 12px 28px 0; }
 
 /* ズームしている場所（ADR 0038）：本文の最大幅に合わせて中央配置 */
 .crumbs {
@@ -1870,3 +1873,156 @@ header .status.loading::before {
   color: var(--muted);
   margin-right: 2px;
 }
+
+/* 2 ペイン分割（参照ペイン。ADR 0124） */
+body.resizing-split {
+  cursor: col-resize;
+  user-select: none;
+}
+.split-resizer {
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  background: transparent;
+  border-left: 1px solid var(--line);
+  transition: background var(--ease), border-color var(--ease);
+}
+.split-resizer:hover,
+body.resizing-split .split-resizer {
+  background: color-mix(in srgb, var(--follows) 18%, transparent);
+  border-left-color: var(--follows);
+}
+.ref-pane {
+  flex: 1 1 0;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--surface) 45%, var(--bg));
+}
+.ref-pane-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px 4px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.ref-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ref-badge {
+  display: inline-block;
+  margin-right: 7px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--follows);
+  background: color-mix(in srgb, var(--follows) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--follows) 26%, transparent);
+  border-radius: 999px;
+}
+.ref-crumbs button.link {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ref-crumbs button.link:hover { color: var(--fg); text-decoration: none; }
+.ref-crumbs .sep { margin: 0 5px; opacity: 0.55; }
+.ref-crumbs .here { color: var(--fg); font-weight: 500; }
+.ref-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.ref-head-btn {
+  padding: 2px 7px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-height: 24px;
+}
+.ref-pane-body {
+  flex: 1;
+  overflow: auto;
+  padding: 18px 24px 100px;
+}
+.ref-tree {
+  line-height: 1.7;
+  max-width: 760px;
+}
+.ref-pane-body.zoomed .ref-tree > ul > li { --row-mid: 1.1475em; }
+.ref-pane-body.zoomed .ref-tree > ul > li > p {
+  font-size: 1.25em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-bottom: 8px;
+}
+.ref-row {
+  position: relative;
+  padding: 1px 4px;
+}
+.ref-row:hover {
+  background: var(--surface-hover);
+}
+.ref-item.ref-main-selected > .ref-row {
+  background: var(--selected);
+  box-shadow: inset 2px 0 0 var(--follows);
+}
+.ref-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  opacity: 0;
+  pointer-events: none;
+  vertical-align: baseline;
+  transition: opacity var(--ease);
+}
+.ref-row:hover .ref-row-actions,
+.ref-row:focus-within .ref-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.ref-act {
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+}
+.ref-act:hover:not(:disabled) {
+  color: var(--follows);
+  border-color: var(--follows);
+  background: var(--surface-elevated);
+}
+.ref-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+}
+
+/* 外部ファイル変更通知バナー（ADR 0125） */
+.external-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: color-mix(in srgb, var(--derives) 10%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--derives) 35%, var(--line));
+  font-size: 12.5px;
+  color: var(--fg);
+}
+.external-banner .spacer { flex: 1; }
+.external-banner button { padding: 3px 10px; font-size: 12px; }

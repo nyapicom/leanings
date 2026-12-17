@@ -11,6 +11,16 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result } from './Result.tsx'
 import { SentencePanel } from './SentencePanel.tsx'
+import { ReferencePane } from './ReferencePane.tsx'
+import {
+  clampSplitRatio,
+  DEFAULT_SPLIT_RATIO,
+  emptyRefPane,
+  reconcileRefPane,
+  toggleSetKey,
+  zoomRefPane,
+  type RefPaneState,
+} from './splitPane.ts'
 import { LeanRichText } from './LeanCodeEditor.tsx'
 import { buildLabelMap } from './leanDisplay.ts'
 import { useSearch } from './SearchBar.tsx'
@@ -60,6 +70,21 @@ export default function App() {
       return n
     })
   }, [])
+  // 2 ペイン分割（参照ペイン。ADR 0124）
+  const [splitOpen, setSplitOpenState] = useState(() => recall('split') === 'open')
+  const setSplitOpen = useCallback((f: (open: boolean) => boolean) => {
+    setSplitOpenState((o) => {
+      const n = f(o)
+      remember('split', n ? 'open' : 'closed')
+      return n
+    })
+  }, [])
+  const [splitRatio, setSplitRatio] = useState(() => {
+    const raw = recall('splitRatio')
+    return raw ? clampSplitRatio(Number(raw)) : DEFAULT_SPLIT_RATIO
+  })
+  const [refPane, setRefPane] = useState<RefPaneState>(emptyRefPane)
+  const panesRef = useRef<HTMLDivElement | null>(null)
   /** コマンドパレット（ADR 0022） */
   const [palette, setPalette] = useState<'commands' | 'docs' | 'pick' | null>(null)
   const [pick, setPick] = useState<{ placeholder: string; items: PaletteItem[] }>()
@@ -110,7 +135,8 @@ export default function App() {
   const searchRef = useRef(search)
   searchRef.current = search
 
-  const ws = useWorkspace({ editor, setStatus, onTick: bumpTick, showPick })
+  const aiBusyRef = useRef(false)
+  const ws = useWorkspace({ editor, setStatus, onTick: bumpTick, showPick, aiBusyRef })
   const { views, writeView } = useAttachments(editor, ws.workspace, ws.workspaceRef, setStatus)
   const ai = useAiJobs({
     editor,
@@ -129,6 +155,14 @@ export default function App() {
     setSettings,
     setPanelOpen,
   })
+  const hasActiveAi = ai.jobs.some(isJobActive)
+  aiBusyRef.current = hasActiveAi
+  // AI 実行中で保留されていた外部変更は、AI が終わったら自動で再確認して取り込む（ADR 0125）
+  useEffect(() => {
+    if (!hasActiveAi && ws.externalPending?.reason === 'ai') {
+      void ws.checkExternalChanges([])
+    }
+  }, [hasActiveAi, ws.externalPending, ws.checkExternalChanges])
 
   /** 設定を開く（⌘,・メニュー・上のボタン・パレット） */
   const openSettings = (section: SettingsSection = 'ai') => {
@@ -161,6 +195,106 @@ export default function App() {
   const o = store.outline
   const sel = cur ? get(o, cur.id) : undefined
   const label = (id: string) => labelOf(o, id) || id
+
+  // ワークスペースが変わったら参照ペインのズームをリセットし、文が消えたら追従する（ADR 0124）
+  useEffect(() => {
+    setRefPane(emptyRefPane())
+  }, [ws.workspace])
+  useEffect(() => {
+    setRefPane((prev) => reconcileRefPane(prev, o))
+  }, [o])
+
+  /** 参照ペインで指定の文を開く（閉じていれば開く） */
+  const openInSplit = (id: string | null) => {
+    setRefPane((prev) => zoomRefPane(prev, id, store.outline))
+    setSplitOpen(() => true)
+  }
+
+  /** パレットから参照ペインのズーム先を選ぶ */
+  const pickSplitFocus = () => {
+    if (editor) pullTexts(editor)
+    showPick(T.split.pickPlaceholder, [
+      {
+        key: 'split:all',
+        title: baseName(ws.workspace) || T.app.whole,
+        detail: T.split.showAll,
+        run: () => {
+          openInSplit(null)
+          backToEditor()
+        },
+      },
+      ...sentenceItems().map((it) => ({
+        ...it,
+        run: () => {
+          const sid = it.sentenceId!
+          recordPick(sid)
+          openInSplit(sid)
+          backToEditor()
+        },
+      })),
+    ])
+  }
+
+  /** メインペインと参照ペインのズーム先を入れ替える */
+  const swapSplitFocus = () => {
+    if (editor) pullTexts(editor)
+    const mainFocus = store.focus
+    const refFocus = refPane.focus
+    setRefPane((prev) => zoomRefPane(prev, mainFocus, store.outline))
+    zoomTo(refFocus)
+    backToEditor()
+  }
+
+  /** 参照ペインからメインペインのカーソル位置へ [[リンク]] を挿入する */
+  const insertLinkFromSplit = (targetId: string) => {
+    if (!editor) return
+    editor
+      .chain()
+      .focus()
+      .insertContent({ type: 'leanLink', attrs: { target: targetId, alias: null, label: label(targetId) } })
+      .run()
+    pullTexts(editor)
+    setStatus(T.app.insertedLink(short(label(targetId), 20)))
+  }
+
+  /** 参照ペインからメイン選択文へ直接の前提を追加する */
+  const addPremiseFromSplit = (premiseId: string) => {
+    if (!editor || !sel || sel.id === premiseId) return
+    pullTexts(editor)
+    if (store.commit(addPremiseToGroup(store.outline, sel.id, premiseId, 0), { hint: hintHere(editor) })) {
+      setStatus(T.app.premiseAdded(short(label(premiseId), 20)))
+    }
+    backToEditor()
+  }
+
+  /** 2 ペイン境界のドラッグリサイズ */
+  const startSplitResize = (e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const box = panesRef.current?.getBoundingClientRect()
+    if (!box || box.width <= 0) return
+    let last = splitRatio
+    const onMove = (ev: MouseEvent) => {
+      last = clampSplitRatio((ev.clientX - box.left) / box.width)
+      setSplitRatio(last)
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.classList.remove('resizing-split')
+      remember('splitRatio', String(Math.round(last * 1000) / 1000))
+    }
+    document.body.classList.add('resizing-split')
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  const openInSplitRef = useRef<() => void>(() => {})
+  openInSplitRef.current = () => {
+    if (editor) pullTexts(editor)
+    if (cur) openInSplit(cur.id)
+    else setSplitOpen((v) => !v)
+  }
 
   /** ズームする文を変える（null で全体。ADR 0038） */
   const zoomTo = (id: string | null) => {
@@ -328,6 +462,8 @@ export default function App() {
       else if (mod && !e.shiftKey && !e.altKey && key === 'o') take(() => void workspaceKeysRef.current.open())
       else if (mod && e.shiftKey && !e.altKey && key === 'n') take(() => void workspaceKeysRef.current.create())
       else if (mod && e.altKey && !e.shiftKey && e.code === 'KeyB') take(() => setPanelOpen((o) => !o))
+      else if (mod && !e.altKey && !e.shiftKey && e.code === 'Backslash') take(() => setSplitOpen((o) => !o))
+      else if (mod && !e.altKey && e.shiftKey && e.code === 'Backslash') take(() => openInSplitRef.current())
       else if (mod && e.shiftKey && !e.altKey && (e.code === 'KeyM' || e.code === 'KeyR')) take(() => pickPlaceRef.current(e.code === 'KeyM' ? 'move' : 'ref'))
       else if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Minus')
         take(() => {
@@ -343,7 +479,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [editor, setPanelOpen, ai.reportRef, ai.closeJobRef, ai.openJobRef])
+  }, [editor, setPanelOpen, setSplitOpen, ai.reportRef, ai.closeJobRef, ai.openJobRef])
 
   // Esc を画面の中で使い切る（macOS の全画面表示解除を防ぐ）
   useEffect(() => {
@@ -430,6 +566,27 @@ export default function App() {
       },
     },
     { id: 'panel.toggle', title: panelOpen ? T.cmd.hidePanel : T.cmd.showPanel, keys: '⌥⌘B', run: () => setPanelOpen((o) => !o) },
+    { id: 'view.split.toggle', title: splitOpen ? T.cmd.closeSplit : T.cmd.openSplit, keys: '⌘\\', run: () => setSplitOpen((o) => !o) },
+    {
+      id: 'view.split.openHere',
+      title: T.cmd.openInSplit,
+      keys: '⌘⇧\\',
+      disabled: cur ? undefined : T.common.noCursor,
+      run: () => {
+        if (cur) openInSplit(cur.id)
+        backToEditor()
+      },
+    },
+    { id: 'view.split.pick', title: T.cmd.pickSplitFocus, disabled: noDoc, run: () => setTimeout(pickSplitFocus) },
+    {
+      id: 'view.split.swap',
+      title: T.cmd.swapSplitFocus,
+      disabled: splitOpen ? undefined : noDoc,
+      run: () => {
+        if (!splitOpen) setSplitOpen(() => true)
+        swapSplitFocus()
+      },
+    },
     { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
     {
       id: 'settings.language',
@@ -714,6 +871,15 @@ export default function App() {
           {status}
         </span>
         <button
+          className={`ws icon panel-toggle${splitOpen ? ' on' : ''}`}
+          onClick={() => setSplitOpen((o) => !o)}
+          title={splitOpen ? T.app.hideSplit : T.app.showSplit}
+          aria-label={T.app.splitLabel}
+          aria-pressed={splitOpen}
+        >
+          <SplitIcon />
+        </button>
+        <button
           className={`ws icon panel-toggle${panelOpen ? ' on' : ''}`}
           onClick={() => setPanelOpen((o) => !o)}
           title={panelOpen ? T.app.hidePanel : T.app.showPanel}
@@ -739,54 +905,120 @@ export default function App() {
           )}
         </div>
       )}
-      <main>
-        <div className="editor-col">
-          {search.bar}
-          {store.focus && (
-            <nav className="crumbs" aria-label={T.app.crumbs}>
-              <button className="link" {...pressNow(() => zoomTo(null))} title={T.app.crumbsRoot}>
-                {baseName(ws.workspace) || T.app.whole}
-              </button>
-              {store.trail.map((a) => (
-                <span key={a}>
-                  <span className="sep">›</span>
-                  <button className="link" {...pressNow(() => zoomTo(a))}>
-                    {short(label(a), 24)}
-                  </button>
-                </span>
-              ))}
-              <span className="sep">›</span>
-              <span className="here">{short(label(store.focus), 24)}</span>
-            </nav>
-          )}
-          {ws.loading && !ws.needLean && (
-            <div className="empty-state loading-state" role="status" aria-live="polite">
-              <span className="spinner" aria-hidden />
-              <div>
-                <p>{T.app.loadingTitle(baseName(ws.workspace))}</p>
-                <p className="muted">{status}</p>
-              </div>
-            </div>
-          )}
-          {(!ws.workspace || ws.needLean) && !ws.loading && (
-            <div className="empty-state">
-              <p>{ws.needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
-              <div className="settings-actions">
-                {ws.needLean ? (
-                  <button className="btn-primary" onClick={() => void ws.installLean()}>{T.app.installLean}</button>
-                ) : (
-                  <>
-                    <button className="btn-primary" onClick={() => void ws.newWorkspace()}>{T.cmd.newWorkspace}</button>
-                    <button onClick={() => void ws.chooseWorkspace()}>{T.cmd.openWorkspace}</button>
-                    <button onClick={() => void ws.openGuide()}>{T.cmd.openGuide}</button>
-                  </>
+      {ws.externalPending && (
+        <div className="external-banner" role="status">
+          <span>
+            {ws.externalPending.reason === 'ai'
+              ? T.external.bannerAiBusy
+              : T.external.bannerChanged(
+                  relativeTo(ws.workspace, ws.externalPending.docChanged[0] ?? ws.externalPending.auxChanged[0] ?? ''),
+                  Math.max(0, ws.externalPending.docChanged.length + ws.externalPending.auxChanged.length - 1),
                 )}
-              </div>
-            </div>
+          </span>
+          <span className="spacer" />
+          {ws.externalPending.reason === 'conflict' ? (
+            <>
+              <button className="btn-primary" onClick={() => void ws.applyExternalReload()}>
+                {T.external.reloadNow}
+              </button>
+              <button onClick={() => void ws.keepLocalOverExternal()}>{T.external.keepLocal}</button>
+            </>
+          ) : (
+            <button onClick={ws.dismissExternal}>{T.external.dismiss}</button>
           )}
-          <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={ws.loading ? { display: 'none' } : undefined}>
-            <EditorContent editor={editor} className="editor" />
+        </div>
+      )}
+      <main>
+        <div className={`panes${splitOpen ? ' split' : ''}`} ref={panesRef}>
+          <div className="editor-col" style={splitOpen ? { flex: `0 0 ${splitRatio * 100}%` } : undefined}>
+            {search.bar}
+            {store.focus && (
+              <nav className="crumbs" aria-label={T.app.crumbs}>
+                <button className="link" {...pressNow(() => zoomTo(null))} title={T.app.crumbsRoot}>
+                  {baseName(ws.workspace) || T.app.whole}
+                </button>
+                {store.trail.map((a) => (
+                  <span key={a}>
+                    <span className="sep">›</span>
+                    <button className="link" {...pressNow(() => zoomTo(a))}>
+                      {short(label(a), 24)}
+                    </button>
+                  </span>
+                ))}
+                <span className="sep">›</span>
+                <span className="here">{short(label(store.focus), 24)}</span>
+              </nav>
+            )}
+            {ws.loading && !ws.needLean && (
+              <div className="empty-state loading-state" role="status" aria-live="polite">
+                <span className="spinner" aria-hidden />
+                <div>
+                  <p>{T.app.loadingTitle(baseName(ws.workspace))}</p>
+                  <p className="muted">{status}</p>
+                </div>
+              </div>
+            )}
+            {(!ws.workspace || ws.needLean) && !ws.loading && (
+              <div className="empty-state">
+                <p>{ws.needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
+                <div className="settings-actions">
+                  {ws.needLean ? (
+                    <button className="btn-primary" onClick={() => void ws.installLean()}>{T.app.installLean}</button>
+                  ) : (
+                    <>
+                      <button className="btn-primary" onClick={() => void ws.newWorkspace()}>{T.cmd.newWorkspace}</button>
+                      <button onClick={() => void ws.chooseWorkspace()}>{T.cmd.openWorkspace}</button>
+                      <button onClick={() => void ws.openGuide()}>{T.cmd.openGuide}</button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+            <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={ws.loading ? { display: 'none' } : undefined}>
+              <EditorContent editor={editor} className="editor" />
+            </div>
           </div>
+          {splitOpen && (
+            <>
+              <div
+                className="split-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                title={T.split.resizerLabel}
+                onMouseDown={startSplitResize}
+                onDoubleClick={() => {
+                  setSplitRatio(0.5)
+                  remember('splitRatio', '0.5')
+                }}
+              />
+              <ReferencePane
+                outline={o}
+                workspaceName={baseName(ws.workspace)}
+                refs={store.refs}
+                definitions={store.definitions}
+                doc={ws.lastDoc.current}
+                mainSelectedId={cur?.id ?? null}
+                state={refPane}
+                onZoom={(id) => setRefPane((prev) => zoomRefPane(prev, id, store.outline))}
+                onToggleOpen={(key) => setRefPane((prev) => ({ ...prev, open: toggleSetKey(prev.open, key) }))}
+                onToggleSupports={(key) => setRefPane((prev) => ({ ...prev, shown: toggleSetKey(prev.shown, key) }))}
+                onToggleCollapse={(key) => setRefPane((prev) => ({ ...prev, collapsed: toggleSetKey(prev.collapsed, key) }))}
+                onPickFocus={pickSplitFocus}
+                onSwapFocus={swapSplitFocus}
+                onJumpMain={(id) => {
+                  if (editor) pullTexts(editor)
+                  store.jump({ id, end: true })
+                  editor?.commands.focus()
+                }}
+                onInsertLink={insertLinkFromSplit}
+                onAddPremise={sel ? addPremiseFromSplit : undefined}
+                onClose={() => {
+                  setSplitOpen(() => false)
+                  backToEditor()
+                }}
+              />
+            </>
+          )}
         </div>
         {panelOpen && (
           <aside>
@@ -877,6 +1109,14 @@ export default function App() {
     </div>
   )
 }
+
+// 2 ペイン分割アイコン
+const SplitIcon = () => (
+  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
+    <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="1.5" />
+    <path d="M8 2.65v10.7" />
+  </svg>
+)
 
 // 上の欄のアイコン。文字の記号はフォントで上下の位置が変わり、状態の文字と中心が揃わないので SVG で描く
 const PanelIcon = () => (
