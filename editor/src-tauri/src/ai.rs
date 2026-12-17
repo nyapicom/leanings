@@ -30,11 +30,18 @@ const KNOWN: &[Known] = &[
         bin: "codex",
     },
     Known {
-        id: "gemini",
-        name: "Gemini CLI",
-        bin: "gemini",
+        id: "agy",
+        name: "Antigravity CLI",
+        bin: "agy",
     },
 ];
+
+/// 旧来の CLI。手元にある場合だけ一覧に出す（なければノイズにしない）
+const LEGACY: &[Known] = &[Known {
+    id: "gemini",
+    name: "Gemini CLI",
+    bin: "gemini",
+}];
 
 /// 選べるモデル（ADR 0100）
 #[derive(Serialize)]
@@ -77,9 +84,11 @@ fn strs(xs: &[&str]) -> Vec<String> {
 
 /// Claude Code の推論の強さ（`claude --help` の --effort）
 const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+/// Antigravity CLI の推論の強さ（`agy --help` の --effort）
+const AGY_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 /// AI ごとのモデルの候補と推論の強さ。Claude Code は別名（最新のモデルを指す）、
-/// Codex は `codex debug models` の一覧のうち見せるもの、Gemini は一覧を出せないので空
+/// Codex は `codex debug models`、Antigravity CLI は `agy models` から取る。Gemini は一覧を出せないので空
 fn models_of(id: &str, bin: &Path, env_path: &str) -> (Vec<Model>, Vec<String>) {
     match id {
         "claude" => (
@@ -113,8 +122,44 @@ fn models_of(id: &str, bin: &Path, env_path: &str) -> (Vec<Model>, Vec<String>) 
             }
             (models, efforts)
         }
+        "agy" => {
+            let models = Command::new(bin)
+                .arg("models")
+                .env("PATH", env_path)
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| agy_models(&String::from_utf8_lossy(&o.stdout)))
+                .unwrap_or_default();
+            (models, strs(AGY_EFFORTS))
+        }
         _ => (vec![], vec![]),
     }
+}
+
+/// `agy models` の出力（`<id>  <表示名>` の行）からモデルの一覧を取り出す。
+/// モデル ID 自体に推論の強さ（High / Low など）が含まれるため、モデル別の efforts は空にする
+fn agy_models(out: &str) -> Vec<Model> {
+    out.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut parts = trimmed.splitn(2, char::is_whitespace);
+            let id = parts.next()?.trim();
+            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+                return None;
+            }
+            let name = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(id);
+            Some(Model {
+                id: id.to_string(),
+                name: name.to_string(),
+                efforts: vec![],
+            })
+        })
+        .collect()
 }
 
 /// `codex debug models` の JSON から、一覧に見せるモデルを取り出す
@@ -138,40 +183,46 @@ fn codex_models(json: &str) -> Option<Vec<Model>> {
     )
 }
 
+fn detect_one(k: &Known, path: &str) -> Found {
+    let p = which(k.bin, path);
+    let version = p.as_ref().and_then(|p| {
+        let o = Command::new(p)
+            .arg("--version")
+            .env("PATH", path)
+            .stdin(Stdio::null())
+            .output()
+            .ok()?;
+        let v = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find(|l| !l.trim().is_empty())?
+            .trim()
+            .to_string();
+        Some(v)
+    });
+    let (models, efforts) = p.as_ref().map(|p| models_of(k.id, p, path)).unwrap_or_default();
+    Found {
+        id: k.id.into(),
+        name: k.name.into(),
+        path: p.map(|p| p.to_string_lossy().into_owned()),
+        version,
+        models,
+        efforts,
+    }
+}
+
 /// 手元にある AI の CLI を探す
 #[tauri::command]
 pub async fn ai_detect() -> Vec<Found> {
     tauri::async_runtime::spawn_blocking(|| {
         let path = full_path();
-        KNOWN
-            .iter()
-            .map(|k| {
-                let p = which(k.bin, &path);
-                let version = p.as_ref().and_then(|p| {
-                    let o = Command::new(p)
-                        .arg("--version")
-                        .env("PATH", &path)
-                        .stdin(Stdio::null())
-                        .output()
-                        .ok()?;
-                    let v = String::from_utf8_lossy(&o.stdout)
-                        .lines()
-                        .find(|l| !l.trim().is_empty())?
-                        .trim()
-                        .to_string();
-                    Some(v)
-                });
-                let (models, efforts) = p.as_ref().map(|p| models_of(k.id, p, &path)).unwrap_or_default();
-                Found {
-                    id: k.id.into(),
-                    name: k.name.into(),
-                    path: p.map(|p| p.to_string_lossy().into_owned()),
-                    version,
-                    models,
-                    efforts,
-                }
-            })
-            .collect()
+        let mut found: Vec<Found> = KNOWN.iter().map(|k| detect_one(k, &path)).collect();
+        for k in LEGACY {
+            let f = detect_one(k, &path);
+            if f.path.is_some() {
+                found.push(f);
+            }
+        }
+        found
     })
     .await
     .unwrap_or_default()
@@ -255,6 +306,24 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
             c.arg(&prompt);
             c
         }
+        ("agy", None) => {
+            let mut c = Command::new(bin("agy")?);
+            c.args([
+                "-p",
+                &prompt,
+                "--output-format",
+                "text",
+                "--disable-slash-commands",
+                "--sandbox",
+            ]);
+            if let Some(m) = model {
+                c.args(["--model", m]);
+            }
+            if let Some(e) = effort {
+                c.args(["--effort", e]);
+            }
+            c
+        }
         ("gemini", None) => {
             let mut c = Command::new(bin("gemini")?);
             c.args(["-p", &prompt, "--approval-mode", "plan", "-o", "text"]);
@@ -305,6 +374,18 @@ mod tests {
         assert_eq!(ms.len(), 1);
         assert_eq!(ms[0].name, "A");
         assert_eq!(ms[0].efforts, vec!["low", "high"]);
+    }
+
+    #[test]
+    fn agy_models_parses_table() {
+        let out = "gemini-4-neon-high             Gemini 4 Neon (High)\ngemini-4-carbon-medium         Gemini 4 Carbon (Medium)\n\n";
+        let ms = agy_models(out);
+        assert_eq!(ms.len(), 2);
+        assert_eq!(ms[0].id, "gemini-4-neon-high");
+        assert_eq!(ms[0].name, "Gemini 4 Neon (High)");
+        assert!(ms[0].efforts.is_empty());
+        assert_eq!(ms[1].id, "gemini-4-carbon-medium");
+        assert_eq!(ms[1].name, "Gemini 4 Carbon (Medium)");
     }
 
     /// 実際に AI を呼ぶ（時間と料金がかかるので普段は飛ばす）。

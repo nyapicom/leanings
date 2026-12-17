@@ -489,7 +489,7 @@ function RelationsSection(props: RelationsSectionProps) {
   const [label, setLabel] = useState('')
   const [symbol, setSymbol] = useState('')
   const [style, setStyle] = useState<RelationStyle>('tree')
-  const okName = /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !rs.some((r) => r.name === name)
+  const okName = /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !rs.some((r) => r.name === name) && !presetRelations.some((p) => p.name === name)
   const add = () => {
     if (!okName || !label.trim() || !symbol.trim()) return
     onChange([...rs, { name, label: label.trim(), symbol: symbol.trim(), style }])
@@ -512,31 +512,25 @@ function RelationsSection(props: RelationsSectionProps) {
       <section className="settings-group">
         <h3>{T.settings.relHead}</h3>
         <div className="settings-note">{T.settings.relNote}</div>
-        {presetRelations
-          .filter((p) => !rs.some((r) => r.name === p.name))
-          .map((p) => (
-            <div key={p.name} className="ai-add rel-row muted" title={T.settings.relPreset}>
-              <input className="rel-symbol" value={p.symbol} disabled />
-              <input value={p.label} disabled />
-              <code className="rel-name">{p.name}</code>
-              <span>{T.settings.relStyles[p.style]}</span>
-            </div>
-          ))}
         {!rs.length && <div className="muted">{T.settings.relNone}</div>}
-        {rs.map((r, i) => (
-          <div key={r.name} className="ai-add rel-row">
-            <input className="rel-symbol" value={r.symbol} title={T.settings.relSymbol} onChange={(e) => e.target.value.trim() && set(i, { symbol: e.target.value.trim() })} />
-            <input value={r.label} title={T.settings.relLabel} onChange={(e) => e.target.value.trim() && set(i, { label: e.target.value })} />
-            <code className="rel-name">{r.name}</code>
-            {styleSelect(r.style, (s) => set(i, { style: s }))}
-            <button className="link" onClick={() => onChange(rs.filter((_, j) => j !== i))}>
-              {T.settings.remove}
-            </button>
+        {rs.length > 0 && (
+          <div className="rel-list">
+            {rs.map((r, i) => (
+              <div key={r.name} className="rel-grid rel-row">
+                <input className="rel-symbol" value={r.symbol} title={T.settings.relSymbol} onChange={(e) => e.target.value.trim() && set(i, { symbol: e.target.value.trim() })} />
+                <input value={r.label} title={T.settings.relLabel} onChange={(e) => e.target.value.trim() && set(i, { label: e.target.value })} />
+                <code className="rel-name" title={r.name}>{r.name}</code>
+                {styleSelect(r.style, (s) => set(i, { style: s }))}
+                <button className="btn-ghost rel-remove" onClick={() => onChange(rs.filter((_, j) => j !== i))}>
+                  {T.settings.remove}
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
+        )}
       </section>
       <section className="settings-group">
-        <div className="ai-add">
+        <div className="rel-grid">
           <input className="rel-symbol" placeholder={T.settings.relSymbol} value={symbol} onChange={(e) => setSymbol(e.target.value)} />
           <input placeholder={T.settings.relLabel} value={label} onChange={(e) => setLabel(e.target.value)} />
           <input placeholder={T.settings.relName} value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />

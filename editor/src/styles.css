@@ -1366,9 +1366,26 @@ header .status.loading::before {
 .ai-add { display: flex; gap: 8px; align-items: center; }
 .ai-add input { flex: 2; min-width: 0; }
 .ai-add input.ai-add-name { flex: 1; }
-.ai-add input.rel-symbol { flex: 0 0 3.2em; text-align: center; }
-.rel-row + .rel-row { margin-top: 6px; }
-.rel-name { color: var(--muted); font-size: 12px; }
+.rel-list { display: flex; flex-direction: column; gap: 8px; }
+.rel-grid {
+  display: grid;
+  grid-template-columns: 48px minmax(100px, 1.1fr) minmax(110px, 0.9fr) 148px 56px;
+  gap: 8px;
+  align-items: center;
+}
+.rel-grid input, .rel-grid select { width: 100%; min-width: 0; }
+.rel-grid .rel-symbol { text-align: center; padding-left: 4px; padding-right: 4px; }
+.rel-grid .rel-name {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rel-grid button { width: 100%; padding-left: 6px; padding-right: 6px; }
+.rel-grid button.rel-remove { color: var(--muted); }
+.rel-grid button.rel-remove:hover:not(:disabled) { color: var(--error); }
 .command-row { flex-direction: column; align-items: stretch; cursor: pointer; }
 .command-head { display: flex; gap: 8px; align-items: center; }
 .command-head button.link { color: var(--follows); font-size: 12px; font-weight: 500; }
