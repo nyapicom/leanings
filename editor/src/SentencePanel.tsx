@@ -1,5 +1,5 @@
 // 右の欄の「選択中の文」：主張、形式化、親との関係、出てくる場所、前提の組と証明（前提なしを含む）、乗っているもの、土台にしているもの。
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
 import { allRelations, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
@@ -10,6 +10,9 @@ import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
 import { provedGroups, usedForGroup, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
+import { buildLabelMap } from './leanDisplay.ts'
+import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEditor.tsx'
+import { recall, remember } from './util.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | BuiltinKind, string> = T.panel.relLabels
@@ -31,12 +34,36 @@ export function SentencePanel(props: {
   onKeepFormal?: () => void
   /** 前提を追加するピッカーを開く（組番号。組の数以上なら新しい組。ADR 0116・0121） */
   onAddPremise: (conclusionId: string, group: number) => void
+  /** Lean のチェック完了連番（ゴール再取得のトリガ） */
+  checkSeq?: number
+  /** Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
+  queryLeanInfo?: (req: {
+    id: string
+    kind: 'formal' | 'proof'
+    premises?: string[]
+    localLine: number
+    localChar: number
+  }) => Promise<LeanInfoResult>
   /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
   backToEditor: (el?: EventTarget | null) => void
 }) {
-  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, onAddPremise, backToEditor } = props
+  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, onAddPremise, checkSeq, queryLeanInfo, backToEditor } = props
   /** 前提の組がある文で「前提なしで証明」枠を手動で開いた文の ID（文を切り替えると自動で閉じる） */
   const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
+  /** Lean の式・証明・エラーで s_ID / h_ID を本文チップに置換するか（ADR 0122） */
+  const [readable, setReadableState] = useState(() => recall('leanReadable') !== 'raw')
+  const toggleReadable = () => {
+    setReadableState((v) => {
+      const next = !v
+      remember('leanReadable', next ? 'chips' : 'raw')
+      return next
+    })
+  }
+  const labelMap = useMemo(() => buildLabelMap(o), [o])
+  const jumpTo = (id: string) => {
+    store.jump({ id, end: true })
+    editor.commands.focus()
+  }
   const label = (id: string) => labelOf(o, id) || id
   const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
   const established = doc ? establishedOf(doc) : new Set<string>()
@@ -112,13 +139,40 @@ export function SentencePanel(props: {
       {established.has(sel.id) && <div className="proved badge">{T.panel.theorem}</div>}
       <div className="panel-group">
         <div className="formal">
-          <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
-          <textarea
+          <div className="formal-head">
+            <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
+            <button
+              className={`lean-mode-btn${readable ? ' on' : ''}`}
+              title={T.leanEditor.readableToggleTitle}
+              aria-pressed={readable}
+              onClick={toggleReadable}
+            >
+              {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
+            </button>
+          </div>
+          <LeanCodeEditor
             value={sel.formal ?? ''}
             placeholder={T.panel.formalPlaceholder}
-            onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
+            labelMap={labelMap}
+            readable={readable}
+            checkSeq={checkSeq}
+            queryInfo={
+              queryLeanInfo
+                ? (localLine, localChar) => queryLeanInfo({ id: sel.id, kind: 'formal', localLine, localChar })
+                : undefined
+            }
+            onJump={jumpTo}
+            onChange={(next) => {
+              const had = !!sel.formal?.trim()
+              const has = !!next.trim()
+              change((s) => void (s.formal = next || null), { render: had !== has })
+            }}
           />
-          {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
+          {extraErrors[`formal:${sel.id}`] && (
+            <div className="error">
+              <LeanRichText text={extraErrors[`formal:${sel.id}`]} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+            </div>
+          )}
           {stale && (
             <div className="stale-box">
               <div>
@@ -281,23 +335,41 @@ export function SentencePanel(props: {
                     </button>
                   </div>
                 ))}
-                <code className="prop">{[...g, sel.id].join(' → ')}</code>
+                <code className="prop">
+                  <LeanRichText text={[...g, sel.id].join(' → ')} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                </code>
                 {unformal.length === 0 ? (
                   <>
-                    <textarea
+                    <LeanCodeEditor
                       value={proofText}
                       placeholder={T.panel.groupProofPlaceholder}
-                      onChange={(e) =>
+                      labelMap={labelMap}
+                      readable={readable}
+                      premises={g}
+                      isProof
+                      checkSeq={checkSeq}
+                      queryInfo={
+                        queryLeanInfo
+                          ? (localLine, localChar) =>
+                              queryLeanInfo({ id: sel.id, kind: 'proof', premises: g, localLine, localChar })
+                          : undefined
+                      }
+                      onJump={jumpTo}
+                      onChange={(next) =>
                         change(
                           (s) => {
-                            if (e.target.value) s.proofs[key] = e.target.value
+                            if (next) s.proofs[key] = next
                             else delete s.proofs[key]
                           },
                           { render: false },
                         )
                       }
                     />
-                    {st.err && <div className="error">{st.err}</div>}
+                    {st.err && (
+                      <div className="error">
+                        <LeanRichText text={st.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                      </div>
+                    )}
                   </>
                 ) : proofText.trim() || formalOf(sel.id) ? (
                   <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
@@ -324,13 +396,30 @@ export function SentencePanel(props: {
               </div>
               {sel.formal?.trim() ? (
                 <>
-                  <code className="prop">{sel.id}</code>
-                  <textarea
+                  <code className="prop">
+                    <LeanRichText text={sel.id} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                  </code>
+                  <LeanCodeEditor
                     value={sel.proof ?? ''}
                     placeholder={T.panel.emptyProofPlaceholder}
-                    onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
+                    labelMap={labelMap}
+                    readable={readable}
+                    isProof
+                    checkSeq={checkSeq}
+                    queryInfo={
+                      queryLeanInfo
+                        ? (localLine, localChar) =>
+                            queryLeanInfo({ id: sel.id, kind: 'proof', premises: [], localLine, localChar })
+                        : undefined
+                    }
+                    onJump={jumpTo}
+                    onChange={(next) => change((s) => void (s.proof = next || null), { render: false })}
                   />
-                  {emptyStatus.err && <div className="error">{emptyStatus.err}</div>}
+                  {emptyStatus.err && (
+                    <div className="error">
+                      <LeanRichText text={emptyStatus.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                    </div>
+                  )}
                 </>
               ) : (
                 <div className="muted">{T.panel.formalizeFirst}</div>

@@ -11,6 +11,8 @@ import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection } from './Settings.tsx'
 import { Result } from './Result.tsx'
 import { SentencePanel } from './SentencePanel.tsx'
+import { LeanRichText } from './LeanCodeEditor.tsx'
+import { buildLabelMap } from './leanDisplay.ts'
 import { useSearch } from './SearchBar.tsx'
 import { commandTemplate } from './builtins.ts'
 import { targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
@@ -805,6 +807,8 @@ export default function App() {
                   }}
                   onKeepFormal={() => ws.confirmFormal([sel.id])}
                   onAddPremise={(id, group) => pickPremiseFor(id, group)}
+                  checkSeq={ws.checkSeq}
+                  queryLeanInfo={ws.queryLeanInfo}
                   backToEditor={backToEditor}
                 />
               ) : (
@@ -842,7 +846,15 @@ export default function App() {
               ))}
               {otherDiags.map(({ path, d }, i) => (
                 <div key={i} className="problem">
-                  {T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
+                  <LeanRichText
+                    text={T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
+                    labelMap={buildLabelMap(o)}
+                    readable
+                    onJump={(id) => {
+                      store.jump({ id, end: true })
+                      editor?.commands.focus()
+                    }}
+                  />
                 </div>
               ))}
             </section>

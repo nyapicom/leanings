@@ -6,7 +6,8 @@ import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { T } from '../i18n/index.ts'
 import { LeanClient, type Diagnostic } from '../lsp.ts'
-import { establishedOf, outlineToLean, type DocJson, type Outline } from '../model.ts'
+import { establishedOf, outlineToLean, proofKey, type DocJson, type Outline } from '../model.ts'
+import { mapLocalToFilePos } from '../leanDisplay.ts'
 import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, optimizeScopes, outlineFromFiles, type ScopeNeed } from '../workspace.ts'
 import { store } from '../store.ts'
 import { BACKUP_MODES, type BackupMode } from '../Settings.tsx'
@@ -88,6 +89,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
   const [problems, setProblems] = useState<string[]>([])
   const [diags, setDiags] = useState<{ path: string; d: Diagnostic }[]>([])
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
+  const [checkSeq, setCheckSeq] = useState(0)
   const lastDoc = useRef<DocJson | null>(null)
 
   /** 形式化後に本文・限定が変わった文の検知（ADR 0111）。基準はワークスペースごとに localStorage へ保存 */
@@ -156,6 +158,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
       extra: Object.assign({}, ...each.map((e) => e.extra)) as Record<string, string>,
     }
     setExtraErrors(errors.extra)
+    setCheckSeq((n) => n + 1)
     whenNotComposing(editor, () => {
       store.setLeanMeta(refsOf(doc), definitionsOf(doc))
       editor.view.dispatch(
@@ -557,6 +560,39 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     if (store.commit(fix.outline, { render: false })) setStatus(T.app.cycleFixed(fix.moved.length))
   }
 
+  /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
+  const queryLeanInfo = useCallback(
+    async (req: {
+      id: string
+      kind: 'formal' | 'proof'
+      premises?: string[]
+      localLine: number
+      localChar: number
+    }): Promise<{ goals: string[] | null; hover: string | null }> => {
+      const wantKey = proofKey(req.premises ?? [])
+      for (const [path, doc] of fileDocs.current.entries()) {
+        const extra = (doc.extra ?? []).find(
+          (e) =>
+            e.id === req.id &&
+            e.kind === req.kind &&
+            (req.kind === 'formal' || proofKey(e.premises ?? []) === wantKey),
+        )
+        if (!extra) continue
+        const src = lastTexts.current.get(path)
+        if (!src || !lean.current.isOpen(path)) return { goals: null, hover: null }
+        const pos = mapLocalToFilePos(src, extra, req.localLine, req.localChar)
+        if (!pos) return { goals: null, hover: null }
+        const [goals, hover] = await Promise.all([
+          req.kind === 'proof' ? lean.current.plainGoal(path, pos.line, pos.character) : Promise.resolve(null),
+          lean.current.hover(path, pos.line, pos.character),
+        ])
+        return { goals, hover }
+      }
+      return { goals: null, hover: null }
+    },
+    [],
+  )
+
   return {
     workspace,
     workspaceRef,
@@ -575,6 +611,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     problems,
     diags,
     extraErrors,
+    checkSeq,
     staleMap,
     needLean,
     loading,
@@ -597,5 +634,6 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     removeMathlibModule,
     confirmFormal,
     fixCycle,
+    queryLeanInfo,
   }
 }

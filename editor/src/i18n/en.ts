@@ -487,6 +487,15 @@ export const en: typeof ja = {
     viewRemove: 'Remove',
     imageRemove: 'Remove image',
   },
+  leanEditor: {
+    modeChips: 'Labels',
+    modeRaw: 'Raw IDs',
+    readableToggleTitle: 'Toggle showing s_ID / h_ID as sentence label chips or raw IDs (type @ to complete sentences, \\forall etc. for Unicode symbols)',
+    chipTitle: (full: string, raw: string) => `${full} (${raw}) — click to edit, ⌘-click to jump`,
+    chipJumpTitle: (full: string, raw: string) => `${full} (${raw}) — click to jump`,
+    goals: 'Goal state',
+    noGoals: '✓ No goals (proof complete)',
+  },
   commands: {
     badOutput: (x: string) => `output must be report, edits, place or html (${x})`,
     badTargets: (xs: string, all: string) => `Unknown targets: ${xs} (${all})`,

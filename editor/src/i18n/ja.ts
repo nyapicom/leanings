@@ -486,6 +486,15 @@ export const ja = {
     viewRemove: '外す',
     imageRemove: '画像を外す',
   },
+  leanEditor: {
+    modeChips: '本文表示',
+    modeRaw: 'ID 表示',
+    readableToggleTitle: 's_ID・h_ID を文の本文チップで表示するか、生の ID で表示するかを切り替える（入力は @ で文補完、\\forall 等で記号入力）',
+    chipTitle: (full: string, raw: string) => `${full}（${raw}）— クリックで編集、⌘クリックで文へ移動`,
+    chipJumpTitle: (full: string, raw: string) => `${full}（${raw}）— クリックで文へ移動`,
+    goals: 'ゴール状態',
+    noGoals: '✓ ゴールなし（証明完了）',
+  },
   commands: {
     badOutput: (x: string) => `output は report・edits・place・html のどれか（${x}）`,
     badTargets: (xs: string, all: string) => `知らない targets：${xs}（${all}）`,

@@ -272,6 +272,52 @@ export class LeanClient {
         }
         throw e
       }
+      } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
+  /** カーソル位置の Tactic ゴール状態（`$/lean/plainGoal`。ADR 0122） */
+  async plainGoal(path: string, line: number, character: number): Promise<string[] | null> {
+    const f = this.touch(path)
+    if (!f) return null
+    f.busy++
+    try {
+      const r = await this.request('$/lean/plainGoal', {
+        textDocument: { uri: fileUri(path) },
+        position: { line, character },
+      })
+      if (!r) return null
+      if (Array.isArray(r.goals)) return r.goals.map(String)
+      if (typeof r.rendered === 'string' && r.rendered.trim()) return [r.rendered]
+      return null
+    } catch {
+      return null
+    } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
+  /** カーソル位置の型・ドキュメント情報（`textDocument/hover`。ADR 0122） */
+  async hover(path: string, line: number, character: number): Promise<string | null> {
+    const f = this.touch(path)
+    if (!f) return null
+    f.busy++
+    try {
+      const r = await this.request('textDocument/hover', {
+        textDocument: { uri: fileUri(path) },
+        position: { line, character },
+      })
+      const c = r?.contents
+      if (!c) return null
+      const raw = typeof c === 'string' ? c : typeof c.value === 'string' ? c.value : null
+      if (!raw) return null
+      // ```lean ... ``` コードフェンスを外して見やすくする
+      return raw.replace(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g, (_m: string, body: string) => body.trim()).trim() || null
+    } catch {
+      return null
     } finally {
       f.busy--
       this.evictIfNeeded(path)

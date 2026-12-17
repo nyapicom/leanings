@@ -1658,3 +1658,146 @@ header .status.loading::before {
   from { opacity: 0; transform: translateY(-4px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+
+/* 右パネルの CodeMirror 6 Lean エディタ・本文チップ・Infoview（ADR 0122） */
+.formal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lean-mode-btn {
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.lean-mode-btn:hover { color: var(--fg); background: var(--surface-hover); }
+.lean-mode-btn.on {
+  border-color: color-mix(in srgb, var(--link) 45%, var(--line-strong));
+  color: var(--link);
+  background: color-mix(in srgb, var(--link) 10%, transparent);
+}
+
+.lean-cm-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lean-cm {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+.lean-cm:focus-within {
+  border-color: var(--follows);
+  box-shadow: 0 0 0 2.5px var(--ring);
+}
+.lean-cm .cm-editor {
+  background: transparent;
+  color: var(--fg);
+  outline: none;
+  min-height: 3.4em;
+}
+.lean-cm-wrap.proof .lean-cm .cm-editor { min-height: 5.5em; }
+.lean-cm .cm-scroller { font-family: var(--font-mono); overflow: auto; max-height: 280px; }
+.lean-cm .cm-content { padding: 6px 8px; caret-color: var(--fg); }
+.lean-cm .cm-line { padding: 0; }
+.lean-cm .cm-placeholder { color: var(--muted); }
+.lean-cm .cm-cursor { border-left-color: var(--fg); }
+.lean-cm .cm-selectionBackground,
+.lean-cm .cm-editor.cm-focused .cm-selectionBackground { background: var(--selected) !important; }
+
+/* CodeMirror 補完メニュー */
+.cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  z-index: 60;
+  overflow: hidden;
+}
+.cm-tooltip-autocomplete > ul { max-height: 220px; }
+.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px !important;
+  color: var(--fg);
+}
+.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--selected) !important;
+  color: var(--fg) !important;
+}
+.cm-completionDetail {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-style: normal !important;
+}
+
+/* s_ID / h_ID の自然言語本文チップ */
+.lean-chip {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.92em;
+  line-height: 1.35;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--link) 12%, transparent);
+  color: var(--link);
+  border: 1px solid color-mix(in srgb, var(--link) 30%, transparent);
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.lean-chip.hyp {
+  background: color-mix(in srgb, var(--follows) 12%, transparent);
+  color: var(--follows);
+  border-color: color-mix(in srgb, var(--follows) 32%, transparent);
+}
+.lean-chip.clickable { cursor: pointer; }
+.lean-chip.clickable:hover { filter: brightness(0.92); text-decoration: underline; }
+
+/* Tactic ゴール（Infoview）・ホバー表示 */
+.lean-infoview,
+.lean-hover-box {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+.lean-infoview-head {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.lean-infoview-done {
+  color: var(--proof);
+  font-weight: 500;
+}
+.lean-infoview-goal {
+  margin: 0;
+  padding: 4px 0 0;
+  border-top: 1px dashed var(--line);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+.lean-infoview-goal:first-of-type { border-top: none; padding-top: 0; }
