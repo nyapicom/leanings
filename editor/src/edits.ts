@@ -92,18 +92,38 @@ function inScope(e: Edit, scopes: EditScope[]): boolean {
   return scopes.includes(e.kind === 'text' ? 'text' : e.kind === 'arrange' ? 'arrange' : e.kind === 'formal' ? 'formal' : 'proof')
 }
 
+/** AI の答えから書き換え案のブロックを取り出す（```leanings-edits、なければ ```lean） */
+function editBlocks(answer: string): string[] {
+  const blocks = (tag: string) => [...answer.matchAll(new RegExp('```' + tag + '[ \\t]*\\r?\\n([\\s\\S]*?)```', 'g'))].map((m) => m[1])
+  const bs = blocks('leanings-edits')
+  return bs.length ? bs : blocks('lean')
+}
+
+/**
+ * AI の答えから追加提案された Mathlib のモジュールを取り出す（```leanings-edits、なければ ```lean のブロック。ADR 0113）。
+ * 同じモジュールは1つにまとめる
+ */
+export function parseImports(answer: string): string[] {
+  const out: string[] = []
+  for (const b of editBlocks(answer)) {
+    for (const line of b.split(/\r?\n/)) {
+      const m = line.replace(/--.*$/, '').match(/^\s*import\s+(Mathlib(?:\.[A-Za-z0-9_']+)*)\s*$/)
+      if (m && !out.includes(m[1])) out.push(m[1])
+    }
+  }
+  return out
+}
+
 /**
  * AI の答えから書き換え案を取り出す（```leanings-edits、なければ ```lean のブロック）。同じものは後の案。
  * scopes の外の案は捨てる
  */
 export function parseEdits(answer: string, scopes: EditScope[] = ['text', 'children', 'formal', 'proof']): Edit[] {
-  const blocks = (tag: string) => [...answer.matchAll(new RegExp('```' + tag + '[ \\t]*\\r?\\n([\\s\\S]*?)```', 'g'))].map((m) => m[1])
-  let bs = blocks('leanings-edits')
-  if (!bs.length) bs = blocks('lean')
+  const bs = editBlocks(answer)
   const out = new Map<string, Edit>()
   for (const b of bs) {
-    // `sentence ` で始まる行ごとに区切る
-    for (const c of b.split(/\r?\n(?=sentence\s)/)) {
+    // `sentence `・`import ` で始まる行ごとに区切る（import 行が前の案に混ざらないように）
+    for (const c of b.split(/\r?\n(?=(?:sentence|import)\s)/)) {
       // 名前を置く文（`∷ 型`。ADR 0081）も形式化として持つ（本文は `∷ 型`）
       const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/) ?? c.match(/^\s*sentence\s+(\S+)\s*(∷\s*[\s\S]*)$/)
       const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
@@ -462,12 +482,17 @@ export function editLineKeys(e: Edit): string[] {
 }
 
 /**
- * ソースの行が属する文のコマンドの鍵：`formal:ID`（形式化）・`proof:ID`（証明）・`sentence:ID`（本文）。
- * 文のコマンドの外なら `other`
+ * ソースの行が属する文のコマンドの鍵：`formal:ID`（形式化）・`proof:ID`（証明）・`sentence:ID`（本文）・
+ * `import:Mathlib…`（Mathlib の import）。それ以外は `other`
  */
 export function commandKeys(source: string): string[] {
   let cur = 'other'
   return source.split('\n').map((l) => {
+    const imp = l.match(/^import\s+(Mathlib(?:\.\S+)?)\s*$/)
+    if (imp) {
+      cur = 'other'
+      return `import:${imp[1]}`
+    }
     const m = l.match(/^sentence\s+(\S+)\s*(≝|∷|⇐|:=|")?/)
     if (m) {
       const kind = m[2] === '≝' || m[2] === '∷' ? 'formal' : m[2] === '"' ? 'sentence' : 'proof'
@@ -480,9 +505,19 @@ export function commandKeys(source: string): string[] {
 /** Lean のメッセージを、どの文のどこかを添えた1行にする（AI に渡す・画面に出す） */
 export function describeError(keys: string[], m: { line: number; message: string }): string {
   const k = keys[m.line] ?? 'other'
-  const [kind, id] = k.split(':')
+  const sep = k.indexOf(':')
+  const kind = sep < 0 ? k : k.slice(0, sep)
+  const id = sep < 0 ? '' : k.slice(sep + 1)
   const where =
-    kind === 'formal' ? T.edits.whereFormal(id) : kind === 'proof' ? T.edits.whereProof(id) : kind === 'sentence' ? T.edits.whereLine(id) : T.edits.whereOutside(m.line + 1)
+    kind === 'import'
+      ? T.edits.whereImport(id)
+      : kind === 'formal'
+        ? T.edits.whereFormal(id)
+        : kind === 'proof'
+          ? T.edits.whereProof(id)
+          : kind === 'sentence'
+            ? T.edits.whereLine(id)
+            : T.edits.whereOutside(m.line + 1)
   return T.edits.errorLine(where, m.message.replace(/\n/g, '\n  '))
 }
 

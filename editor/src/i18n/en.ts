@@ -344,6 +344,10 @@ export const en: typeof ja = {
     hideTitle: 'Keeps running in the background; reopen it from the chip above',
     hide: 'Hide (Esc)',
     applied: 'Applied (⌘Z to undo)',
+    appliedModules: 'Applied (added Mathlib modules and reloaded)',
+    applyingModules: 'Adding Mathlib modules and reloading the workspace…',
+    addModule: 'Add Mathlib',
+    modulesHelp: 'Mathlib modules to add (every document file in the workspace imports them and reloads on apply)',
     checking: 'Checking with Lean…',
     editsHelp:
       'Suggestions (checked with Lean; only newly introduced errors are shown). Move with ↑↓; Space toggles whether to apply. Deselecting a new sentence also deselects the new sentences under it',
@@ -366,6 +370,10 @@ export const en: typeof ja = {
     retrying: (ai: string, n: number) => `Passing the Lean errors to ${ai} for a fix (round ${n})…`,
     retryAnswer: (n: number) => `(Answer to the Lean errors, round ${n})`,
     cannotCheck: (e: string) => `Could not check: ${e}`,
+    unknownModule: (mod: string, cands: readonly string[]) =>
+      cands.length
+        ? `Module ${mod} does not exist in this version of Mathlib (similar modules: ${cands.join(', ')})`
+        : `Module ${mod} does not exist in this version of Mathlib`,
     noHtml: '(The answer had no HTML)',
   },
   edits: {
@@ -392,6 +400,7 @@ export const en: typeof ja = {
     premiseGroup: (xs: string) => `⇐ premise group: ${xs}`,
     claimed: '⊢ claimed',
     item: (sym: string, kind: string, x: string) => `${sym} ${kind}: ${x}`,
+    whereImport: (mod: string) => `import ${mod}`,
     whereFormal: (id: string) => `formalization of ${id}`,
     whereProof: (id: string) => `proof of ${id}`,
     whereLine: (id: string) => `line of ${id}`,
@@ -454,8 +463,8 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
     notOpen: (p: string) => `Not open in the language server: ${p}`,
   },
   prompt: {
-    /** mathlib：文書が import している Mathlib のモジュール（ADR 0070） */
-    leaningsSpec: (mathlib: readonly string[]) => `## Formalizations and proofs in Leanings
+    /** mathlib：Mathlib を使うワークスペースなら import しているモジュール（0 件なら空配列）、使わないなら null（ADR 0070・0113） */
+    leaningsSpec: (mathlib: readonly string[] | null) => `## Formalizations and proofs in Leanings
 
 - Sentence \`<ID>\` becomes a constant of the same name. An unformalized sentence is an opaque proposition (\`Stmt "…"\`).
 - \`sentence <ID> ≝ <term>\`: formalizes the sentence. A \`Prop\` for a proposition; for a noun or concept, a predicate (e.g. \`fun n : Nat => …\`) is fine. The term may use other sentences' IDs as constants (formalize noun/concept sentences as predicates and use them from other sentences).
@@ -466,7 +475,13 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.
 - \`[[ID]]\` in a sentence's text refers to that sentence (read its meaning from that sentence's text).
 - Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\`. A sentence with exception (\`∖\`) children also holds only typically; never formalize it as holding without exception: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); if not, exclude the sentence's own exception predicate (\`∀ x, Bird x → ¬ abnormal% s_a x → Flies x\`, where s_a is the sentence's ID; \`abnormal% s_a x\` means “x is an exception to sentence s_a” and can be neither proved nor refuted). A proof that applies a typical sentence to an individual puts a sentence formalized as “t is not an exception to s_a” (\`¬ abnormal% s_a t\`) into the premise group (a typicality assumption the author takes on). An exception child can be formalized as \`∀ x, Penguin x → abnormal% s_a x\`. Do not force formalizations of rules of thumb, value judgments or vague sentences.
-- ${mathlib.length ? `The Lean 4 standard library is available, and from Mathlib the modules the document imports (${mathlib.map((m) => `\`${m}\``).join(', ')}) and their dependencies. Use Mathlib definitions for mathematical concepts. Definitions and theorems only in other modules are not available (if needed, tell the writer which module to add).` : 'Use only the Lean 4 standard library (no Mathlib; \`omega\`, \`decide\`, \`simp\`, \`grind\` etc. are available).'} Do not use \`sorry\` or \`axiom\`.
+- ${
+      mathlib !== null
+        ? mathlib.length
+          ? `The Lean 4 standard library and Mathlib are available. Besides the modules the document already imports (${mathlib.map((m) => `\`${m}\``).join(', ')}) and their dependencies, if you need definitions or theorems from other modules, you may suggest adding them by writing \`import Mathlib.…\` lines in a \`leanings-edits\` block (the editor checks with them added and the user chooses). Suggest only the minimal specific modules needed and avoid importing all of \`Mathlib\`. Use Mathlib definitions for mathematical concepts.`
+          : `The Lean 4 standard library and Mathlib are available (no Mathlib modules are imported yet). If you need definitions or theorems from Mathlib, you may suggest adding them by writing \`import Mathlib.…\` lines in a \`leanings-edits\` block (the editor checks with them added and the user chooses). Suggest only the minimal specific modules needed and avoid importing all of \`Mathlib\`. Use Mathlib definitions for mathematical concepts.`
+        : 'Use only the Lean 4 standard library (no Mathlib; `omega`, `decide`, `simp`, `grind` etc. are available).'
+    } Do not use \`sorry\` or \`axiom\`.
 - Follow the line of argument in the text and the document structure (premise groups, child sentences). Deriving the target sentence from its premise sentences makes the document's arrows show the argument.`,
     relationsSpec: (lines: string) => `## Declared relations
 
@@ -510,6 +525,7 @@ ${lines}`,
     ],
     formText: '`sentence <ID> "<new text>"` (text. A Lean string: escape `"` and `\\` with `\\`. No relations)',
     exampleText: 'sentence s_abc "Adding 0 to a natural number does not change it"',
+    formImport: '`import Mathlib.<module>` (Mathlib module to add, only when needed)',
     formFormal: '`sentence <ID> ≝ <term>` (formalization)',
     formProof: ['`sentence <ID> := <proof>` (proof)', '`sentence <ID> ⇐ <premise IDs …> := <proof>` (group proof)'],
     fixedText: 'sentence text',
@@ -519,9 +535,9 @@ ${lines}`,
     fixedFormal: 'formalizations',
     fixedProof: 'proofs',
     listSep: ', ',
-    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean) => `## How to answer
+    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean, canImport = false) => `## How to answer
 
-Put the suggested rewrites in code blocks of the following form (any number of blocks). One suggestion runs from a line starting with \`sentence\` up to the next \`sentence\` line (several lines are fine). Each is one of: ${forms}.
+Put the suggested rewrites in code blocks of the following form (any number of blocks). One suggestion runs from a line starting with \`sentence\` up to the next suggestion (several lines are fine)${canImport ? ', or a single `import Mathlib.…` line for a Mathlib module to add' : ''}. Each is one of: ${forms}.
 
 \`\`\`leanings-edits
 ${example}

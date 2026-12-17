@@ -342,6 +342,10 @@ export const ja = {
     hideTitle: '裏で続く。上の印から開き直せる',
     hide: '隠す（Esc）',
     applied: '入れた（⌘Z で戻せる）',
+    appliedModules: '入れた（Mathlib のモジュールを追加して読み直した）',
+    applyingModules: 'Mathlib のモジュールを追加してワークスペースを読み直している…',
+    addModule: 'Mathlib 追加',
+    modulesHelp: '追加する Mathlib のモジュール（ワークスペースのファイルすべてが import し、適用時に読み直す）',
     checking: 'Lean で確かめている…',
     editsHelp:
       '書き換え案（Lean で確かめた。新しく出たエラーだけを示す）。↑↓ で選び、Space で入れる・入れないを切り替える。新しい文を外すと、その下の新しい文も外れる',
@@ -364,6 +368,10 @@ export const ja = {
     retrying: (ai: string, n: number) => `Lean のエラーを ${ai} に渡して直させている（${n} 回目）…`,
     retryAnswer: (n: number) => `（Lean のエラーを渡した ${n} 回目の答え）`,
     cannotCheck: (e: string) => `確かめられない：${e}`,
+    unknownModule: (mod: string, cands: readonly string[]) =>
+      cands.length
+        ? `このバージョンの Mathlib にモジュール ${mod} はない（近いモジュール：${cands.join('・')}）`
+        : `このバージョンの Mathlib にモジュール ${mod} はない`,
     noHtml: '（答えに HTML がなかった）',
   },
   edits: {
@@ -390,6 +398,7 @@ export const ja = {
     premiseGroup: (xs: string) => `⇐ 前提の組：${xs}`,
     claimed: '⊢ 主張',
     item: (sym: string, kind: string, x: string) => `${sym} ${kind}：${x}`,
+    whereImport: (mod: string) => `import ${mod}`,
     whereFormal: (id: string) => `${id} の形式化`,
     whereProof: (id: string) => `${id} の証明`,
     whereLine: (id: string) => `${id} の本文の行`,
@@ -454,8 +463,8 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
   },
   /** AI に渡すプロンプト（commands.ts）。書き方の説明はこの言語で渡す */
   prompt: {
-    /** mathlib：文書が import している Mathlib のモジュール（ADR 0070） */
-    leaningsSpec: (mathlib: readonly string[]) => `## Leanings の形式化と証明
+    /** mathlib：Mathlib を使うワークスペースなら import しているモジュール（0 件なら空配列）、使わないなら null（ADR 0070・0113） */
+    leaningsSpec: (mathlib: readonly string[] | null) => `## Leanings の形式化と証明
 
 - 文 \`<ID>\` は同名の定数になる。未形式化の文は中身のない命題（\`Stmt "…"\`）。
 - \`sentence <ID> ≝ <項>\`：文の形式化。命題なら \`Prop\` の項、名詞・概念なら述語（例：\`fun n : Nat => …\`）でよい。項の中でほかの文の ID を定数として使える（名詞・概念の文を述語として形式化し、ほかの文から使うとよい）。
@@ -466,7 +475,13 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
 - \`sentence <ID> ⇐ <前提の ID …> := <証明>\`：文書に書いてある前提の組の証明（\`<前提1> → … → <ID>\` の項）。文書にある組の証明を直すときだけ使う。新しく書くときは \`:=\` の形。
 - 本文の \`[[ID]]\` はリンク先の文を指す（意味はリンク先の本文で読む）。
 - 量化・範囲・条件・否定・主張の強さを本文どおりに写す。「典型的には」「ふつうは」は \`→\` にしない。限定（\`∖\`）の子を持つ文も典型的に言える文で、例外なく言えるようには形式化しない：例外を列挙できるなら条件から除き（\`∀ x, Bird x → ¬ Penguin x → Flies x\`）、列挙できないなら自分の例外の述語を条件から除く（\`∀ x, Bird x → ¬ 例外 s_a x → Flies x\`。s_a はその文の ID。\`例外 s_a x\` は「x は文 s_a の例外」で、証明も反証もできない）。典型的な文を個体に当てはめる証明は、「t は s_a の例外でない」（\`¬ 例外 s_a t\`）と形式化した文を前提の組に入れる（典型性の仮定。書き手が引き受ける）。例外を述べる限定の子は \`∀ x, Penguin x → 例外 s_a x\` と形式化できる。経験則・価値判断・曖昧な文は無理に形式化しない。
-- ${mathlib.length ? `Lean 4 の標準ライブラリと、Mathlib のうち文書が import しているモジュール（${mathlib.map((m) => `\`${m}\``).join('・')}）とその依存先を使える。数学の概念は Mathlib の定義を使う。ほかのモジュールにしかない定義・定理は使えない（要るなら、どのモジュールを足せばよいかを書き手に伝える）。` : 'Lean 4 の標準ライブラリだけを使う（Mathlib はない。\`omega\`・\`decide\`・\`simp\`・\`grind\` などは使える）。'}\`sorry\`・\`axiom\` は使わない。
+- ${
+      mathlib !== null
+        ? mathlib.length
+          ? `Lean 4 の標準ライブラリと Mathlib を使える。文書が今 import しているモジュール（${mathlib.map((m) => `\`${m}\``).join('・')}）とその依存先に加えて、ほかのモジュールにしかない定義・定理が要るなら \`leanings-edits\` ブロックに \`import Mathlib.…\` を1行ずつ書いて追加を提案できる（エディタがそれを足して Lean で確かめ、ユーザーが選ぶ）。必要な最小限の具体的なモジュールだけを提案し、\`import Mathlib\` 全体は避ける。数学の概念は Mathlib の定義を使う。`
+          : `Lean 4 の標準ライブラリと Mathlib を使える（まだ import している Mathlib のモジュールはない）。Mathlib の定義・定理が要るなら \`leanings-edits\` ブロックに \`import Mathlib.…\` を1行ずつ書いて追加を提案できる（エディタがそれを足して Lean で確かめ、ユーザーが選ぶ）。必要な最小限の具体的なモジュールだけを提案し、\`import Mathlib\` 全体は避ける。数学の概念は Mathlib の定義を使う。`
+        : 'Lean 4 の標準ライブラリだけを使う（Mathlib はない。`omega`・`decide`・`simp`・`grind` などは使える）。'
+    }\`sorry\`・\`axiom\` は使わない。
 - 論証の筋は本文と文書の構造（前提の組・子の文）に従う。示したい文を前提の文から導く方が、文書の矢印が論証を表す。`,
     relationsSpec: (lines: string) => `## 宣言した関係
 
@@ -511,6 +526,7 @@ ${lines}`,
     ],
     formText: '`sentence <ID> "<新しい本文>"`（本文。Lean の文字列で、`"` と `\\` は `\\` で逃がす。関係は書かない）',
     exampleText: 'sentence s_abc "自然数に 0 を足しても変わらない"',
+    formImport: '`import Mathlib.<モジュール>`（追加する Mathlib のモジュール。必要なときだけ）',
     formFormal: '`sentence <ID> ≝ <項>`（形式化）',
     formProof: ['`sentence <ID> := <証明>`（証明）', '`sentence <ID> ⇐ <前提の ID …> := <証明>`（組の証明）'],
     fixedText: '文の本文',
@@ -520,9 +536,9 @@ ${lines}`,
     fixedFormal: '形式化',
     fixedProof: '証明',
     listSep: '・',
-    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean) => `## 返し方
+    editsSpec: (forms: string, example: string, fixed: string, canAdd: boolean, checked: boolean, canImport = false) => `## 返し方
 
-書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から、次の \`sentence\` の行の前まで（複数行でよい）。形は次のどれか：${forms}。
+書き換え案は、次の形のコードブロックに入れて返す（ブロックはいくつあってもよい）。1つの案は \`sentence\` で始まる行から次の案の前まで（複数行でよい）${canImport ? '、または追加する Mathlib モジュールの `import Mathlib.…` の1行' : ''}。形は次のどれか：${forms}。
 
 \`\`\`leanings-edits
 ${example}

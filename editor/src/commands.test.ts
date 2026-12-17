@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
-import { applyEdits, commandKeys, currentOf, describeError, editLabel, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
+import { applyEdits, commandKeys, currentOf, describeError, editLabel, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseImports, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
+import { suggestMathlibModules } from './mathlib.ts'
 import { rowOfEdit, settleRows, toggleRows } from './runCommand.ts'
 import { emptySentence, type Outline } from './model.ts'
 
@@ -365,4 +366,59 @@ test('定義の文（ADR 0105）は主張にできない。命題の文はでき
   assert.match(said, /主張にできない/)
   assert.equal(store.commit(update(store.outline, 's_c', (s) => void (s.claimed = true))), true)
   store.onRefuse = null
+})
+
+test('Mathlib のモジュール追加提案（ADR 0113）：parseImports・commandKeys・buildPrompt・近い候補', () => {
+  const ans = [
+    '理由',
+    '```leanings-edits',
+    'import Mathlib.Data.Nat.Prime.Basic -- 素数',
+    'import Leanings',
+    'sentence s_a ≝ Nat.Prime 2',
+    'import Mathlib.Data.Real.Basic',
+    'import Mathlib.Data.Nat.Prime.Basic',
+    'sentence s_b := by simp',
+    '```',
+  ].join('\n')
+  assert.deepEqual(parseImports(ans), ['Mathlib.Data.Nat.Prime.Basic', 'Mathlib.Data.Real.Basic'])
+  assert.deepEqual(parseEdits(ans, ['formal', 'proof']), [
+    { kind: 'formal', id: 's_a', text: 'Nat.Prime 2' },
+    { kind: 'proof', id: 's_b', text: 'by simp' },
+  ])
+
+  const src = 'import Mathlib.Data.Nat.Prime.Basic\nimport Leanings\n\nsentence s_a ≝ True\n'
+  const keys = commandKeys(src)
+  assert.equal(keys[0], 'import:Mathlib.Data.Nat.Prime.Basic')
+  assert.equal(keys[1], 'other')
+  assert.equal(describeError(keys, { line: 0, message: 'bad import' }), '- import Mathlib.Data.Nat.Prime.Basic：bad import')
+
+  const o = outline()
+  const formalCmd = parseCommand('b', 'f', '---\noutput: edits\n---\n形式化')
+  const pNull = buildPrompt(formalCmd, o, 'D.lean', 'import Leanings', ['s_a'], [], undefined, null)
+  assert.match(pNull, /標準ライブラリだけ/)
+  assert.doesNotMatch(pNull, /import Mathlib\.</)
+
+  const pEmpty = buildPrompt(formalCmd, o, 'D.lean', 'import Leanings', ['s_a'], [], undefined, [])
+  assert.match(pEmpty, /まだ import している Mathlib のモジュールはない/)
+  assert.match(pEmpty, /import Mathlib\.</)
+
+  const pSome = buildPrompt(formalCmd, o, 'D.lean', 'import Mathlib.Data.Real.Basic\nimport Leanings', ['s_a'], [], undefined, ['Mathlib.Data.Real.Basic'])
+  assert.match(pSome, /Mathlib\.Data\.Real\.Basic/)
+  assert.match(pSome, /import Mathlib\.</)
+
+  const textCmd = parseCommand('b', 't', '---\noutput: edits\nedits: text\n---\n本文')
+  const pText = buildPrompt(textCmd, o, 'D.lean', 'import Mathlib.Data.Real.Basic\nimport Leanings', ['s_a'], [], undefined, ['Mathlib.Data.Real.Basic'])
+  assert.doesNotMatch(pText, /import Mathlib\.</)
+
+  const avail = [
+    'Mathlib',
+    'Mathlib.Data.Nat.Prime.Basic',
+    'Mathlib.Data.Nat.Prime.Defs',
+    'Mathlib.Data.Nat.Prime.Factorial',
+    'Mathlib.Data.Real.Basic',
+    'Mathlib.Analysis.SpecialFunctions.Pow.Real',
+  ]
+  const cands = suggestMathlibModules('Mathlib.Data.Nat.Prime', avail, 3)
+  assert.deepEqual(cands.slice(0, 2), ['Mathlib.Data.Nat.Prime.Basic', 'Mathlib.Data.Nat.Prime.Defs'])
+  assert.equal(suggestMathlibModules('Mathlib.Data.Real.Basic.Defs', avail, 1)[0], 'Mathlib.Data.Real.Basic')
 })

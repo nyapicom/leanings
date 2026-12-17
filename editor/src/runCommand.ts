@@ -5,6 +5,8 @@ import { T } from './i18n/index.ts'
 import { displayText, outlineToLean, type Outline } from './model.ts'
 import { get } from './ops.ts'
 import { descendants, parsePlaces, retryPrompt, type AiCommand } from './commands.ts'
+import { headerWithMathlib, mathlibImports } from './workspace.ts'
+import { suggestMathlibModules } from './mathlib.ts'
 import {
   applyEdits,
   commandKeys,
@@ -20,13 +22,14 @@ import {
   linkedGroups,
   parentsOfEdit,
   parseEdits,
+  parseImports,
   pruneEdits,
   rangesOverlap,
   treeText,
   unchanged,
   type Edit,
 } from './edits.ts'
-import type { EditRow, PlaceRow, ResultState } from './Result.tsx'
+import type { EditRow, ModuleRow, PlaceRow, ResultState } from './Result.tsx'
 import { extractHtml } from './views.ts'
 
 /** 書き換え案が Lean で通らないとき、エラーを渡して AI にやり直させる回数（ADR 0028） */
@@ -46,8 +49,12 @@ export interface RunDeps {
   patch: (f: (r: ResultState) => ResultState) => void
   /** リンク先の文の表示 */
   label: (id: string) => string
-  /** 案を入れた文書の正本（確かめるファイル）。省けば文書全体を1ファイルにする（ADR 0063） */
-  toSource?: (o: Outline) => string
+  /** 案を入れた文書の正本（確かめるファイル）。extraModules があれば Mathlib の import に足す。省けば文書全体を1ファイルにする（ADR 0063・0113） */
+  toSource?: (o: Outline, extraModules?: readonly string[]) => string
+  /** Mathlib が有効なとき、現在 import しているモジュール（0 件なら空配列）。無効なら null / undefined（ADR 0113） */
+  currentModules?: readonly string[] | null
+  /** ワークスペースで使える Mathlib のモジュール一覧（提案があったときだけ呼ぶ。存在確認と近い候補に使う） */
+  getAvailableModules?: () => Promise<readonly string[]>
 }
 
 /**
@@ -90,8 +97,14 @@ export async function runAiCommand(
   }
   /** 今と同じ案は出さない */
   const changed = (es: Edit[]) => es.filter((e) => !unchanged(o, e) && inTarget(e))
+  const canSuggestModules = deps.currentModules != null && cmd.edits.some((x) => x === 'formal' || x === 'proof')
+  const currentMods = new Set(deps.currentModules ?? [])
+  const proposedModules = (ans: string) => (canSuggestModules ? parseImports(ans).filter((m) => !currentMods.has(m)) : [])
   let edits = changed(parseEdits(text, cmd.edits))
+  let modules = proposedModules(text)
   const rowOf = (e: Edit): EditRow => rowOfEdit(o, e, edits, deps.label)
+  const checkingMods = (ms: readonly string[]): ModuleRow[] | undefined =>
+    ms.length ? ms.map((m) => ({ module: m, status: 'checking', errors: '', accept: false })) : undefined
   const head = () =>
     outside.length
       ? T.run.outside(outside.map((id) => T.common.quote(displayText(get(o, id)?.text ?? id, deps.label).slice(0, 30))).join(' '))
@@ -103,16 +116,56 @@ export async function runAiCommand(
     roots.length && cmd.edits.some((x) => x === 'children' || x === 'arrange')
       ? (chosen: Edit[]) => ({ before: treeText(o, roots), after: treeText(applyEdits(o, pruneEdits(o, chosen)), roots) })
       : undefined
-  show({ title, text: head() + answers, busy: false, edits: edits.map(rowOf), compare })
-  if (!edits.length) return
+  show({ title, text: head() + answers, busy: false, edits: edits.map(rowOf), modules: checkingMods(modules), compare })
+  if (!edits.length && !modules.length) return
   const srcKeys = commandKeys(source)
+  const toSrc = (x: Outline, extra: readonly string[]) => {
+    if (deps.toSource) return deps.toSource(x, extra)
+    if (!extra.length) return outlineToLean(x)
+    const merged = [...new Set([...mathlibImports(x.header), ...extra])].sort()
+    return outlineToLean({ ...x, header: headerWithMathlib(x.header, merged) })
+  }
+  let available: readonly string[] | null = null
+  let availableSet: Set<string> | null = null
   try {
     // 入れる前のエラー（案で新しく出たものだけを見るため）
     const base = await leanCheck(source)
     const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
     for (let round = 0; ; round++) {
+      // 提案されたモジュールがワークスペースの Mathlib に実在するか確かめる（ADR 0113）
+      if (modules.length && !availableSet && deps.getAvailableModules) {
+        available = await deps.getAvailableModules()
+        availableSet = new Set(available)
+      }
+      const missing = availableSet ? modules.filter((m) => !availableSet!.has(m)) : []
+      const validMods = availableSet ? modules.filter((m) => availableSet!.has(m)) : modules
+      const missingReason = (m: string) => T.run.unknownModule(m, available ? suggestMathlibModules(m, available) : [])
+      // 存在しないモジュール名があるときは、無駄な lean_check を回さず近い候補を添えてやり直させる
+      if (missing.length && round < RETRIES) {
+        const modRows: ModuleRow[] = modules.map((m) =>
+          missing.includes(m)
+            ? { module: m, status: 'unknown', errors: missingReason(m), accept: false }
+            : { module: m, status: 'checking', errors: '', accept: false },
+        )
+        patch((r) => ({
+          ...r,
+          text: head() + answers,
+          edits: edits.map(rowOf),
+          modules: modRows,
+          busy: true,
+          note: T.run.retrying(aiName, round + 1),
+        }))
+        const errs = missing.map((m) => T.edits.errorLine(T.edits.whereImport(m), missingReason(m)))
+        const again = await ask(retryPrompt(prompt, answers, errs))
+        answers += `\n\n---\n${T.run.retryAnswer(round + 1)}\n\n${again}`
+        const byKey = new Map(edits.map((e) => [editKey(e), e]))
+        for (const e of changed(parseEdits(again, cmd.edits))) byKey.set(editKey(e), e)
+        edits = [...byKey.values()]
+        modules = [...new Set([...validMods, ...proposedModules(again)])]
+        continue
+      }
       const known = edits.filter((e) => !editProblem(o, e, edits))
-      const after = (deps.toSource ?? outlineToLean)(applyEdits(o, known))
+      const after = toSrc(applyEdits(o, known), validMods)
       const keys = commandKeys(after)
       const cand = await leanCheck(after)
       const fresh = cand.filter((m) => m.severity === 'error' && !old.has(`${keys[m.line]}\u0000${m.message}`))
@@ -120,7 +173,14 @@ export async function runAiCommand(
         const ks = editLineKeys(e)
         return fresh.filter((m) => ks.includes(keys[m.line])).map((m) => m.message)
       }
-      const mine = new Set(known.flatMap(editLineKeys))
+      const modRows: ModuleRow[] | undefined = modules.length
+        ? modules.map((m): ModuleRow => {
+            if (missing.includes(m)) return { module: m, status: 'unknown', errors: missingReason(m), accept: false }
+            const errs = fresh.filter((x) => keys[x.line] === `import:${m}`).map((x) => x.message)
+            return { module: m, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
+          })
+        : undefined
+      const mine = new Set([...known.flatMap(editLineKeys), ...validMods.map((m) => `import:${m}`)])
       const broken = fresh.filter((m) => !mine.has(keys[m.line]))
       const rows0 = edits.map((e): EditRow => {
         const r = rowOf(e)
@@ -129,11 +189,12 @@ export async function runAiCommand(
         return { ...r, status: errs.length ? 'error' : 'ok', errors: errs.join('\n'), accept: !errs.length }
       })
       const rows = settleRows(rows0)
-      const done = !fresh.length || round >= RETRIES
+      const done = (!fresh.length && !missing.length) || round >= RETRIES
       patch((r) => ({
         ...r,
         text: head() + answers,
         edits: rows,
+        modules: modRows,
         broken: broken.map((m) => describeError(keys, m).slice(2)),
         busy: !done,
         note: done ? undefined : T.run.retrying(aiName, round + 1),
@@ -146,6 +207,8 @@ export async function runAiCommand(
       for (const e of changed(parseEdits(again, cmd.edits))) byKey.set(editKey(e), e)
       // 取り下げた案（エラーが出たのに直されなかったもの）は残す（エラーのまま示す）
       edits = [...byKey.values()]
+      const okMods = (modRows ?? []).filter((m) => m.status === 'ok').map((m) => m.module)
+      modules = [...new Set([...okMods, ...proposedModules(again)])]
     }
   } catch (e) {
     patch((r) => ({
@@ -153,6 +216,7 @@ export async function runAiCommand(
       busy: false,
       note: undefined,
       edits: r.edits?.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: T.run.cannotCheck(String(e)) } : x)),
+      modules: r.modules?.map((x) => (x.status === 'checking' ? { ...x, status: 'error', errors: T.run.cannotCheck(String(e)) } : x)),
     }))
   }
 }
@@ -254,7 +318,7 @@ export interface JobLike {
   output: AiCommand['output']
   range: string[] | null
   waiting?: unknown
-  result: Pick<ResultState, 'busy' | 'applied' | 'edits' | 'places' | 'view'>
+  result: Pick<ResultState, 'busy' | 'applied' | 'edits' | 'modules' | 'places' | 'view'>
 }
 
 /** 実行中の範囲の編集を止めるか：書き換え案を作るコマンド（edits）の実行中だけロックする（report・html・place はロックしない） */
@@ -265,7 +329,7 @@ export function jobLocksRange(j: JobLike): boolean {
 /** 範囲の重なる次のコマンドを待たせるか：実行中・待機中、または未適用／未反映の結果（edits・place・html）が残っている間 */
 export function jobHoldsRange(j: JobLike): boolean {
   if (j.result.busy || !!j.waiting) return true
-  if (j.output === 'edits') return !j.result.applied && (j.result.edits?.length ?? 0) > 0
+  if (j.output === 'edits') return !j.result.applied && ((j.result.edits?.length ?? 0) > 0 || (j.result.modules?.length ?? 0) > 0)
   if (j.output === 'place') return (j.result.places?.length ?? 0) > 0 && !j.result.places?.some((p) => p.done)
   if (j.output === 'html') return !!j.result.view && !j.result.view.attached
   return false

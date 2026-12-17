@@ -117,9 +117,13 @@ export function targetIds(target: CommandTarget, cursor: string[], o?: Outline, 
 const P = T.prompt
 
 /** 書き換え案の返し方（edits のコマンドに、エディタが足す） */
-function editsSpec(scopes: EditScope[]): string {
+function editsSpec(scopes: EditScope[], canImportMathlib = false): string {
   const forms: string[] = []
   const example: string[] = []
+  if (canImportMathlib) {
+    forms.push(P.formImport)
+    example.push('import Mathlib.Data.Nat.Prime.Basic')
+  }
   if (scopes.includes('arrange')) {
     forms.push(P.formArrange(scopes.includes('text')))
     example.push(...P.exampleArrange)
@@ -146,7 +150,7 @@ function editsSpec(scopes: EditScope[]): string {
     !scopes.includes('proof') && P.fixedProof,
   ].filter(Boolean)
   const checked = scopes.some((x) => x === 'formal' || x === 'proof')
-  return P.editsSpec(forms.join(P.listSep), example.join('\n'), fixed.join(P.listSep), scopes.includes('children') || scopes.includes('arrange'), checked)
+  return P.editsSpec(forms.join(P.listSep), example.join('\n'), fixed.join(P.listSep), scopes.includes('children') || scopes.includes('arrange'), checked, canImportMathlib)
 }
 
 /** 文の親（関係を持っている文）と、どの関係の子か */
@@ -159,9 +163,23 @@ export function parentsOf(o: Outline, id: string): { id: string; text: string }[
   return out
 }
 
-/** AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき）。view は対象の文の行に今付いている HTML（output が html のとき） */
-export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: string, ids: string[], errors: string[] = [], view?: string): string {
+/**
+ * AI に渡すプロンプト。errors は今の Lean のエラー（行の場所つき）。view は対象の文の行に今付いている HTML（output が html のとき）。
+ * mathlib はワークスペースが Mathlib を使うなら import 中のモジュール（0 件なら空配列）、使わないなら null（省けばソースから推定）
+ */
+export function buildPrompt(
+  cmd: AiCommand,
+  o: Outline,
+  path: string,
+  source: string,
+  ids: string[],
+  errors: string[] = [],
+  view?: string,
+  mathlib?: readonly string[] | null,
+): string {
   const label = (id: string) => get(o, id)?.text
+  const resolvedMathlib = mathlib !== undefined ? mathlib : (() => { const ms = mathlibImports(source); return ms.length ? ms : null })()
+  const canFormal = cmd.edits.some((x) => x === 'formal' || x === 'proof')
   const parts = [
     P.intro(path),
     tag(P.steps, cmd.body),
@@ -176,8 +194,8 @@ export function buildPrompt(cmd: AiCommand, o: Outline, path: string, source: st
     }
     if (cmd.edits.includes('arrange')) parts.push(P.arrangeSpec(cmd.edits.includes('text')))
     else if (cmd.edits.includes('children')) parts.push(P.childrenSpec)
-    if (cmd.edits.some((x) => x === 'formal' || x === 'proof')) parts.push(P.leaningsSpec(mathlibImports(source)))
-    parts.push(editsSpec(cmd.edits))
+    if (canFormal) parts.push(P.leaningsSpec(resolvedMathlib))
+    parts.push(editsSpec(cmd.edits, canFormal && resolvedMathlib !== null))
   }
   if (ids.length) {
     const lines = ids.map((id) => {

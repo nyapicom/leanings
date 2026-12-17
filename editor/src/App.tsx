@@ -243,8 +243,8 @@ export default function App() {
         }
         st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobRunning(j.name) })
       } else if (!j.result.applied && !j.result.view?.attached) {
-        const n = j.result.edits?.length
-        st.labels.push({ id: root, job: j.id, busy: false, text: T.app.jobFinished(j.name, n ?? 0) })
+        const n = (j.result.edits?.length ?? 0) + (j.result.modules?.length ?? 0)
+        st.labels.push({ id: root, job: j.id, busy: false, text: T.app.jobFinished(j.name, n) })
       }
     }
     store.onRefuse = setStatus
@@ -1053,7 +1053,7 @@ export default function App() {
     const basePaths = [...new Set(ids.map((x) => homeOf(o, x)).filter((x): x is string => !!x))]
     if (!basePaths.length && p) basePaths.push(p)
     const beforeMap = new Map(o.sentences.map((s) => [s.id, s]))
-    const toSource = (x: Outline) => {
+    const toSource = (x: Outline, extraModules: readonly string[] = []) => {
       const h = homesOf(x)
       const paths = new Set(basePaths)
       for (const s of x.sentences) {
@@ -1063,7 +1063,8 @@ export default function App() {
           if (fp) paths.add(fp)
         }
       }
-      return combinedSource(x, lakeRoot.current, [...paths], store.derived, mathlibRef.current ?? []).source
+      const mods = [...new Set([...(mathlibRef.current ?? []), ...extraModules])].sort()
+      return combinedSource(x, lakeRoot.current, [...paths], store.derived, mods).source
     }
     const initial = combinedSource(o, lakeRoot.current, basePaths, store.derived, mathlibRef.current ?? [])
     const source = initial.source
@@ -1078,15 +1079,19 @@ export default function App() {
     })
     const title = job.result.title
     const id = job.id
+    const ws = workspaceRef.current
+    const curMathlib = mathlibRef.current
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
     const view = cmd.output === 'html' ? store.attach.views[ids[0]] : undefined
-    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view), title, aiLabel(use), {
+    await runAiCommand(cmd, o, source, buildPrompt(cmd, o, p, source, ids, nowErrors, view, curMathlib), title, aiLabel(use), {
       ask: (prompt) => invoke('ai_run', { provider: providerOf(use), prompt, path: p }),
       leanCheck: (text) => invoke<LeanMsg[]>('lean_check', { path: p, text }),
       show: (r) => updateJob(id, () => r),
       patch: (f) => updateJob(id, f),
       label: (id) => labelOf(o, id) || id,
       toSource,
+      currentModules: curMathlib,
+      getAvailableModules: curMathlib !== null ? () => invoke<string[]>('mathlib_modules', { dir: ws }) : undefined,
     }, ids)
     // 最後の結果が描かれてから読む
     await new Promise((r) => setTimeout(r, 0))
@@ -1094,11 +1099,11 @@ export default function App() {
     if (!done) return
     if (openJobRef.current !== id) setStatus(T.app.jobDone(cmd.title))
     // アプリを見ていなければ OS の通知で知らせる（ADR 0044）
-    const n = done.result.edits?.length
+    const n = (done.result.edits?.length ?? 0) + (done.result.modules?.length ?? 0)
     const isErr = done.result.text.startsWith(T.common.errorPrefix)
     // 「誤訳を直す」で問題なし（案 0 件・エラーなし）なら確認済みにする（ADR 0111）
     if (cmd.id === 'builtin:fix-formal' && !isErr && !n) confirmFormal(ids)
-    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, n, isErr))
+    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, n || undefined, isErr))
   }
   const startJobRef = useRef(startJob)
   startJobRef.current = startJob
@@ -1115,15 +1120,17 @@ export default function App() {
   }, [jobs])
 
 
-  /** 選んだ書き換え案を入れる（1回の取り消しで戻る） */
-  const applyChosen = () => {
+  /** 選んだ書き換え案と Mathlib モジュール追加案を入れる（モジュール追加がなければ1回の取り消しで戻る） */
+  const applyChosen = async () => {
     const job = jobs.find((j) => j.id === openJob)
-    if (!job?.result.edits || !editor) return
+    if (!job || !editor || (!job.result.edits && !job.result.modules)) return
     const o = store.outline
+    const editRows = job.result.edits ?? []
+    const modRows = job.result.modules ?? []
     // 頼んだ後に変わった文への案は入れない（ADR 0041）。ほかのコマンドの実行中の範囲の文への案も入れない（ADR 0042）
-    const stale = staleKeys(job.snapshot, o, job.result.edits.filter((e) => e.accept).map((e) => e.edit))
+    const stale = staleKeys(job.snapshot, o, editRows.filter((e) => e.accept).map((e) => e.edit))
     const busyIn = (id: string) => store.locked.has(id) || store.locked.has('*')
-    const rows = job.result.edits.map((e) =>
+    const rows = editRows.map((e) =>
       stale.has(e.key)
         ? { ...e, status: 'unknown' as const, accept: false, errors: T.app.staleEdit }
         : e.accept && busyIn(e.edit.id)
@@ -1131,10 +1138,64 @@ export default function App() {
           : e,
     )
     const chosen = rows.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
+    const chosenMods = modRows.filter((m) => m.accept && m.status !== 'unknown').map((m) => m.module)
+    const addMods = chosenMods.filter((m) => mathlibRef.current && !mathlibRef.current.includes(m))
+
     // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
-    const done = chosen.length > 0 && store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
+    let done = chosen.length > 0 && store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
     if (done && job.cmdId === 'builtin:fix-formal') confirmFormal(job.range ?? [])
-    updateJob(job.id, (r) => ({ ...r, edits: rows, applied: done || r.applied }))
+
+    if (addMods.length > 0 && workspace && mathlibRef.current) {
+      // 追加する Mathlib モジュールがあるときは、新しい import 付きで書き出してからワークスペースを読み直す（ADR 0070・0113）
+      const nextMods = [...new Set([...mathlibRef.current, ...addMods])].sort()
+      updateJob(job.id, (r) => ({
+        ...r,
+        ...(editRows.length ? { edits: rows } : {}),
+        busy: true,
+        note: T.result.applyingModules,
+      }))
+      clearTimeout(timer.current)
+      store.settleHomes()
+      const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
+      const curOutline = cut ? dropUnshown(store.outline, cut, []) : store.outline
+      const prevMods = mathlibRef.current
+      mathlibRef.current = nextMods
+      setMathlib(nextMods)
+      let addedOk = false
+      try {
+        const { files } = fileOutlines(curOutline, lakeRoot.current, store.derived, nextMods)
+        for (const [p, part] of files) {
+          const text = outlineToLean(part)
+          if (text === lastTexts.current.get(p)) continue
+          if (lastTexts.current.get(p) === undefined && !part.sentences.length) continue
+          lastTexts.current.set(p, text)
+          await invoke('write_file', { path: p, content: text, workspace })
+        }
+        await invoke('set_mathlib_modules', { dir: workspace, modules: nextMods })
+        await openWorkspace(workspace)
+        addedOk = true
+        done = true
+      } catch (e) {
+        mathlibRef.current = prevMods
+        setMathlib(prevMods)
+        setStatus(T.common.error(String(e)))
+      }
+      updateJob(job.id, (r) => ({
+        ...r,
+        ...(editRows.length ? { edits: rows } : {}),
+        busy: false,
+        note: undefined,
+        applied: done || r.applied,
+        appliedModules: addedOk || r.appliedModules,
+      }))
+    } else {
+      const alreadyHasMods = chosenMods.length > 0 && addMods.length === 0
+      updateJob(job.id, (r) => ({
+        ...r,
+        ...(editRows.length ? { edits: rows } : {}),
+        applied: done || alreadyHasMods || r.applied,
+      }))
+    }
     if (stale.size) setStatus(T.app.staleSkipped(stale.size))
   }
 
@@ -1411,7 +1472,7 @@ export default function App() {
         <Result
           result={report}
           onChange={(r) => updateJob(openJob, () => r)}
-          onApply={applyChosen}
+          onApply={() => void applyChosen()}
           hasView={(id) => id in views}
           onAttach={() => {
             const job = jobs.find((j) => j.id === openJob)
@@ -1461,7 +1522,9 @@ export default function App() {
             {j.name.replace(/\s*[（(][^（(]*[）)]$/, '')}
             {T.common.dot}
             {j.where}
-            {!j.result.busy && j.result.edits?.length && !j.result.applied ? T.app.jobChipEdits(j.result.edits.length) : ''}
+            {!j.result.busy && (j.result.edits?.length ?? 0) + (j.result.modules?.length ?? 0) > 0 && !j.result.applied
+              ? T.app.jobChipEdits((j.result.edits?.length ?? 0) + (j.result.modules?.length ?? 0))
+              : ''}
           </button>
         ))}
         <span className={`status${loading ? ' loading' : ''}`} title={status}>

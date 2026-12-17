@@ -1255,6 +1255,8 @@ header .status.loading::before {
 .edit-head { display: flex; gap: 8px; align-items: center; }
 .edit-head input[type="checkbox"] { flex: none; margin: 0; cursor: pointer; }
 .edit-text { flex: 1; font-weight: 500; min-width: 0; }
+.edit-text.mono { font-family: var(--font-mono); font-size: 12.5px; }
+.module-note { margin-top: 6px; font-size: 12px; }
 .edit-status { color: var(--muted); font-size: 12px; font-weight: 500; flex: none; }
 .edit-row.ok .edit-status { color: var(--proof); }
 .edit-row.error .edit-status { color: var(--error); }

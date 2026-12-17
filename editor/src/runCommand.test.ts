@@ -111,4 +111,95 @@ test('キューと編集ロック：edits 実行中だけロックし、範囲�
   const aReport = mk(1, 'report', ['s_a'], { result: { busy: false } })
   assert.deepEqual(startableJobs([aEmpty, bSame], new Set()), [2])
   assert.deepEqual(startableJobs([aReport, bSame], new Set()), [2])
+
+  // モジュール追加提案だけ未適用の間も、範囲が重なる後続ジョブを待たせる（ADR 0113）
+  const dummyMod = { module: 'Mathlib.Data.Real.Basic', status: 'ok' as const, errors: '', accept: true }
+  const aModOnly = mk(1, 'edits', ['s_a'], { result: { busy: false, edits: [], modules: [dummyMod], applied: false } })
+  assert.equal(jobHoldsRange(aModOnly), true)
+  assert.deepEqual(startableJobs([aModOnly, bSame], new Set()), [])
+})
+
+test('Mathlib のモジュール追加提案（ADR 0113）：追加して確かめ、既存 import は省く', async () => {
+  const checked: string[] = []
+  const ui = panel()
+  const ans = [
+    '```leanings-edits',
+    'import Mathlib.Data.Real.Basic',
+    'import Mathlib.Data.Nat.Prime.Basic',
+    'sentence s_a ≝ Nat.Prime 2',
+    '```',
+  ].join('\n')
+  const o: Outline = { ...outline, header: 'import Mathlib.Data.Real.Basic\nimport Leanings' }
+  await runAiCommand(cmd, o, outlineToLean(o), '最初', '題', 'AI', {
+    ...ui.deps,
+    ask: async () => ans,
+    leanCheck: async (text) => {
+      checked.push(text)
+      // 追加されたモジュールが入っていなければエラーにする
+      const line = text.split('\n').findIndex((l) => l.includes('Nat.Prime 2'))
+      if (line >= 0 && !text.includes('import Mathlib.Data.Nat.Prime.Basic')) return [{ line, severity: 'error', message: 'unknown Nat.Prime' }]
+      return []
+    },
+    currentModules: ['Mathlib.Data.Real.Basic'],
+    getAvailableModules: async () => ['Mathlib.Data.Real.Basic', 'Mathlib.Data.Nat.Prime.Basic'],
+  })
+  const r = ui.get()
+  assert.equal(r.busy, false)
+  // 既に import 済みの Mathlib.Data.Real.Basic は提案に含めない
+  assert.deepEqual(r.modules, [{ module: 'Mathlib.Data.Nat.Prime.Basic', status: 'ok', errors: '', accept: true }])
+  assert.equal(r.edits?.[0].status, 'ok')
+  assert.equal(r.edits?.[0].accept, true)
+  assert.ok(checked[1].includes('import Mathlib.Data.Nat.Prime.Basic'))
+})
+
+test('Mathlib のモジュール追加提案（ADR 0113）：存在しないモジュールは近い候補を添えてやり直させる', async () => {
+  const prompts: string[] = []
+  const checked: string[] = []
+  const answers = [
+    '```leanings-edits\nimport Mathlib.Data.Nat.Prime\nsentence s_a ≝ Nat.Prime 2\n```',
+    '```leanings-edits\nimport Mathlib.Data.Nat.Prime.Basic\n```',
+  ]
+  const ui = panel()
+  await runAiCommand(cmd, outline, outlineToLean(outline), '最初', '題', 'AI', {
+    ...ui.deps,
+    ask: async (p) => (prompts.push(p), answers.shift()!),
+    leanCheck: async (text) => (checked.push(text), []),
+    currentModules: [],
+    getAvailableModules: async () => ['Mathlib.Data.Nat.Prime.Basic', 'Mathlib.Data.Nat.Prime.Defs'],
+  })
+  assert.equal(prompts.length, 2)
+  // 1回目のやり直しプロンプトに近いモジュール候補が含まれる
+  assert.match(prompts[1], /Mathlib\.Data\.Nat\.Prime\.Basic/)
+  // 存在しないモジュールだけの段階では無駄な leanCheck を回さない（base + 最終回の2回だけ）
+  assert.equal(checked.length, 2)
+  assert.ok(checked[1].includes('import Mathlib.Data.Nat.Prime.Basic'))
+  const r = ui.get()
+  assert.deepEqual(r.modules, [{ module: 'Mathlib.Data.Nat.Prime.Basic', status: 'ok', errors: '', accept: true }])
+  assert.equal(r.edits?.[0].status, 'ok')
+  assert.equal(r.edits?.[0].accept, true)
+})
+
+test('Mathlib のモジュール追加提案（ADR 0113）：モジュールのみの提案・Mathlib 無効時は無視', async () => {
+  const ui1 = panel()
+  await runAiCommand(cmd, outline, outlineToLean(outline), '最初', '題', 'AI', {
+    ...ui1.deps,
+    ask: async () => '```leanings-edits\nimport Mathlib.Data.Real.Basic\n```',
+    leanCheck: async () => [],
+    currentModules: [],
+    getAvailableModules: async () => ['Mathlib.Data.Real.Basic'],
+  })
+  assert.deepEqual(ui1.get().modules, [{ module: 'Mathlib.Data.Real.Basic', status: 'ok', errors: '', accept: true }])
+  assert.equal(ui1.get().edits?.length, 0)
+
+  // Mathlib 無効（currentModules: null）なら import 提案は拾わない
+  const ui2 = panel()
+  await runAiCommand(cmd, outline, outlineToLean(outline), '最初', '題', 'AI', {
+    ...ui2.deps,
+    ask: async () => '```leanings-edits\nimport Mathlib.Data.Real.Basic\n```',
+    leanCheck: async () => {
+      throw new Error('should not check')
+    },
+    currentModules: null,
+  })
+  assert.equal(ui2.get().modules, undefined)
 })

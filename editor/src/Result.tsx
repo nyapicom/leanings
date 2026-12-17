@@ -16,6 +16,14 @@ function ViewPreview(props: { html: string; title: string }) {
   return <div className="view-preview" ref={box} />
 }
 
+/** 追加提案された Mathlib のモジュール（ADR 0113） */
+export interface ModuleRow {
+  module: string
+  status: 'checking' | 'ok' | 'error' | 'unknown'
+  errors: string
+  accept: boolean
+}
+
 export interface EditRow {
   key: string
   edit: Edit
@@ -57,12 +65,16 @@ export interface ResultState {
   title: string
   text: string
   busy: boolean
+  /** 追加提案された Mathlib のモジュール（ADR 0113） */
+  modules?: ModuleRow[]
   /** 書き換え案（output が edits のとき） */
   edits?: EditRow[]
   /** 案を入れると通らなくなる証明・ほかのエラー */
   broken?: string[]
   applied?: boolean
-  /** 進み具合（やり直し中など） */
+  /** Mathlib のモジュールを追加してワークスペースを読み直した（Undo で戻らないので表示を分ける） */
+  appliedModules?: boolean
+  /** 進み具合（やり直し中・適用中など） */
   note?: string
   /** 選んだ案を入れる前と後の、対象の下の木（子を足す・並べ替える案。ADR 0040） */
   compare?: (chosen: Edit[]) => { before: string; after: string }
@@ -89,15 +101,25 @@ export function Result(props: {
   const r = props.result
   const rows = useRef<(HTMLDivElement | null)[]>([])
   const hasEdits = !!r.edits?.length
-  const checking = r.edits?.some((e) => e.status === 'checking')
-  const chosen = r.edits?.filter((e) => e.accept) ?? []
+  const hasModules = !!r.modules?.length
+  const hasProposals = hasEdits || hasModules
+  const modLen = r.modules?.length ?? 0
+  const checking = !!(r.edits?.some((e) => e.status === 'checking') || r.modules?.some((m) => m.status === 'checking'))
+  const chosenEdits = r.edits?.filter((e) => e.accept) ?? []
+  const chosenMods = r.modules?.filter((m) => m.accept) ?? []
+  const chosenCount = chosenEdits.length + chosenMods.length
   // 案が出たら最初の案に焦点を置く（↑↓・Space・⌘Enter で操作できるように）
   const hasPlaces = !!r.places?.length
   useEffect(() => {
-    if ((hasEdits || hasPlaces) && !r.busy) rows.current[0]?.focus()
-  }, [hasEdits, hasPlaces, r.busy])
+    if ((hasProposals || hasPlaces) && !r.busy) rows.current[0]?.focus()
+  }, [hasProposals, hasPlaces, r.busy])
   const toggle = (i: number) => props.onChange({ ...r, edits: toggleRows(r.edits!, i) })
-  const usable = chosen.filter((e) => e.status !== 'unknown').map((e) => e.edit)
+  const toggleModule = (i: number) =>
+    props.onChange({
+      ...r,
+      modules: r.modules!.map((m, j) => (j === i && m.status !== 'unknown' ? { ...m, accept: !m.accept } : m)),
+    })
+  const usable = chosenEdits.filter((e) => e.status !== 'unknown').map((e) => e.edit)
   const cmp = hasEdits && r.compare && !checking ? r.compare(usable) : null
 
   return (
@@ -106,7 +128,7 @@ export function Result(props: {
         className="report"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosen.length && !checking && !r.busy && !r.applied) {
+          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosenCount && !checking && !r.busy && !r.applied) {
             e.preventDefault()
             props.onApply()
           } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && r.view && !r.view.attached) {
@@ -118,9 +140,9 @@ export function Result(props: {
         <div className="report-head">
           <strong>{r.title}</strong>
           <span className="report-head-actions">
-            {hasEdits && !r.applied && (
-              <button className="btn-primary" disabled={!chosen.length || checking || r.busy} onClick={props.onApply}>
-                {T.result.apply(chosen.length)}
+            {hasProposals && !r.applied && (
+              <button className="btn-primary" disabled={!chosenCount || checking || r.busy} onClick={props.onApply}>
+                {T.result.apply(chosenCount)}
               </button>
             )}
             {r.view && !r.view.attached && (
@@ -139,17 +161,51 @@ export function Result(props: {
           </span>
         </div>
         <div className="result-body">
-          {hasEdits && (
+          {hasProposals && (
             <div className="edits">
               <div className="muted">
                 {r.applied
-                  ? T.result.applied
+                  ? r.appliedModules
+                    ? T.result.appliedModules
+                    : T.result.applied
                   : r.note
                     ? r.note
                     : checking
                     ? T.result.checking
-                    : T.result.editsHelp}
+                    : hasEdits
+                    ? T.result.editsHelp
+                    : T.result.modulesHelp}
               </div>
+              {hasModules && hasEdits && !r.applied && !r.note && !checking && <div className="muted">{T.result.modulesHelp}</div>}
+              {hasModules &&
+                r.modules!.map((m, i) => (
+                  <div
+                    key={`import:${m.module}`}
+                    ref={(el) => void (rows.current[i] = el)}
+                    tabIndex={0}
+                    className={`edit-row module-row ${m.status}`}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                        ev.preventDefault()
+                        rows.current[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
+                      } else if (ev.key === ' ' && !r.applied && m.status !== 'unknown') {
+                        ev.preventDefault()
+                        toggleModule(i)
+                      }
+                    }}
+                  >
+                    <div className="edit-head">
+                      <input type="checkbox" tabIndex={-1} checked={m.accept} disabled={r.applied || m.status === 'unknown'} onChange={() => toggleModule(i)} />
+                      <span className="edit-kind">{T.result.addModule}</span>
+                      <span className="edit-text mono">{m.module}</span>
+                      <span className="edit-status">
+                        {m.status === 'checking' ? T.result.statusChecking : m.status === 'ok' ? T.result.statusOk : m.status === 'error' ? T.result.statusError : T.result.statusUnknown}
+                      </span>
+                    </div>
+                    {m.module === 'Mathlib' && <div className="muted module-note">{T.app.mathlibWhole}</div>}
+                    {m.errors && <pre className="edit-errors">{m.errors}</pre>}
+                  </div>
+                ))}
               {cmp && cmp.before !== cmp.after && (
                 <div className="edit-compare">
                   <div>
@@ -162,35 +218,36 @@ export function Result(props: {
                   </div>
                 </div>
               )}
-              {r.edits!.map((e, i) => (
-                <div
-                  key={e.key}
-                  ref={(el) => void (rows.current[i] = el)}
-                  tabIndex={0}
-                  className={`edit-row ${e.status}`}
-                  onKeyDown={(ev) => {
-                    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-                      ev.preventDefault()
-                      rows.current[i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
-                    } else if (ev.key === ' ' && !r.applied) {
-                      ev.preventDefault()
-                      toggle(i)
-                    }
-                  }}
-                >
-                  <div className="edit-head">
-                    <input type="checkbox" tabIndex={-1} checked={e.accept} disabled={r.applied} onChange={() => toggle(i)} />
-                    <span className="edit-kind">{e.label}</span>
-                    <span className="edit-text">{e.text}</span>
-                    <span className="edit-status">
-                      {e.status === 'checking' ? T.result.statusChecking : e.status === 'ok' ? T.result.statusOk : e.status === 'error' ? T.result.statusError : T.result.statusUnknown}
-                    </span>
+              {hasEdits &&
+                r.edits!.map((e, i) => (
+                  <div
+                    key={e.key}
+                    ref={(el) => void (rows.current[modLen + i] = el)}
+                    tabIndex={0}
+                    className={`edit-row ${e.status}`}
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                        ev.preventDefault()
+                        rows.current[modLen + i + (ev.key === 'ArrowDown' ? 1 : -1)]?.focus()
+                      } else if (ev.key === ' ' && !r.applied) {
+                        ev.preventDefault()
+                        toggle(i)
+                      }
+                    }}
+                  >
+                    <div className="edit-head">
+                      <input type="checkbox" tabIndex={-1} checked={e.accept} disabled={r.applied} onChange={() => toggle(i)} />
+                      <span className="edit-kind">{e.label}</span>
+                      <span className="edit-text">{e.text}</span>
+                      <span className="edit-status">
+                        {e.status === 'checking' ? T.result.statusChecking : e.status === 'ok' ? T.result.statusOk : e.status === 'error' ? T.result.statusError : T.result.statusUnknown}
+                      </span>
+                    </div>
+                    <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
+                    <pre className="edit-new">{e.next}</pre>
+                    {e.errors && <pre className="edit-errors">{e.errors}</pre>}
                   </div>
-                  <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
-                  <pre className="edit-new">{e.next}</pre>
-                  {e.errors && <pre className="edit-errors">{e.errors}</pre>}
-                </div>
-              ))}
+                ))}
               {!!r.broken?.length && (
                 <div className="edit-broken">
                   <div>{T.result.combined}</div>
