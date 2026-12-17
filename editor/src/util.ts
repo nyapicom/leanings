@@ -24,3 +24,11 @@ export function recall(key: string): string | null {
     return null
   }
 }
+
+/** IME 変換中（または WebKit で変換確定の Enter に付く keyCode === 229）なら true */
+export function isIme(
+  e: Pick<KeyboardEvent, 'isComposing' | 'keyCode' | 'key'> | { nativeEvent: Pick<KeyboardEvent, 'isComposing' | 'keyCode' | 'key'> },
+): boolean {
+  const ev = 'nativeEvent' in e ? e.nativeEvent : e
+  return ev.isComposing || ev.keyCode === 229 || ev.key === 'Process'
+}

@@ -6,6 +6,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import { allHits, searchHits, searchKey } from './search.ts'
 import { store } from './store.ts'
 import { pullTexts } from './editor/index.ts'
+import { isIme } from './util.ts'
 
 /** null は閉じている。current は今の文の ID */
 type SearchState = { query: string; current: string | null } | null
@@ -99,7 +100,8 @@ export function useSearch(editor: Editor | null, backToEditor: () => void) {
         value={search.query}
         onChange={(e) => changeQuery(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          if (isIme(e)) return
+          if (e.key === 'Enter') {
             e.preventDefault()
             step(e.shiftKey ? -1 : 1)
           } else if (e.key === 'Escape') {

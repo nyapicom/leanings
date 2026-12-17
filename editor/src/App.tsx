@@ -24,7 +24,7 @@ import { notifyAway } from './notify.ts'
 import { definitionsOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
 import { markChecked, parseBaselines, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from './staleFormal.ts'
 import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
-import { baseName, recall, relativeTo, remember } from './util.ts'
+import { baseName, isIme, recall, relativeTo, remember } from './util.ts'
 import {
   currentOcc,
   dropUnshown,
@@ -447,7 +447,7 @@ export default function App() {
           if (editor) pullTexts(editor)
           store.travel(e.shiftKey ? 1 : -1)
         })
-      else if (e.key === 'Escape') {
+      else if (e.key === 'Escape' && !isIme(e)) {
         if (reportRef.current) editor?.commands.focus()
         closeJobRef.current(openJobRef.current)
         // 設定の欄はここで閉じると中のキーの処理まで届かないので、ここでエディタに戻す
@@ -467,7 +467,7 @@ export default function App() {
   // （欄を閉じた Esc でも）。ほかの処理が済んだ後（泡立ちの最後）に止める。変換中の Esc は IME に任せる
   useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) e.preventDefault()
+      if (e.key === 'Escape' && !isIme(e)) e.preventDefault()
     }
     window.addEventListener('keydown', onEsc)
     return () => window.removeEventListener('keydown', onEsc)

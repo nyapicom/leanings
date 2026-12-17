@@ -6,6 +6,7 @@ import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, typ
 import { targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationStyles, type Relation, type RelationStyle } from './model.ts'
+import { isIme } from './util.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
 
@@ -198,7 +199,7 @@ function AiSection(props: AiSectionProps) {
         </div>
         <div className="ai-add">
           <input className="ai-add-name" placeholder={T.settings.name} value={name} onChange={(e) => setName(e.target.value)} />
-          <input placeholder={T.settings.command} value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+          <input placeholder={T.settings.command} value={command} onChange={(e) => setCommand(e.target.value)} onKeyDown={(e) => !isIme(e) && e.key === 'Enter' && add()} />
           <button onClick={add} disabled={!name.trim() || !command.trim()}>
             {T.settings.add}
           </button>
@@ -232,7 +233,7 @@ function ModelPicker({ entry: e, onChange }: { entry: AiEntry; onChange: (c: AiC
           title={T.settings.modelName}
           defaultValue={model}
           onBlur={(ev) => ev.target.value.trim() !== model && onChange(withModel(e, ev.target.value.trim()))}
-          onKeyDown={(ev) => ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()}
+          onKeyDown={(ev) => !isIme(ev) && ev.key === 'Enter' && (ev.target as HTMLInputElement).blur()}
         />
       )}
       {efforts.length > 0 && (
@@ -540,7 +541,7 @@ function RelationsSection(props: RelationsSectionProps) {
             value={name}
             aria-invalid={!!name && !okName}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && add()}
+            onKeyDown={(e) => !isIme(e) && e.key === 'Enter' && add()}
           />
           {styleSelect(style, setStyle)}
           <button onClick={add} disabled={!okName || !label.trim() || !symbol.trim()}>

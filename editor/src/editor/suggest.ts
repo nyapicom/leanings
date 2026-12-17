@@ -7,6 +7,7 @@ import { emptySentence, newId } from '../model.ts'
 import { addSentence } from '../ops.ts'
 import { store } from '../store.ts'
 import { orderKey, ranker, recordPick } from '../rank.ts'
+import { isIme } from '../util.ts'
 import { currentOcc, hintHere, labelOf, pullTexts } from './view.ts'
 
 // ---- `[[` で文の候補 ----
@@ -96,6 +97,7 @@ export const LinkSuggest = Extension.create({
               place(props.clientRect?.())
             },
             onKeyDown: ({ event }) => {
+              if (isIme(event)) return false
               if (event.key === 'ArrowDown') index = (index + 1) % Math.max(items.length, 1)
               else if (event.key === 'ArrowUp') index = (index - 1 + items.length) % Math.max(items.length, 1)
               else if (event.key === 'Enter') {

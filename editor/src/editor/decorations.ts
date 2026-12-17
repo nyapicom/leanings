@@ -1,5 +1,6 @@
 // 行に重ねる印：2回目以降の出現の開く・畳む、支えの畳み（ADR 0035）、Lean のエラー、証明の状態（ADR 0011・0016・0020）。
 import { T } from '../i18n/index.ts'
+import { isIme } from '../util.ts'
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -271,7 +272,7 @@ function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElemen
     cancelled = false
   }
   text.onkeydown = (e) => {
-    if (e.isComposing || e.keyCode === 229) return
+    if (isIme(e)) return
     const items = () => [...document.querySelectorAll<HTMLElement>(`.basis[data-key="${CSS.escape(conclusionKey)}"] .basis-text[data-id]`)]
     if (e.key === 'Enter' || e.key === 'Escape') {
       e.preventDefault()

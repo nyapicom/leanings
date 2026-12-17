@@ -5,6 +5,7 @@ import { T } from './i18n/index.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
 import { orderKey } from './rank.ts'
+import { isIme } from './util.ts'
 
 /** 出す項目の上限（Mathlib のモジュールは数千ある。打って絞る） */
 const MAX_ITEMS = 500
@@ -95,7 +96,7 @@ export function Palette(props: {
             placeholder={isPick ? props.pick?.placeholder : isCmd ? T.palette.findCommand : T.palette.findDoc}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return
+              if (isIme(e)) return
               if (e.key === 'ArrowDown') setIndex((i) => Math.min(i + 1, items.length - 1))
               else if (e.key === 'ArrowUp') setIndex((i) => Math.max(i - 1, 0))
               else if (e.key === 'Enter') pick(items[index])
