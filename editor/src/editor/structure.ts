@@ -365,7 +365,7 @@ export function fold(editor: Editor, open: boolean): boolean {
 /** 開いた出現の中身（最初の子）の先頭。子がなければその行の末尾 */
 export function insideHint(key: string, id: string): Hint {
   const s = get(store.outline, id)
-  const k = s && childrenOf(s, (x) => !!get(store.outline, x), store.derived)[0]
+  const k = s && childrenOf(s, (x) => !!get(store.outline, x))[0]
   return k ? { key: `${key}/${relKey(k.rel)}:${k.id}`, id: k.id, offset: 0 } : { key, id, end: true }
 }
 

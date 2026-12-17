@@ -11,7 +11,7 @@ export interface DiagnosticLike {
 export interface DocErrors {
   /** 文の ID → エラー（文の行か、その形式化の行のエラー） */
   sentences: Record<string, string>
-  /** 形式化（`formal:<ID>`）・証明（`prove:<ID>`）・組の証明（`proof:<ID>|<proofKey>`）→ エラー */
+  /** 形式化（`formal:<ID>`）・証明（`proof:<ID>|<proofKey>`。前提 0 個は `proof:<ID>|`）→ エラー */
   extra: Record<string, string>
 }
 
@@ -30,22 +30,20 @@ export function errorsOf(doc: DocJson, diags: DiagnosticLike[]): DocErrors {
     if (!e) continue
     // 形式化のエラーは文にも出す。証明のエラーは右の欄にだけ出す
     if (e.kind === 'formal') add(sentences, e.id, d.message)
-    add(extra, e.kind === 'formal' ? `formal:${e.id}` : e.derived ? `prove:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
+    add(extra, e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
   }
   return { sentences, extra }
 }
 
 /**
- * 証明済みの組の鍵（`<結論>|<proofKey>`）。証明が使った前提（ADR 0019）が書いた組と同じなら、その組も証明済み（ADR 0056 で 0055 の弱化をやめた）
+ * 証明済みの組の鍵（`<結論>|<proofKey>`。前提 0 個は `<結論>|`）。
+ * 書いた前提をすべて使って Lean で確かめた組だけ証明済みにする（ADR 0056・0115）
  */
 export function provedGroups(doc: DocJson): string[] {
   return doc.sentences.flatMap((s) =>
     (s.proofs ?? [])
-      .filter((p) => p.done)
-      .flatMap((p) => [
-        `${s.id}|${proofKey(p.premises)}`,
-        ...(p.derived ? s.froms.filter((g) => sameGroup(g, p.premises)).map((g) => `${s.id}|${proofKey(g)}`) : []),
-      ]),
+      .filter((p) => p.done && sameGroup(p.used ?? p.premises, p.premises))
+      .map((p) => `${s.id}|${proofKey(p.premises)}`),
   )
 }
 
@@ -61,22 +59,26 @@ export function definitionsOf(doc: DocJson | null): Set<string> {
   return new Set((doc?.sentences ?? []).filter((s) => s.definition).map((s) => s.id))
 }
 
-/** 済んだ証明（ADR 0019）が使った前提：結論の ID → 前提の ID（前提なしなら空の並び）。たどる組を絞るのに使う（ADR 0057） */
+/**
+ * 済んだ証明が使った前提の絞り込み（ADR 0057・0058・0115）。
+ * - 前提 0 個の済んだ証明がある文：`"<ID>|" → []`（書いた組の前提はすべて不要）
+ * - 組の済んだ証明が一部の前提しか使っていない組：`"<ID>|<proofKey>" → used`
+ */
 export function usedOf(doc: DocJson | null): Map<string, string[]> {
   const m = new Map<string, string[]>()
   for (const s of doc?.sentences ?? []) {
-    const p = (s.proofs ?? []).find((p) => p.derived && p.done)
-    if (p) m.set(s.id, p.premises)
+    for (const p of s.proofs ?? []) {
+      if (!p.done) continue
+      const u = p.used ?? p.premises
+      if (p.premises.length === 0) m.set(`${s.id}|`, [])
+      else if (u.length < p.premises.length) m.set(`${s.id}|${proofKey(p.premises)}`, u)
+    }
   }
   return m
 }
 
-/** 証明が使った前提（ADR 0019）：結論の ID → 前提の ID */
-export function derivedOf(doc: DocJson): Map<string, string[]> {
-  const m = new Map<string, string[]>()
-  for (const s of doc.sentences) {
-    const p = (s.proofs ?? []).find((p) => p.derived)
-    if (p?.premises.length) m.set(s.id, p.premises)
-  }
-  return m
+/** 文 id の組 group に対する「実際に使った前提」。余計な前提がなければ undefined */
+export function usedForGroup(used: ReadonlyMap<string, string[]> | undefined, id: string, group: string[]): string[] | undefined {
+  if (!used) return undefined
+  return used.get(`${id}|`) ?? used.get(`${id}|${proofKey(group)}`)
 }

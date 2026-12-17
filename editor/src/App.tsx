@@ -21,7 +21,7 @@ import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
 import { jobHoldsRange, jobLocksRange, rootsOf, runAiCommand, startableJobs, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
-import { definitionsOf, derivedOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
+import { definitionsOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
 import { markChecked, parseBaselines, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from './staleFormal.ts'
 import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
@@ -310,7 +310,7 @@ export default function App() {
     }
     setExtraErrors(errors.extra)
     whenNotComposing(editor, () => {
-      store.setDerived(derivedOf(doc), refsOf(doc), definitionsOf(doc))
+      store.setLeanMeta(refsOf(doc), definitionsOf(doc))
       editor.view.dispatch(
         editor.state.tr
           .setMeta(statusKey, errors.sentences)
@@ -347,7 +347,7 @@ export default function App() {
     // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
     const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
     const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, store.derived, mathlibRef.current ?? [])
+    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, mathlibRef.current ?? [])
     setCycles(cycles)
     const changed = new Map<string, string>()
     for (const [p, part] of files) {
@@ -637,7 +637,7 @@ export default function App() {
         )
         if (workspaceRef.current !== dir) return
         const merged = mergeDocs(loaded.map((l) => l.doc))
-        store.load(outlineFromFiles(loaded), derivedOf(merged), refsOf(merged), definitionsOf(merged))
+        store.load(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged))
         baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
         refreshStale(store.outline, dir)
         applyAll()
@@ -1006,7 +1006,7 @@ export default function App() {
     let path = ''
     do path = `${dir}/f_${Math.random().toString(16).slice(2, 8)}.lean`
     while (taken.has(path) || lastTexts.current.has(path))
-    const fix = cycleFix(o, c, path, store.derived)
+    const fix = cycleFix(o, c, path)
     if (!fix) return setStatus(T.app.noCycleFix)
     if (store.commit(fix.outline, { render: false })) setStatus(T.app.cycleFixed(fix.moved.length))
   }
@@ -1020,7 +1020,7 @@ export default function App() {
       return setStatus(T.app.noAi)
     }
     const cursor = targetSentenceIds(editor)
-    const ids = targetIds(target, cursor, store.outline, store.derived)
+    const ids = targetIds(target, cursor, store.outline)
     if (!ids.length) return setStatus(T.common.noCursor)
     const p = homeOf(store.outline, ids[0]) ?? ''
     const range = ids
@@ -1043,7 +1043,7 @@ export default function App() {
     clearTimeout(timer.current)
     await sync()
     const o = store.outline
-    const ids = targetIds(target, cursor.filter((id) => o.sentences.some((s) => s.id === id)), o, store.derived)
+    const ids = targetIds(target, cursor.filter((id) => o.sentences.some((s) => s.id === id)), o)
     if (!ids.length) {
       setJobs((js) => js.filter((j) => j.id !== job.id))
       return setStatus(T.app.targetGone(cmd.title))
@@ -1064,9 +1064,9 @@ export default function App() {
         }
       }
       const mods = [...new Set([...(mathlibRef.current ?? []), ...extraModules])].sort()
-      return combinedSource(x, lakeRoot.current, [...paths], store.derived, mods).source
+      return combinedSource(x, lakeRoot.current, [...paths], mods).source
     }
-    const initial = combinedSource(o, lakeRoot.current, basePaths, store.derived, mathlibRef.current ?? [])
+    const initial = combinedSource(o, lakeRoot.current, basePaths, mathlibRef.current ?? [])
     const source = initial.source
     // 今の Lean のエラー（対象がまたがる全ファイルの診断）
     const nowErrors = initial.paths.flatMap((fp) => {
@@ -1163,7 +1163,7 @@ export default function App() {
       setMathlib(nextMods)
       let addedOk = false
       try {
-        const { files } = fileOutlines(curOutline, lakeRoot.current, store.derived, nextMods)
+        const { files } = fileOutlines(curOutline, lakeRoot.current, nextMods)
         for (const [p, part] of files) {
           const text = outlineToLean(part)
           if (text === lastTexts.current.get(p)) continue
@@ -1317,7 +1317,7 @@ export default function App() {
       const used = usedOf(lastDoc.current)
       const target = [cur?.id, cur?.parent].find((x) => {
         const s = x ? get(o, x) : undefined
-        const u = s ? unusedPremises(s, used.get(s.id)) : []
+        const u = s ? unusedPremises(s, used) : []
         return x === cur?.id ? u.length > 0 : u.includes(cur?.id ?? '')
       })
       return {
@@ -1327,7 +1327,7 @@ export default function App() {
         run: () => {
           if (!editor || !target) return
           pullTexts(editor)
-          store.commit(dropUnusedPremises(store.outline, target, used.get(target)!), { hint: hintHere(editor) })
+          store.commit(dropUnusedPremises(store.outline, target, used), { hint: hintHere(editor) })
           backToEditor()
         },
       }
@@ -1628,7 +1628,7 @@ export default function App() {
                 </div>
               ))}
               {cycles.map((c, i) => {
-                const fix = cycleFix(o, c, '', store.derived)
+                const fix = cycleFix(o, c, '')
                 return (
                   <div key={`c${i}`} className="problem">
                     {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}

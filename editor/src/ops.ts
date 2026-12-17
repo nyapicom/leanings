@@ -183,20 +183,36 @@ export function setRels(
 }
 
 /**
- * 証明に不要な前提を組から外す（ADR 0059）。used は文 id の済んだ証明が使った前提。used を含む書いた組から、
- * 使っていない前提を外し、その他（•）の子にする（木から消さない。同じ親の子にすでにあれば足さない）。
- * 組が空になれば組を消す。組の証明（ADR 0011）は残った組へ移す
+ * 証明に不要な前提を組から外す（ADR 0059）。used は文 id の済んだ証明が使った前提。
+ * groupKey を渡せばその組だけ、省けば used を含む書いた組すべてから使っていない前提を外し、
+ * その他（•）の子にする（木から消さない。同じ親の子にすでにあれば足さない）。
+ * 組が空になれば組を消す。組の証明は残った組へ移す
  */
-export function dropUnusedPremises(o: Outline, id: string, used: string[]): Outline {
+export function dropUnusedPremises(
+  o: Outline,
+  id: string,
+  used: string[] | ReadonlyMap<string, string[]>,
+  groupKey?: string,
+): Outline {
   return update(o, id, (s) => {
     const extras: string[] = []
     const froms: string[][] = []
     for (const g of s.froms) {
-      const drop = coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : []
+      const k = proofKey(g)
+      const u = Array.isArray(used)
+        ? groupKey == null || k === groupKey
+          ? used
+          : undefined
+        : groupKey == null || k === groupKey
+          ? used.get(`${id}|`) ?? used.get(`${id}|${k}`)
+          : undefined
+      const drop = u && coversGroup(u, g) ? g.filter((x) => !u.includes(x)) : []
       const ng = g.filter((x) => !drop.includes(x))
-      if (drop.length && ng.length && s.proofs[proofKey(g)] != null && s.proofs[proofKey(ng)] == null) {
-        s.proofs[proofKey(ng)] = s.proofs[proofKey(g)]
-        delete s.proofs[proofKey(g)]
+      if (drop.length && ng.length && s.proofs[k] != null && s.proofs[proofKey(ng)] == null) {
+        s.proofs[proofKey(ng)] = s.proofs[k]
+        delete s.proofs[k]
+      } else if (drop.length && !ng.length) {
+        delete s.proofs[k]
       }
       extras.push(...drop)
       if (ng.length) froms.push(ng)
@@ -207,10 +223,19 @@ export function dropUnusedPremises(o: Outline, id: string, used: string[]): Outl
   })
 }
 
-/** 文 s の書いた組のうち、済んだ証明（使った前提 used）に要らない前提（ADR 0058） */
-export function unusedPremises(s: Sentence, used: string[] | undefined): string[] {
+/** 文 s の書いた組のうち、済んだ証明に要らない前提（ADR 0058） */
+export function unusedPremises(s: Sentence, used: ReadonlyMap<string, string[]> | string[] | undefined): string[] {
   if (!used) return []
-  return [...new Set(s.froms.flatMap((g) => (coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : [])))]
+  if (Array.isArray(used))
+    return [...new Set(s.froms.flatMap((g) => (coversGroup(used, g) ? g.filter((x) => !used.includes(x)) : [])))]
+  return [
+    ...new Set(
+      s.froms.flatMap((g) => {
+        const u = used.get(`${s.id}|`) ?? used.get(`${s.id}|${proofKey(g)}`)
+        return u && coversGroup(u, g) ? g.filter((x) => !u.includes(x)) : []
+      }),
+    ),
+  ]
 }
 
 /** 文の出現（親とその関係）。親が null なら根 */

@@ -29,20 +29,23 @@ sentence s_5a6b7c "2番目に好きな茶碗"
 - `• X` は X がこの文の「その他」の子（補足・説明など）であること。
 - `∋`・`+`・`-`・`∖`・`•` は書いた順に子として並ぶ（前提の組の後ろ）。同じ文をいくつの文の子にしてもよい。
 
-## 形式化と証明（ADR 0011）
+## 形式化と証明（ADR 0011・0115）
 
 ```
 sentence s_1b2c3d ≝ ∀ x, 食器 x → 耐久財 x
 sentence s_7f3a9c ⇐ s_x s_y := by
   intro hx hy
   exact …
+sentence s_1b2c3d := by
+  decide
 ```
 
 - `sentence <ID> ≝ <項>` は文の形式化。文の定数 `<ID>` は `Stmt "…"` ではなくこの項になる
   （型は項から決まる。名詞なら述語でよい）。本文の `sentence` より前に書く
   （エディタはファイルの頭にまとめる）。後で本文の `sentence` が来たら、定数は作り直さない。
 - `sentence <ID> ⇐ A B := <項>` は前提の組の証明。定理 `<ID>.«⇐ A B» : A → B → <ID>` になる。
-  前提と結論の定数が要るので、文の後ろに書く（エディタはファイルの末尾にまとめる）。
+- `sentence <ID> := <項>` は前提 0 個の証明（定理）。定理 `<ID>.«⇐ » : <ID>` になる。
+  前提と結論の定数が要るので、どちらも文の後ろに書く（エディタはファイルの末尾にまとめる）。
 - エディタは形式化を ✓ で示し、組の文がすべて形式化されていれば証明を書けるようにする。
 
 英単語のキーワード（`claimed` など）にすると、この構文を import した文書でその単語を
@@ -116,14 +119,12 @@ structure FormalEntry where
   stopPos  : Nat
   deriving Inhabited, Repr
 
-/-- 前提の組の証明の記録 -/
+/-- 前提の組の証明の記録（前提 0 個は `premises = #[]`） -/
 structure ProofEntry where
   id       : Name
   premises : Array Name
   thm      : Name
   text     : String
-  /-- 証明だけを書き、前提は証明が使った文から決めた（ADR 0019） -/
-  derived  : Bool := false
   startPos : Nat
   stopPos  : Nat
   deriving Inhabited, Repr
@@ -169,92 +170,63 @@ syntax (name := sentenceDeclCmd) "sentence " ident " ∷ " term : command
     id := idStx.getId, text := "∷ " ++ sourceOf stx[3]
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
-syntax (name := sentenceProofCmd) "sentence " ident " ⇐" (ppSpace ident)+ " := " term : command
-
-@[command_elab sentenceProofCmd] def elabSentenceProof : CommandElab := fun stx => do
-  let idStx : Ident := ⟨stx[1]⟩
-  let ps : Array Ident := stx[3].getArgs.map (⟨·⟩)
-  let t : Term := ⟨stx[5]⟩
-  let thm := proofName idStx.getId (ps.map (·.getId))
-  let ty ← ps.foldrM (fun p acc => `($p → $acc)) (idStx : Term)
-  let range := stx.getRange?.getD ⟨0, 0⟩
-  modifyEnv fun env => proofExt.addEntry env {
-    id := idStx.getId, premises := ps.map (·.getId), thm, text := sourceOf stx[5]
-    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
-  elabCommand (← `(theorem $(mkIdentFrom stx[1] thm) : $ty := $t))
-
-/-!
-## 証明から前提を決める（ADR 0019）
-
-```
-sentence s_p := by
-  exact ⟨‹s_a›, ‹s_b›⟩
-```
-
-文書のすべての文（このファイルと import した文書の文。`s_p` を除く命題）を仮定 `h_<ID>` に置いた文脈で、`s_p` の証明を確かめる。
-仮定は `‹s_a›` や `h_s_a` で使うか、`assumption`・`simp_all` などに探させる。実際に使った仮定が
-前提の組になり、定理 `s_p.«⇐ s_a s_b» : s_a → s_b → s_p` ができる（前提は文書の順）。
-
-- 形式化した文は、仮定でも目標でも中身を開いて置く（`simp` などが定義を開かなくても使えるように）。
-- `‹s_a›` は型が合う仮定を探すので、中身が定義上同じ別の文を選ぶことがある。特定の文を使うなら
-  `h_s_a` と書く。`simp_all` などは、偽の形式化（例：`3 = 4`）からも結論を導く。どちらも論理として
-  誤りではなく、使った前提は組に出る。
--/
-
 /-- import した文書（先祖のスコープ。ADR 0063）の記録 -/
 def importedEntries {α : Type} [Inhabited α] (ext : SimplePersistentEnvExtension α (Array α)) (env : Environment) : Array α :=
   (List.range env.header.moduleNames.size).foldl (fun acc i => acc ++ ext.getModuleEntries env i) #[]
 
-syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
-
-@[command_elab sentenceProveCmd] def elabSentenceProve : CommandElab := fun stx => do
-  let idStx : Ident := ⟨stx[1]⟩
+/-- 前提の組の証明（前提 0 個なら `sentence <ID> := <項>`。ADR 0115）。
+形式化した前提と結論は中身を1段開いて確かめる（`decide`・`omega`・`simp` などが定義を開かなくても使えるように）。
+定理の型は文の定数のまま（`p₁ → … → pₙ → id`）にする -/
+private def elabSentenceProofWith (idStx : Ident) (ps : Array Ident) (t : Term) (range : Syntax.Range) : CommandElabM Unit := do
   let id := idStx.getId
-  let t : Term := ⟨stx[3]⟩
+  let pIds := ps.map (·.getId)
+  let thm := proofName id pIds
   let env ← getEnv
-  let range := stx.getRange?.getD ⟨0, 0⟩
-  let record (premises : Array Name) (thm : Name) : CommandElabM Unit := modifyEnv fun env => proofExt.addEntry env {
-    id, premises, thm, text := sourceOf stx[3], derived := true
+  let record (thmName : Name) : CommandElabM Unit := modifyEnv fun env => proofExt.addEntry env {
+    id, premises := pIds, thm := thmName, text := sourceOf t
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
   let en ← isEn
   unless env.contains id do
-    record #[] .anonymous
-    throwErrorAt stx[1] "{if en then s!"Sentence {id} does not exist" else s!"文 {id} がない"}"
-  -- 仮定にする文：このファイルと、import した文書（先祖のスコープ）の文（ADR 0063）
-  let cands := (importedEntries sentenceExt env ++ sentenceExt.getState env).map (·.id)
-    |>.filter fun c => c != id && env.contains c
-  -- 確かめた結果（使った前提と、エラー）。エラーでも前提の記録は残す（エディタが証明の欄を出せるように）
-  let (premises, err) ← runTermElabM fun _ => do
-    -- 形式化した文は中身を開いて置く（`simp` などが定義を開かなくても使えるように）。
-    -- 定理の型は文の定数のまま（矢印や組の表示に使う）
-    let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+    record .anonymous
+    throwErrorAt idStx "{if en then s!"Sentence {id} does not exist" else s!"文 {id} がない"}"
+  for p in ps do
+    unless env.contains p.getId do
+      record .anonymous
+      throwErrorAt p "{if en then s!"Sentence {p.getId} does not exist" else s!"文 {p.getId} がない"}"
+  let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+  let err ← runTermElabM fun _ => do
     let shown (c : Name) (e : Expr) : MetaM Expr := do
       if formal.contains c then return (← Meta.unfoldDefinition? e).getD e else return e
-    let mut hyps : Array (Name × Expr) := #[]
-    for c in cands do
-      let e ← mkConstWithLevelParams c
-      if ← Meta.isProp e then hyps := hyps.push (c, e)
     let targetC ← mkConstWithLevelParams id
-    let target ← shown id targetC
-    let decls ← hyps.mapM fun (c, e) => do
-      let ty ← shown c e
-      return (Name.mkSimple ("h_" ++ c.toString), BinderInfo.default, fun _ => pure ty)
-    Meta.withLocalDecls decls fun fvars => do
-      try
-        let v ← Term.elabTermEnsuringType t target
-        Term.synthesizeSyntheticMVarsNoPostponing
-        let v ← instantiateMVars v
-        let used := (fvars.zip hyps).filter fun (f, _) => v.containsFVar f.fvarId!
-        let premises := used.map (·.2.1)
-        if v.hasMVar then return (premises, some (if en then m!"Proof is incomplete" else m!"証明が終わっていない"))
-        let val ← Meta.mkLambdaFVars (used.map (·.1)) v
-        let ty := used.foldr (fun (_, (_, e)) acc => .forallE `h e acc .default) targetC
-        addDecl (.thmDecl { name := proofName id premises, levelParams := [], type := ty, value := val })
-        return (premises, none)
-      catch e =>
-        return (#[], some e.toMessageData)
-  record premises (if err.isNone then proofName id premises else .anonymous)
-  if let some m := err then logErrorAt stx[3] m
+    let targetShown ← shown id targetC
+    let mut pPairs : Array (Expr × Expr) := #[]
+    for pId in pIds do
+      let pe ← mkConstWithLevelParams pId
+      pPairs := pPairs.push (pe, ← shown pId pe)
+    let constTy := pPairs.foldr (fun (pe, _) acc => .forallE `h pe acc .default) targetC
+    let shownTy := pPairs.foldr (fun (_, se) acc => .forallE `h se acc .default) targetShown
+    try
+      let v ← Term.elabTermEnsuringType t shownTy
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let v ← instantiateMVars v
+      if v.hasMVar then return some (if en then m!"Proof is incomplete" else m!"証明が終わっていない")
+      addDecl (.thmDecl { name := thm, levelParams := [], type := constTy, value := v })
+      return none
+    catch e =>
+      return some e.toMessageData
+  record (if err.isNone then thm else .anonymous)
+  if let some m := err then logErrorAt t m
+
+syntax (name := sentenceProofCmd) "sentence " ident " ⇐" (ppSpace ident)+ " := " term : command
+
+@[command_elab sentenceProofCmd] def elabSentenceProof : CommandElab := fun stx =>
+  elabSentenceProofWith ⟨stx[1]⟩ (stx[3].getArgs.map (⟨·⟩)) ⟨stx[5]⟩ (stx.getRange?.getD ⟨0, 0⟩)
+
+/-- 前提 0 個の証明（無条件の定理。ADR 0115） -/
+syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
+
+@[command_elab sentenceProveCmd] def elabSentenceProve : CommandElab := fun stx =>
+  elabSentenceProofWith ⟨stx[1]⟩ #[] ⟨stx[3]⟩ (stx.getRange?.getD ⟨0, 0⟩)
 
 syntax sentenceItem := (" ∋ " <|> " + " <|> " - " <|> " ∖ " <|> " \\ " <|> " • ") ident
 /-- 書き手が宣言した関係の子：`⟨stage⟩ s_1`（ADR 0077） -/

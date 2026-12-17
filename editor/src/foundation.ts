@@ -1,19 +1,20 @@
-// この文は何に乗っているか（ADR 0045）と、何がこの文に乗っているか（ADR 0048）。ADR 0045 は前提の組（書いた組と、証明が使った組）をたどり、
+// この文は何に乗っているか（ADR 0045）と、何がこの文に乗っているか（ADR 0048）。ADR 0045 は前提の組をたどり、
 // 確立していない土台を分けて示す。表示の層だけ（正本に書かない）。
-import { isTypical, normalityOf, type Outline } from './model.ts'
-import type { Derived } from './layout.ts'
+import { isTypical, normalityOf, proofKey, type Outline } from './model.ts'
+import type { Refs } from './layout.ts'
 
-/** 文ごとの、済んだ証明（ADR 0019）が使った前提（前提なしの証明は空の並び）。証明のない文は持たない */
+/** 済んだ証明が使った前提の絞り込み（キーは `"<ID>|"` または `"<ID>|<proofKey>"`）。不要な前提のない組は持たない */
 export type Used = ReadonlyMap<string, string[]>
 
 /**
- * たどる前提の組：書いた組と、証明が使った組。済んだ証明が書いた組の一部しか使わないなら、その組は使った前提だけにする
+ * たどる前提の組：済んだ証明が書いた組の一部しか使わないなら、その組は使った前提だけにする
  * （残りはその証明に要らない。ADR 0056・0057）。前提なしの証明なら、その組はなくなる
  */
-export function traceGroups(froms: string[][], derived: string[] | undefined, used: string[] | undefined): string[][] {
-  const gs = froms.map((g) => (used && used.every((x) => g.includes(x)) ? used : g))
-  const extra = used ?? derived
-  if (extra && extra.length && !gs.some((g) => same(g, extra))) gs.push(extra)
+export function traceGroups(froms: string[][], id: string, used?: Used): string[][] {
+  const gs = froms.map((g) => {
+    const u = used?.get(`${id}|`) ?? used?.get(`${id}|${proofKey(g)}`)
+    return u && u.every((x) => g.includes(x)) ? u : g
+  })
   return gs.filter((g, i) => gs.findIndex((h) => same(h, g)) === i)
 }
 
@@ -121,11 +122,10 @@ function expandBasisGroups(
 export function foundation(
   o: Outline,
   id: string,
-  derived: Derived,
   established: ReadonlySet<string>,
   doneGroups: (id: string) => string[][],
   used: Used = new Map(),
-  refs: Derived = new Map(),
+  refs: Refs = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const out: Foundation = {
@@ -147,7 +147,7 @@ export function foundation(
   const allGroupsOf = (cur: string): string[][] => {
     const s = byId.get(cur)
     if (!s) return []
-    return traceGroups(s.froms, derived.get(cur), used.get(cur))
+    return traceGroups(s.froms, cur, used)
       .map((g) => g.filter((x) => byId.has(x)))
       .filter((g) => g.length)
   }
@@ -208,7 +208,7 @@ const byIdHas = (o: Outline) => {
 }
 
 /** この文が直接使った定義を defs に入れ、basis の頭に置く（ADR 0081・0102）。from はたどった文（前提の文は defs にしない） */
-function withDefs(out: Foundation, id: string, from: string[], refs: Derived, has: (x: string) => boolean): Foundation {
+function withDefs(out: Foundation, id: string, from: string[], refs: Refs, has: (x: string) => boolean): Foundation {
   const seen = new Set(from)
   out.defs = [...new Set(refs.get(id) ?? [])].filter((r) => !seen.has(r) && has(r))
   out.basis = [...out.defs, ...out.basis]
@@ -232,11 +232,11 @@ export interface Dependents {
  * この文が崩れたら何が倒れるか（ADR 0048。ADR 0045 の逆向き）。前提の組（書いた組と、証明が使った組）を
  * 逆にたどり、すべての組に崩れた文を含む文を「倒れる」とする。表示の層だけ
  */
-export function dependents(o: Outline, id: string, derived: Derived, used: Used = new Map()): Dependents {
+export function dependents(o: Outline, id: string, used: Used = new Map()): Dependents {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const groupsOf = new Map<string, string[][]>()
   for (const s of o.sentences) {
-    const gs = traceGroups(s.froms, derived.get(s.id), used.get(s.id))
+    const gs = traceGroups(s.froms, s.id, used)
       .map((g) => g.filter((x) => byId.has(x) && x !== s.id))
       .filter((g) => g.length)
     if (gs.length) groupsOf.set(s.id, gs)
@@ -275,6 +275,6 @@ export function argumentSteps(o: Outline): Set<string> {
 }
 
 /** この文を定義で使っている文（ADR 0081）：形式化・証明がこの文を仮定を通さずに直接使う文だけ（その先はたどらない。ADR 0102）。文書の順 */
-export function definedUsers(o: Outline, id: string, refs: Derived): string[] {
+export function definedUsers(o: Outline, id: string, refs: Refs): string[] {
   return o.sentences.filter((s) => s.id !== id && (refs.get(s.id) ?? []).includes(id)).map((s) => s.id)
 }

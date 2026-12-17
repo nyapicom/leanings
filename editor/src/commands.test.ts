@@ -69,7 +69,7 @@ test('targetIds・applyEdits・buildPrompt', () => {
   assert.match(p, /leanings-edits/)
   assert.match(p, /- s_a：主張 補足（未形式化）/)
   assert.match(p, /SRC/)
-  assert.match(p, /h_<ID>/)
+  assert.match(p, /sentence <ID> ⇐/)
   assert.match(p, /<Lean のエラー>\n- s_a の証明：だめ/)
   const r = retryPrompt(p, '前の答え', ['- s_a の形式化：x'])
   assert.match(r, /<前の答え>\n前の答え/)
@@ -112,8 +112,15 @@ test('descendants・subtree：子孫を文書の順で。循環しても止ま�
   }
   assert.deepEqual(descendants(o, ['s_r']), ['s_r', 's_p', 's_e'])
   assert.deepEqual(targetIds('subtree', ['s_e'], o), ['s_e'])
-  // 証明が使った前提（表示の層）も子
-  assert.deepEqual(descendants(o, ['s_q'], new Map([['s_q', ['s_x']]])), ['s_q', 's_x'])
+})
+
+test('同じ案の束で新しく足した前提の組に対する組の証明も入れられる（ADR 0115）', () => {
+  const o = outline()
+  const edits = parseEdits('```leanings-edits\nsentence s_c "もう一つ" ⇐ s_b\nsentence s_c ⇐ s_b := id\n```')
+  assert.equal(editProblem(o, edits[1], edits), undefined)
+  const o2 = applyEdits(o, edits)
+  assert.deepEqual(o2.sentences[2].froms, [['s_b']])
+  assert.equal(o2.sentences[2].proofs.s_b, 'id')
 })
 
 test('本文の書き換え案（ADR 0030）：取り出し・書き換えてよいもの・入れる・プロンプト', () => {
@@ -359,7 +366,7 @@ test('定義の文（ADR 0105）は主張にできない。命題の文はでき
   const { store } = await import('./store.ts')
   const { update } = await import('./ops.ts')
   const o: Outline = { header: '', rawAfter: {}, sentences: [{ ...emptySentence('s_d', '有限整域'), formal: 'fun n : Nat => n = n' }, emptySentence('s_c', '主張')] }
-  store.load(o, new Map(), new Map(), new Set(['s_d']))
+  store.load(o, new Map(), new Set(['s_d']))
   let said = ''
   store.onRefuse = (m) => void (said = m)
   assert.equal(store.commit(update(store.outline, 's_d', (s) => void (s.claimed = true))), false)

@@ -179,12 +179,12 @@ sentence s_a := by
 `
   const r = rangeIn(src)
   const d: DocJson = {
-    sentences: [sj('s_a', '甲', { formal: '1 = 1', proofs: [{ premises: [], text: 'by\n  exact rfl', done: true, derived: true }] }, r('sentence s_a "'))],
+    sentences: [sj('s_a', '甲', { formal: '1 = 1', proofs: [{ premises: [], text: 'by\n  exact rfl', done: true, used: [] }] }, r('sentence s_a "'))],
     arrows: [],
     problems: [],
     extra: [
       { id: 's_a', kind: 'formal', range: r('sentence s_a ≝') },
-      { id: 's_a', kind: 'proof', derived: true, premises: [], range: r('sentence s_a :=', 2) },
+      { id: 's_a', kind: 'proof', premises: [], range: r('sentence s_a :=', 2) },
     ],
   }
   const o = outlineFromLean(src, d)

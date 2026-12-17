@@ -45,7 +45,7 @@ sentence s_w0300 "Claims: ⌘Enter makes a sentence a claim (⊢). The color of 
 sentence s_w0301 "Blue is a claim with support (premises or support, like “The ground is wet” above), green is proved in Lean (a theorem), orange-red is a claim with no support at all"
 sentence s_w0302 "e.g. A claim with no support" ⊢
 sentence s_w0400 "Formalization and proof: formalize in Lean only the sentences that must not be misread, in “Formalization” on the right panel. A formalized sentence shows ✓ before its text (green for a theorem)" • s_w0401 • s_w0410
-sentence s_w0401 "A formalized sentence can have a “Proof”. The proof can use the document’s sentences as hypotheses h_ID, and the ones it uses appear below as a premise group (green brackets when proved)"
+sentence s_w0401 "For a formalized sentence, write a proof for each premise group under “Premises & proofs” in the right panel (or “No premises (theorem)” when there are none; proved groups get green brackets)"
 sentence s_w0410 "e.g. 4 + 4 is even (its premises are all theorems, so this is a theorem too)" ⊢ ⇐ s_w0411 s_w0412
 sentence s_w0411 "The sum of two even numbers is even"
 sentence s_w0412 "4 is even"
@@ -66,9 +66,9 @@ sentence s_w0600 "The right panel shows what the selected sentence rests on (the
 sentence s_w0601 "“Make a figure or demo” reads this row as a title or an instruction (“a demo of the algorithm explained here”, etc.), builds an interactive figure from its parent and the sentences under it, and attaches it under this row (✕ removes it)"
 sentence s_w0602 "Paste an image (⌘V) or drop one from Finder onto a row to attach it under that row (✕ removes it, ⌘Z brings it back). It stays out of the text and Lean, in the workspace’s images/ folder"
 
-sentence s_w0410 := h_s_w0411 4 4 h_s_w0412 h_s_w0412
+sentence s_w0410 ⇐ s_w0411 s_w0412 := fun h1 h2 => h1 4 4 h2 h2
 sentence s_w0411 := by
   intro a b ⟨k, hk⟩ ⟨l, hl⟩
   exact ⟨k + l, by rw [hk, hl, Nat.mul_add]⟩
 sentence s_w0412 := by decide
-sentence s_w0520 := fun x h => h_s_w0510 x (h_s_w0521 x h) (h_s_w0522 x h)
+sentence s_w0520 ⇐ s_w0510 s_w0521 s_w0522 := fun h1 h2 h3 x h => h1 x (h2 x h) (h3 x h)

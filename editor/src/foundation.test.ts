@@ -18,7 +18,7 @@ const o: Outline = {
 const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
-  const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
+  const f = foundation(o, 's_c', new Set(['s_b']), (id) => done[id] ?? [])
   assert.deepEqual(f, {
     established: false,
     assumed: ['s_d'],
@@ -34,10 +34,16 @@ test('foundation：根拠のない前提・確かめていない導き・確立�
     defs: [],
     basis: ['s_d', 's_e'],
   })
-  assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
-  // 証明が使った前提（書いていない組）もたどる。循環しても止まる
-  const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
-  const g = foundation(cyc, 's_x', new Map([['s_x', ['s_y']]]), new Set(), (id) => (id === 's_x' ? [['s_y']] : []))
+  assert.equal(foundation(o, 's_b', new Set(['s_b']), (id) => done[id] ?? []).established, true)
+  // 循環しても止まる
+  const cyc: Outline = {
+    ...o,
+    sentences: [
+      { ...emptySentence('s_x', 'x'), froms: [['s_y']], formal: 'True' },
+      { ...emptySentence('s_y', 'y'), froms: [['s_x']] },
+    ],
+  }
+  const g = foundation(cyc, 's_x', new Set(), (id) => (id === 's_x' ? [['s_y']] : []))
   assert.deepEqual(g.unproven, ['s_y'])
   assert.deepEqual(g.assumed, [])
 })
@@ -54,12 +60,11 @@ test('dependents：すべての組に崩れた文があれば倒れる。別の�
       { ...emptySentence('s_e', 'e'), froms: [['s_c']] },
       { ...emptySentence('s_f', 'f'), froms: [['s_a'], ['s_b']] },
       { ...emptySentence('s_g', 'g'), items: [{ kind: '+', id: 's_e' }] },
-      { ...emptySentence('s_h', 'h'), proof: 'p' },
+      { ...emptySentence('s_h', 'h'), froms: [['s_c']] },
     ],
   }
-  // s_h は証明が s_c を使った（書いていない組）
-  assert.deepEqual(dependents(d, 's_a', new Map([['s_h', ['s_c']]])), { fallen: ['s_c', 's_e', 's_h'], shaken: ['s_f'], lessSupport: ['s_g'] })
-  assert.deepEqual(dependents(d, 's_g', new Map()), { fallen: [], shaken: [], lessSupport: [] })
+  assert.deepEqual(dependents(d, 's_a'), { fallen: ['s_c', 's_e', 's_h'], shaken: ['s_f'], lessSupport: ['s_g'] })
+  assert.deepEqual(dependents(d, 's_g'), { fallen: [], shaken: [], lessSupport: [] })
 })
 
 test('foundation：限定（∖）を持つ前提を挙げる（ADR 0049）', () => {
@@ -73,13 +78,13 @@ test('foundation：限定（∖）を持つ前提を挙げる（ADR 0049）', ()
       emptySentence('s_p', 'ペンギン'),
     ],
   }
-  const f = foundation(q, 's_c', new Map(), new Set(), () => [])
+  const f = foundation(q, 's_c', new Set(), () => [])
   assert.deepEqual(f.typical, ['s_a'])
   assert.deepEqual(f.unformal, ['s_a', 's_b'])
 })
 
 test('証明が使っていない前提はたどらない（ADR 0057）', () => {
-  // s_x ⇐ s_p s_q だが証明は s_p だけを使う。s_y ⇐ s_p だが証明は前提を使わない
+  // s_x ⇐ s_p s_q だが証明は s_p だけを使う。s_y ⇐ s_p だが前提なしで証明できている
   const o2: Outline = {
     header: 'import Leanings',
     rawAfter: {},
@@ -91,14 +96,14 @@ test('証明が使っていない前提はたどらない（ADR 0057）', () => 
     ],
   }
   const used = new Map([
-    ['s_x', ['s_p']],
-    ['s_y', []],
+    ['s_x|s_p s_q', ['s_p']],
+    ['s_y|', []],
   ])
-  assert.deepEqual(traceGroups([['s_p', 's_q']], undefined, ['s_p']), [['s_p']])
-  assert.deepEqual(traceGroups([['s_p']], undefined, []), [[]])
-  assert.deepEqual(dependents(o2, 's_q', new Map(), used).fallen, [])
-  assert.deepEqual(dependents(o2, 's_p', new Map(), used).fallen, ['s_x'])
-  const f = foundation(o2, 's_x', new Map(), new Set(), (x) => (x === 's_x' ? [['s_p']] : []), used)
+  assert.deepEqual(traceGroups([['s_p', 's_q']], 's_x', used), [['s_p']])
+  assert.deepEqual(traceGroups([['s_p']], 's_y', used), [[]])
+  assert.deepEqual(dependents(o2, 's_q', used).fallen, [])
+  assert.deepEqual(dependents(o2, 's_p', used).fallen, ['s_x'])
+  const f = foundation(o2, 's_x', new Set(), (x) => (x === 's_x' ? [['s_p']] : []), used)
   assert.deepEqual(f.assumed, ['s_p'])
 })
 
@@ -112,7 +117,7 @@ test('典型性の仮定（¬ 例外 X t）は根拠のない前提と分けて�
       { ...emptySentence('s_n', '普通の鳥'), formal: 'bird tweety ∧ ¬ 例外 s_a tweety' },
     ],
   }
-  const f = foundation(t, 's_t', new Map(), new Set(), () => [['s_a', 's_n']])
+  const f = foundation(t, 's_t', new Set(), () => [['s_a', 's_n']])
   assert.deepEqual([f.assumed, f.normal, f.typical], [['s_a'], ['s_n'], ['s_a']])
 })
 
@@ -122,7 +127,7 @@ test('結論の前に出す前提と、論証の途中の文（ADR 0080）', asy
   const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
   // C ⇐ M, d ／ M ⇐ a, b。a は定理
   const o = { header: '', rawAfter: {}, sentences: [s('C', { froms: [['M', 'd']] }), s('M', { froms: [['a', 'b']] }), s('a'), s('b'), s('d'), s('R', { items: [{ kind: '•' as const, id: 'C' }] })] }
-  const f = foundation(o, 'C', new Map(), new Set(['a']), () => [])
+  const f = foundation(o, 'C', new Set(['a']), () => [])
   assert.deepEqual(f.basis, ['d', 'b'])
   assert.deepEqual([...argumentSteps(o)], ['M'])
 })
@@ -132,16 +137,16 @@ test('定義で使った文（ADR 0081・0102）：直接使ったものだけ�
   const { emptySentence } = await import('./model.ts')
   const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
   // L は名前（∷）。P「とする」は L を使い、C は P を前提に L を使う
-  const o = { header: '', rawAfter: {}, sentences: [s('L', { formal: '∷ Nat → Prop' }), s('P', { formal: '∀ n, L n' }), s('C', { formal: 'L 0' })] }
+  const o = { header: '', rawAfter: {}, sentences: [s('L', { formal: '∷ Nat → Prop' }), s('P', { formal: '∀ n, L n' }), s('C', { formal: 'L 0', froms: [['P']] })] }
   const refs = new Map([['P', ['L']], ['C', ['L']]])
-  const f = foundation(o, 'C', new Map([['C', ['P']]]), new Set(), () => [['P']], new Map([['C', ['P']]]), refs)
+  const f = foundation(o, 'C', new Set(), () => [['P']], new Map(), refs)
   assert.deepEqual(f.defs, ['L'])
   assert.deepEqual(f.basis, ['L', 'P'])
   assert.deepEqual(definedUsers(o, 'L', refs), ['P', 'C'])
   // A は定義 B を、B は定義 C を使う：A の定義は B だけ、C を使うのは B だけ。前提 P が使う定義も出さない
-  const o2 = { header: '', rawAfter: {}, sentences: [s('A', { formal: 'B' }), s('B', { formal: 'C' }), s('C', { formal: '∷ Prop' }), s('P', { formal: 'C' })] }
+  const o2 = { header: '', rawAfter: {}, sentences: [s('A', { formal: 'B', froms: [['P']] }), s('B', { formal: 'C' }), s('C', { formal: '∷ Prop' }), s('P', { formal: 'C' })] }
   const refs2 = new Map([['A', ['B']], ['B', ['C']], ['P', ['C']]])
-  const g = foundation(o2, 'A', new Map([['A', ['P']]]), new Set(), () => [['P']], new Map([['A', ['P']]]), refs2)
+  const g = foundation(o2, 'A', new Set(), () => [['P']], new Map(), refs2)
   assert.deepEqual(g.defs, ['B'])
   assert.deepEqual(g.basis, ['B', 'P'])
   assert.deepEqual(definedUsers(o2, 'C', refs2), ['B', 'P'])
@@ -155,7 +160,7 @@ test('複数組の証明済み経路と未証明の組を混ぜない・循環�
     rawAfter: {},
     sentences: [s('X', { froms: [['A'], ['B']], formal: 'True' }), s('A', { formal: 'True' }), s('B', { formal: 'True' })],
   }
-  const f1 = foundation(o1, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['B']] : []))
+  const f1 = foundation(o1, 'X', new Set(), (id) => (id === 'X' ? [['B']] : []))
   assert.equal(f1.proved, true)
   assert.deepEqual(f1.basisGroups, [['B']])
 
@@ -170,7 +175,7 @@ test('複数組の証明済み経路と未証明の組を混ぜない・循環�
       s('Z'),
     ],
   }
-  const f2 = foundation(o2, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['B']] : []))
+  const f2 = foundation(o2, 'X', new Set(), (id) => (id === 'X' ? [['B']] : []))
   assert.equal(f2.proved, true)
   assert.deepEqual(f2.basisGroups, [['B']])
 
@@ -180,7 +185,7 @@ test('複数組の証明済み経路と未証明の組を混ぜない・循環�
     rawAfter: {},
     sentences: [s('X', { froms: [['A'], ['B', 'C'], ['A', 'B']], formal: 'True' }), s('A'), s('B'), s('C')],
   }
-  const f3 = foundation(o3, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['A'], ['B', 'C'], ['A', 'B']] : []))
+  const f3 = foundation(o3, 'X', new Set(), (id) => (id === 'X' ? [['A'], ['B', 'C'], ['A', 'B']] : []))
   assert.equal(f3.proved, true)
   assert.deepEqual(f3.basisGroups, [['A'], ['B', 'C']])
 
@@ -190,7 +195,7 @@ test('複数組の証明済み経路と未証明の組を混ぜない・循環�
     rawAfter: {},
     sentences: [s('A', { froms: [['B']], formal: 'True' }), s('B', { froms: [['A']], formal: 'True' })],
   }
-  const f4 = foundation(o4, 'A', new Map(), new Set(), (id) => (id === 'A' ? [['B']] : id === 'B' ? [['A']] : []))
+  const f4 = foundation(o4, 'A', new Set(), (id) => (id === 'A' ? [['B']] : id === 'B' ? [['A']] : []))
   assert.equal(f4.cyclic, true)
   assert.equal(f4.proved, false)
   assert.deepEqual(f4.basisGroups, [])

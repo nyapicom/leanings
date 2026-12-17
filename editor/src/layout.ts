@@ -12,7 +12,7 @@
 // - 同値類（前提が1つだけの組でたどって互いに導ける文。ADR 0051）は、類の文の出現の下に ⇔ でほかの文をまとめる。
 //   類の中の1つだけの前提の組は、⇔ に含まれるので描かない。⇔ の行の下には ⇔ を出さない。
 import { T } from './i18n/index.ts'
-import { isRelationKind, proofKey, sameGroup, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { isRelationKind, proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
 
 /** def：形式化・証明が直接使った定義（ADR 0104）。Lean の結果から求める表示だけの子で、支えと同じく畳む */
 export type Rel = { kind: 'root' } | { kind: 'premise'; group: number } | { kind: ItemKind } | { kind: '⇔' } | { kind: 'def' }
@@ -41,8 +41,6 @@ export interface Occ {
   gend?: boolean
   /** 前提の組の鍵（`<結論>|<proofKey>`。証明済みの表示に使う） */
   gkey?: string
-  /** 証明が使った前提の組（ADR 0019）。正本の関係ではない */
-  derived?: boolean
 }
 
 export interface Layout {
@@ -63,18 +61,15 @@ export function relKey(r: Rel): string {
   return r.kind === 'premise' ? `∵${r.group}` : r.kind
 }
 
-/** 証明（ADR 0019）が使った前提。結論の ID → 前提の ID（Lean の結果。表示の層） */
-export type Derived = ReadonlyMap<string, string[]>
+/** 定義で使った文のマップ（文の ID → 使った文の ID）。Lean の結果（表示の層） */
+export type Refs = ReadonlyMap<string, string[]>
 
-type Child = { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string; derived?: boolean }
+type Child = { id: string; rel: Rel; gstart?: boolean; gend?: boolean; gkey?: string }
 
-/**
- * 子の一覧（前提の組の順 → 証明が使った前提の組 → 前提以外の子を書いた順）。
- * 証明が使った前提が、書いた組と同じなら、組は足さない
- */
-export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived?: Derived): Child[] {
+/** 子の一覧（前提の組の順 → 前提以外の子を書いた順） */
+export function childrenOf(s: Sentence, exists: (id: string) => boolean): Child[] {
   const out: Child[] = []
-  const group = (g: string[], gi: number, d?: boolean) => {
+  const group = (g: string[], gi: number) => {
     const members = g.filter(exists)
     members.forEach((p, i) =>
       out.push({
@@ -83,29 +78,25 @@ export function childrenOf(s: Sentence, exists: (id: string) => boolean, derived
         gstart: i === 0,
         gend: i === members.length - 1,
         gkey: `${s.id}|${proofKey(g)}`,
-        ...(d ? { derived: true } : {}),
       }),
     )
   }
   s.froms.forEach((g, gi) => group(g, gi))
-  const d = derived?.get(s.id)
-  if (d?.length && !s.froms.some((g) => sameGroup(g, d))) group(d, s.froms.length, true)
   for (const it of s.items) if (exists(it.id)) out.push({ id: it.id, rel: { kind: it.kind } })
   return out
 }
 
 /**
- * 同値類（ADR 0051）：前提が1つだけの組（書いた組と、証明が使った組）の → の強連結成分のうち、2つ以上の文を持つもの。
+ * 同値類（ADR 0051）：前提が1つだけの組の → の強連結成分のうち、2つ以上の文を持つもの。
  * 文の ID → 類の文（ファイルの順）
  */
-export function equivClasses(o: Outline, derived?: Derived): Map<string, string[]> {
+export function equivClasses(o: Outline): Map<string, string[]> {
   const ids = new Set(o.sentences.map((s) => s.id))
   const up = new Map<string, Set<string>>() // P → X（X ⇐ P）
   const add = (p: string, x: string) => {
     if (ids.has(p) && p !== x) up.set(p, (up.get(p) ?? new Set()).add(x))
   }
   for (const s of o.sentences) for (const g of s.froms) if (g.length === 1) add(g[0], s.id)
-  for (const [x, ps] of derived ?? []) if (ids.has(x) && ps.length === 1) add(ps[0], x)
   // 強連結成分（Tarjan）
   let index = 0
   const idx = new Map<string, number>()
@@ -182,10 +173,9 @@ export function layout(
   o: Outline,
   hidden?: ReadonlySet<string>,
   open?: ReadonlySet<string>,
-  derived?: Derived,
   shown?: ReadonlySet<string>,
   focus?: string | null,
-  refs?: Derived,
+  refs?: Refs,
 ): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
@@ -200,7 +190,6 @@ export function layout(
     if (exists(p) && !up.get(p)?.includes(x)) up.set(p, [...(up.get(p) ?? []), x])
   }
   for (const s of o.sentences) for (const g of s.froms) for (const p of g) addUp(p, s.id)
-  for (const [x, ps] of derived ?? []) if (exists(x)) for (const p of ps) addUp(p, x)
   const itemChild = new Set<string>()
   for (const s of o.sentences) for (const it of s.items) if (exists(it.id)) itemChild.add(it.id)
 
@@ -257,10 +246,10 @@ export function layout(
   }
 
   // 子の一覧に同値類（ADR 0051）を当てる：類の中の1つだけの前提の組を除き、⇔ の行でない出現には類のほかの文を ⇔ で先頭に
-  const eq = equivClasses(o, derived)
+  const eq = equivClasses(o)
   const kidsOf = (id: string, rel: Rel): Child[] => {
-    const written = childrenOf(byId.get(id)!, exists, derived)
-    // 使った定義（ADR 0104）：直接の子（書いた関係・証明が使った前提）でないものを先頭に
+    const written = childrenOf(byId.get(id)!, exists)
+    // 使った定義（ADR 0104）：直接の子（書いた関係）でないものを先頭に
     const have = new Set(written.map((k) => k.id))
     const defs = [...new Set(refs?.get(id) ?? [])].filter((x) => x !== id && exists(x) && !have.has(x))
     const base = [...defs.map((x): Child => ({ id: x, rel: { kind: 'def' } })), ...written]
@@ -278,7 +267,7 @@ export function layout(
     parent: string | null,
     rel: Rel,
     prefix: string,
-    extra: { gstart?: boolean; gend?: boolean; gkey?: string; derived?: boolean } = {},
+    extra: { gstart?: boolean; gend?: boolean; gkey?: string } = {},
     mirror = false,
   ): Occ => {
     const key = `${prefix}/${relKey(rel)}:${id}`
@@ -320,7 +309,7 @@ export function layout(
   const walk = (id: string) => {
     if (reach.has(id)) return
     reach.add(id)
-    for (const k of childrenOf(byId.get(id)!, exists, derived)) walk(k.id)
+    for (const k of childrenOf(byId.get(id)!, exists)) walk(k.id)
   }
   rootIds.forEach(walk)
   for (const s of zoom ? [] : o.sentences) {

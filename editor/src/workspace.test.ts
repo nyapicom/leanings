@@ -68,16 +68,19 @@ test('形式化が別のファイルの文を参照すれば、そのファイ�
 test('参照しなくなった import は外し、循環する参照は入れずに知らせる', () => {
   const o = clone(ws())
   o.files = o.files!.map((f) => (f.path === '/w/A.lean' ? { ...f, header: 'import Leanings\nimport B\nimport Other' } : f))
-  get(o, 'b1')!.proof = 'by exact h_a2'
+  get(o, 'b1')!.froms = [['a2']]
+  get(o, 'b1')!.proofs = { a2: 'id' }
   get(o, 'a1')!.formal = 'b2'
   const { files, cycles } = fileOutlines(o, '/w')
   assert.equal(files.get('/w/A.lean')!.header, 'import Leanings\nimport Other\nimport B')
   assert.deepEqual(cycles.map((c) => [c.by, c.uses]), [['b1', 'a2']])
 })
 
-test('証明が名前を書かずに使った前提も import を残す理由になる', () => {
+test('組の証明は前提のファイルを import する', () => {
   const o = clone(ws())
-  const { imports } = fileOutlines(o, '/w', new Map([['b2', ['a1']]]))
+  get(o, 'b2')!.froms = [['a1']]
+  get(o, 'b2')!.proofs = { a1: 'id' }
+  const { imports } = fileOutlines(o, '/w')
   assert.deepEqual(imports.get('/w/B.lean'), ['/w/A.lean'])
 })
 
@@ -91,7 +94,8 @@ test('headerWithMathlib：選んだ Mathlib のモジュールだけを import �
 
 test('循環は、使う文を使われる文の置き場へ移して直す（書き手の Lean を持つ文は動かさない）', () => {
   const o = clone(ws())
-  get(o, 'b1')!.proof = 'by exact h_a2'
+  get(o, 'b1')!.froms = [['a2']]
+  get(o, 'b1')!.proofs = { a2: 'id' }
   get(o, 'a1')!.formal = 'b2'
   const [need] = scopeGraph(o).cycles
   const fix = cycleFix(o, need, '/w/f_1.lean')!
@@ -161,7 +165,7 @@ const big = () => {
 
 test('大きなファイルは部分木の切れ目で分け、根の並びを変えない（ADR 0095）', () => {
   const o = big()
-  const next = splitFile(o, '/w/Notes/doc-1.lean', new Map(), 8)!
+  const next = splitFile(o, '/w/Notes/doc-1.lean', 8)!
   const h = homesOf(next)
   // r1 は収まらないので頭だけを残し、子の部分木（4文ずつ）を新しいファイルへ
   assert.equal(h.r1, '/w/Notes/doc-1.lean')
@@ -171,7 +175,7 @@ test('大きなファイルは部分木の切れ目で分け、根の並びを�
   // パスの順で元のファイルの直後、z.lean の前
   assert.deepEqual(next.files!.map((f) => f.path), ['/w/Notes/doc-1.lean', ...created, '/w/Notes/z.lean'])
   // 分けたファイルをもう一度分けても、その直後に来る
-  const again = splitFile(next, created[0], new Map(), 2)
+  const again = splitFile(next, created[0], 2)
   assert.ok(again)
   const paths = again.files!.map((f) => f.path)
   assert.deepEqual(paths, [...paths].sort())
@@ -182,22 +186,22 @@ test('分けると循環が増える・書き手の Lean がある・小さい�
   const o = clone(big())
   get(o, 'c1_1')!.formal = 'r2_1'
   get(o, 'r2_1')!.formal = 'c1_2'
-  assert.equal(splitFile(o, '/w/Notes/doc-1.lean', new Map(), 8), null)
+  assert.equal(splitFile(o, '/w/Notes/doc-1.lean', 8), null)
   const raw = { ...big(), rawAfter: { c1: 'def x := 1' } }
-  assert.equal(splitFile(raw, '/w/Notes/doc-1.lean', new Map(), 8), null)
+  assert.equal(splitFile(raw, '/w/Notes/doc-1.lean', 8), null)
   const small = big()
   assert.equal(splitLarge(small), small)
-  assert.notEqual(splitLarge(big(), new Map(), 10, 8), big())
+  assert.notEqual(splitLarge(big(), 10, 8), big())
 })
 
 test('分けて作ったファイルが空になれば文書から外す', () => {
-  const o = splitFile(big(), '/w/Notes/doc-1.lean', new Map(), 8)!
+  const o = splitFile(big(), '/w/Notes/doc-1.lean', 8)!
   const gone = clone(o)
   const last = o.files!.filter((f) => f.path.includes('/doc-1/')).at(-1)!.path
   const h = homesOf(o)
   gone.sentences = gone.sentences.filter((x) => h[x.id] !== last)
   get(gone, 'r1')!.items = get(gone, 'r1')!.items.filter((i) => gone.sentences.some((x) => x.id === i.id))
-  const out = splitLarge(gone, new Map(), 100)
+  const out = splitLarge(gone, 100)
   assert.equal(out.files!.length, o.files!.length - 1)
 })
 

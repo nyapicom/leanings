@@ -12,7 +12,7 @@ import { mathlibImports } from './workspace.ts'
 import { allRelations, displayText, kindLabel, proofKey, type Outline, type Sentence } from './model.ts'
 import { get } from './ops.ts'
 import { allScopes, type EditScope } from './edits.ts'
-import { childrenOf, type Derived } from './layout.ts'
+import { childrenOf } from './layout.ts'
 import { T } from './i18n/index.ts'
 
 /** report：報告、edits：書き換え案、place：対象の文を移す先の候補（ADR 0078）、html：対象の文の行に付ける HTML（ADR 0092） */
@@ -94,22 +94,22 @@ export function mergeCommands(builtin: AiCommand[], ws: AiCommand[]): AiCommand[
   return [...builtin.filter((c) => !names.has(c.name)), ...ws]
 }
 
-/** 文たちとその子孫（配置の木の子。証明が使った前提の組も含む）。文書の順 */
-export function descendants(o: Outline, ids: string[], derived?: Derived): string[] {
+/** 文たちとその子孫（配置の木の子）。文書の順 */
+export function descendants(o: Outline, ids: string[]): string[] {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const seen = new Set<string>()
   const walk = (id: string) => {
     if (seen.has(id) || !byId.has(id)) return
     seen.add(id)
-    for (const c of childrenOf(byId.get(id)!, (x) => byId.has(x), derived)) walk(c.id)
+    for (const c of childrenOf(byId.get(id)!, (x) => byId.has(x))) walk(c.id)
   }
   ids.forEach(walk)
   return o.sentences.filter((s) => seen.has(s.id)).map((s) => s.id)
 }
 
 /** 対象の文の ID */
-export function targetIds(target: CommandTarget, cursor: string[], o?: Outline, derived?: Derived): string[] {
-  if (target === 'subtree' && o) return descendants(o, cursor, derived)
+export function targetIds(target: CommandTarget, cursor: string[], o?: Outline): string[] {
+  if (target === 'subtree' && o) return descendants(o, cursor)
   return cursor
 }
 
@@ -140,7 +140,7 @@ function editsSpec(scopes: EditScope[], canImportMathlib = false): string {
   }
   if (scopes.includes('proof')) {
     forms.push(...P.formProof)
-    example.push('sentence s_abc := by\n  intro n\n  exact h_s_def n')
+    example.push('sentence s_abc ⇐ s_def := by\n  intro h\n  exact h')
   }
   const fixed = [
     !scopes.includes('text') && !scopes.includes('children') && !scopes.includes('arrange') && P.fixedText,

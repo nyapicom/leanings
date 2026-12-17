@@ -45,7 +45,7 @@ sentence s_w0300 "主張：⌘Enter で文を主張（⊢）にする。⊢ の�
 sentence s_w0301 "青は支え（前提・裏付け）のある主張（上の「地面が濡れている」）、緑は Lean で証明済み（定理）、橙赤は支えが何もない主張"
 sentence s_w0302 "例：支えのない主張" ⊢
 sentence s_w0400 "形式化と証明：誤読されたら困る文だけを、右の欄の「形式化」で Lean にできる。形式化した文は本文の前に ✓（定理なら緑）" • s_w0401 • s_w0410
-sentence s_w0401 "形式化した文には「証明」を書ける。文書の文は仮定 h_ID として使え、使った文が前提の組として下に出る（証明済みの組は括弧が緑）"
+sentence s_w0401 "形式化した文では、右の欄の「前提と証明」で前提の組ごとに証明を書ける（前提がなければ「前提なし（定理）」に書く。証明済みの組は括弧が緑）"
 sentence s_w0410 "例：4 + 4 は偶数（前提がどれも定理なので、これも定理）" ⊢ ⇐ s_w0411 s_w0412
 sentence s_w0411 "偶数どうしの和は偶数"
 sentence s_w0412 "4 は偶数"
@@ -66,9 +66,9 @@ sentence s_w0600 "右の欄には、選んだ文が乗っているもの（た�
 sentence s_w0601 "「図・デモを作る」は、この行を題か指示（「ここで説明しているアルゴリズムのデモ」など）として読み、親とその下の文から操作できる図を作って、この行の下に付ける（✕ で外せる）"
 sentence s_w0602 "画像を貼る（⌘V）か Finder から行へ落とすと、その行の下に付く（✕ で外し、⌘Z で戻る）。本文と Lean には入らず、ワークスペースの images/ に置く"
 
-sentence s_w0410 := h_s_w0411 4 4 h_s_w0412 h_s_w0412
+sentence s_w0410 ⇐ s_w0411 s_w0412 := fun h1 h2 => h1 4 4 h2 h2
 sentence s_w0411 := by
   intro a b ⟨k, hk⟩ ⟨l, hl⟩
   exact ⟨k + l, by rw [hk, hl, Nat.mul_add]⟩
 sentence s_w0412 := by decide
-sentence s_w0520 := fun x h => h_s_w0510 x (h_s_w0521 x h) (h_s_w0522 x h)
+sentence s_w0520 ⇐ s_w0510 s_w0521 s_w0522 := fun h1 h2 h3 x h => h1 x (h2 x h) (h3 x h)

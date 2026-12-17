@@ -85,7 +85,7 @@ export function inlineFromText(o: Outline, text: string): JSONContent[] {
 
 /** 支え（前提・裏付け・証明が使った前提）を持つか（ADR 0036） */
 function hasSupport(s: Sentence): boolean {
-  return s.froms.some((g) => g.length > 0) || s.items.some((it) => it.kind === '+') || !!store.derived.get(s.id)?.length
+  return s.froms.some((g) => g.length > 0) || s.items.some((it) => it.kind === '+')
 }
 
 /**

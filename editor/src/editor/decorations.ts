@@ -165,7 +165,8 @@ export const Proved = Extension.create({
               // 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない
               if (gkey && n.attrs.rel === 'premise') {
                 const premises = gkey.slice(gkey.indexOf('|') + 1).split(' ').filter(Boolean)
-                if (isUnusedPremise(st?.used[n.attrs.parent], premises, n.attrs.id)) cls.push('unused-premise')
+                const u = st?.used[`${n.attrs.parent}|`] ?? st?.used[gkey]
+                if (isUnusedPremise(u, premises, n.attrs.id)) cls.push('unused-premise')
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
               // 前提から導いた（ADR 0085・0108）：定理でも主張でもなく、前提の欄の前提からこの文まで途中がすべて証明済みの文。
@@ -193,22 +194,26 @@ export const Proved = Extension.create({
  */
 /** proved：結論から欄の前提（groups のいずれかの組）まで、途中もすべて Lean で導いてある（欄を緑にする。ADR 0107・0110） */
 type BasisOf = { groups: string[][]; proved: boolean }
-let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
+let basisCache: { o: unknown; st: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
-  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.derived === store.derived && basisCache.refs === store.refs) return basisCache.map
+  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.refs === store.refs) return basisCache.map
   const est = new Set(st?.established ?? [])
   const done = st?.done ?? []
   const used = new Map(Object.entries(st?.used ?? {}))
-  const doneGroups = (x: string) => done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
+  const doneGroups = (x: string) => {
+    const out = done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
+    for (const [k, u] of used) if (k.startsWith(x + '|')) out.push(u)
+    return out
+  }
   const map = new Map<string, BasisOf>()
   for (const s of o.sentences)
-    if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
+    if (s.froms.some((g) => g.length)) {
       // 使った定義は欄に出さず、配下の畳んだ「定義」の行で見せる（ADR 0104）
-      const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
+      const f = foundation(o, s.id, est, doneGroups, used, store.refs)
       if (f.basisGroups.length) map.set(s.id, { groups: f.basisGroups, proved: f.proved })
     }
-  basisCache = { o, st, derived: store.derived, refs: store.refs, map }
+  basisCache = { o, st, refs: store.refs, map }
   return map
 }
 

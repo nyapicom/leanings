@@ -143,7 +143,7 @@ export function placements(editor: Editor): Placement[] {
 
 /** 文 dest の子に置けないもの：対象の文とその子孫（置くと関係が循環する） */
 export function unplaceable(at: Placement[]): Set<string> {
-  return new Set(descendants(store.outline, [...new Set(at.map((p) => p.id))], store.derived))
+  return new Set(descendants(store.outline, [...new Set(at.map((p) => p.id))]))
 }
 
 /**

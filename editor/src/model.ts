@@ -65,7 +65,7 @@ export interface SentenceJson {
   froms: string[][]
   items: { kind: string; id: string }[]
   formal: string | null
-  proofs: { premises: string[]; text: string; done: boolean; derived?: boolean }[]
+  proofs: { premises: string[]; text: string; done: boolean; used?: string[] }[]
   /** 形式化と証明が、前提の仮定を通さずに使った文（定義・名前・定理。ADR 0081） */
   refs?: string[]
   /** 形式化の型が Prop でない：述語・名前など、真偽を持たない文（ADR 0105） */
@@ -85,8 +85,6 @@ export interface ExtraJson {
   id: string
   kind: 'formal' | 'proof'
   premises?: string[]
-  /** 前提を証明から決めた証明（`sentence <ID> := …`。ADR 0019） */
-  derived?: boolean
   range: SentenceJson['range']
 }
 
@@ -113,7 +111,7 @@ export interface Sentence {
   formal: string | null
   /** 前提の組の証明。キーは組の前提の ID を空白でつないだもの（proofKey） */
   proofs: Record<string, string>
-  /** 証明（ADR 0019）。前提は証明が使った文から Lean が決める（正本には書かない）。なければ null */
+  /** 前提 0 個の証明（無条件の定理。ADR 0115）。なければ null */
   proof: string | null
 }
 
@@ -250,9 +248,9 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
           .filter((i) => (itemKinds as string[]).includes(i.kind) || isRelationKind(i.kind))
           .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
         formal: s.formal == null ? null : dedent(s.formal),
-        proofs: Object.fromEntries((s.proofs ?? []).filter((p) => !p.derived).map((p) => [proofKey(p.premises), dedent(p.text)])),
+        proofs: Object.fromEntries((s.proofs ?? []).filter((p) => p.premises.length > 0).map((p) => [proofKey(p.premises), dedent(p.text)])),
         proof: (() => {
-          const p = (s.proofs ?? []).find((p) => p.derived)
+          const p = (s.proofs ?? []).find((p) => p.premises.length === 0)
           return p ? dedent(p.text) : null
         })(),
       }),
@@ -386,11 +384,11 @@ export function displayText(text: string, labelOf: (id: string) => string | unde
 }
 
 /**
- * 確立した文（ADR 0020）：証明済みの組（書いた組 `⇐ … :=` か、証明が使った前提）のうち、
- * 前提がすべて確立したものがある文。前提なしの証明はそれだけで確立。循環だけで支え合う文は確立しない（最小の不動点）。
+ * 確立した文（ADR 0020）：証明済みの組（前提 0 個の `:=` か、組の証明 `⇐ … :=`）のうち、
+ * 実際に使った前提がすべて確立したものがある文。前提なしの証明はそれだけで確立。循環だけで支え合う文は確立しない（最小の不動点）。
  */
 export function establishedOf(doc: { sentences: Pick<SentenceJson, 'id' | 'proofs'>[] }): Set<string> {
-  const done = doc.sentences.map((s) => ({ id: s.id, groups: (s.proofs ?? []).filter((p) => p.done).map((p) => p.premises) }))
+  const done = doc.sentences.map((s) => ({ id: s.id, groups: (s.proofs ?? []).filter((p) => p.done).map((p) => p.used ?? p.premises) }))
   const est = new Set<string>()
   for (let changed = true; changed; ) {
     changed = false

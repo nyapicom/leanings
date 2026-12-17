@@ -100,17 +100,11 @@ test('同値が証明済み（ADR 0053）：証明済みの前提1つの組だ�
   assert.deepEqual([...provedEquiv(cls, new Set(['1|2', '2|3']))], [])
   assert.deepEqual([...provedEquiv(cls, new Set(['1|2', '2|3', '3|1']))], ['1', '2', '3'])
   // 証明済みでも、循環だけでは確立しない。外から1つが確立すれば、ほかも確立する
-  const proofs = (id: string, p: string) => ({ id, proofs: [{ premises: [p], done: true, derived: false }] })
+  const proofs = (id: string, p: string) => ({ id, proofs: [{ premises: [p], done: true }] })
   const sents = [proofs('1', '2'), proofs('2', '3'), proofs('3', '1')]
   assert.deepEqual([...establishedOf({ sentences: sents as never })], [])
-  const withBase = [...sents, { id: '4', proofs: [{ premises: [], done: true, derived: false }] }, proofs('3', '4')]
+  const withBase = [...sents, { id: '4', proofs: [{ premises: [], done: true }] }, proofs('3', '4')]
   assert.deepEqual([...establishedOf({ sentences: withBase as never })].sort(), ['1', '2', '3', '4'])
-})
-
-test('同値類は証明が使った前提1つの組でも作る', () => {
-  const o = doc(s('A', { froms: [['B']] }), s('B'))
-  assert.deepEqual(show(layout(o, undefined, undefined, new Map([['B', ['A']]])).roots), ['A', '  ⇔B'])
-  assert.deepEqual([...equivClasses(o, new Map([['B', ['A']]])).keys()], ['A', 'B'])
 })
 
 test('∋ の親が子から導かれるなら警告し、たどれない文は根に出す', () => {
@@ -187,16 +181,6 @@ test('開いた出現の中の2回目以降の出現は、さらに開くまで�
   assert.deepEqual(show(l2.roots).slice(0, 5), ['A', '  ∵B', '    ∵A', '      ∵B', '        ∵A…'])
 })
 
-test('証明が使った前提（ADR 0019）は組として出す。書いた組と同じなら足さない', () => {
-  const o = doc(s('結論', { froms: [['甲']], items: [{ kind: '•', id: '補足' }] }), s('甲'), s('乙'), s('丙'), s('補足'))
-  // 乙・丙 は根だったが、証明が使うと結論の下に入る
-  const l = layout(o, undefined, undefined, new Map([['結論', ['乙', '丙']]]))
-  assert.deepEqual(show(l.roots), ['結論', '  ∵甲', '  ∵乙', '  ∵丙', '  •補足'])
-  const ds = flatten(l.roots).filter((x) => x.derived).map((x) => [x.id, x.gstart, x.gend, x.gkey])
-  assert.deepEqual(ds, [['乙', true, false, '結論|乙 丙'], ['丙', false, true, '結論|乙 丙']])
-  assert.deepEqual(show(layout(o, undefined, undefined, new Map([['結論', ['甲']]])).roots), ['結論', '  ∵甲', '  •補足', '乙', '丙'])
-})
-
 test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ文はほかの場所で展開する（ADR 0035）', () => {
   const o = doc(
     s('題', { items: [{ kind: '•', id: '主張' }, { kind: '•', id: '別' }] }),
@@ -208,7 +192,7 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
     s('例2'),
     s('別', { items: [{ kind: '•', id: 'P' }] }),
   )
-  const l = layout(o, undefined, undefined, undefined, new Set())
+  const l = layout(o, undefined, undefined, new Set())
   assert.deepEqual(show(l.roots), ['題', '  •主張', '    ∋例2', '  •別', '    •P'])
   const occs = flatten(l.roots)
   assert.deepEqual(occs.find((x) => x.id === '主張')!.folded, { premise: 2, plus: 1, def: 0 })
@@ -216,7 +200,7 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
   assert.deepEqual(l.warnings, [])
   // 主張の支えを出すと、P は主張の下で最初に出る（別の下は2回目）
   const key = occs.find((x) => x.id === '主張')!.key
-  const l2 = layout(o, undefined, undefined, undefined, new Set([key]))
+  const l2 = layout(o, undefined, undefined, new Set([key]))
   assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
   assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
 })
@@ -232,11 +216,11 @@ test('使った定義（ADR 0104）：直接の子でないものを 「定義�
     s('D', { items: [{ kind: '•', id: 'B' }] }),
   )
   const refs = new Map([['A', ['B', 'C']]])
-  const l = layout(o, undefined, undefined, undefined, new Set(), null, refs)
+  const l = layout(o, undefined, undefined, new Set(), null, refs)
   assert.deepEqual(show(l.roots), ['題', '  •A', '    •C', '  •D', '    •B', '      •B1'])
   assert.deepEqual(flatten(l.roots).find((x) => x.id === 'A')!.folded, { premise: 0, plus: 0, def: 1 })
   const key = flatten(l.roots).find((x) => x.id === 'A')!.key
-  const l2 = layout(o, undefined, undefined, undefined, new Set([key]), null, refs)
+  const l2 = layout(o, undefined, undefined, new Set([key]), null, refs)
   assert.deepEqual(show(l2.roots), ['題', '  •A', '    defB', '      •B1', '    •C', '  •D', '    •B…'])
   // ≝ の行は外せない。関係を変えると書いた子になる
   const defRel = { kind: 'def' as const }
@@ -254,10 +238,10 @@ test('focus を渡せば、その文だけを根にしてその下を作る。�
     s('孤立'),
   )
   // 全体では「例」は主張の下で展開し、別の下は2回目。ズームすれば別の下で展開する
-  assert.deepEqual(show(layout(o, undefined, undefined, undefined, undefined, '別').roots), ['別', '  •例'])
-  assert.deepEqual(show(layout(o, undefined, undefined, undefined, undefined, '主張').roots), ['主張', '  ∵P', '  •例'])
+  assert.deepEqual(show(layout(o, undefined, undefined, undefined, '別').roots), ['別', '  •例'])
+  assert.deepEqual(show(layout(o, undefined, undefined, undefined, '主張').roots), ['主張', '  ∵P', '  •例'])
   // ない文なら全体
-  assert.equal(layout(o, undefined, undefined, undefined, undefined, 'ない').roots.length, 2)
+  assert.equal(layout(o, undefined, undefined, undefined, 'ない').roots.length, 2)
   const full = layout(o).roots
   assert.deepEqual(ancestry(full, 'P'), ['題', '主張'])
   assert.deepEqual(ancestry(full, '題'), [])

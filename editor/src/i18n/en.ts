@@ -281,11 +281,6 @@ export const en: typeof ja = {
     staleQualifiers: 'Qualifiers (∖) changed after formalization',
     staleFix: 'Fix misformalization',
     staleKeep: 'Matches',
-    proofTitle: 'A Lean term. Checked with the document’s sentences as hypotheses h_<ID>; the sentences used become the premise group',
-    proof: 'Proof',
-    proofPlaceholder: 'e.g. ⟨‹s_a›, h_s_b⟩\nby simp_all',
-    proved: (used: string | null) => `Proved. ${used ? `Premises used: ${used}` : 'Holds without premises'}`,
-    conditional: (xs: string) => `Conditional (premises not yet theorems: ${xs})`,
     formalizeFirst: 'Formalize the sentence (✓) to write a proof',
     parentTitle: (p: string) => `Parent: ${p}`,
     relation: 'Relation to parent',
@@ -298,11 +293,16 @@ export const en: typeof ja = {
     places: 'Appears in',
     root: 'Root (not a child of any sentence)',
     placeOf: (parent: string, sym: string) => `${sym} of “${parent}”`,
-    premisesTitle: 'For each group: if all its premises hold, this sentence holds',
-    premises: 'Premises',
+    premisesTitle: 'For each group: if all its premises hold, this sentence holds. A sentence proved without premises uses “No premises (theorem)”',
+    premises: 'Premises & proofs',
+    emptyGroup: 'No premises (theorem)',
+    emptyProofPlaceholder: 'Proof without premises (a Lean term). e.g.\nby decide',
+    emptyUnproved: 'Unproved',
+    addEmptyProof: 'Add proof without premises (theorem)',
     group: (n: number) => `Group ${n}`,
     groupProvedConditional: 'Proved (conditional)',
     groupProved: 'Proved',
+    groupUnused: 'Unused premises',
     groupDraft: 'Proof in progress',
     groupAccepted: 'Accepted (⇐)',
     unused: (xs: string) => `The proof does not use these premises (not needed): ${xs}`,
@@ -469,10 +469,10 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
 - Sentence \`<ID>\` becomes a constant of the same name. An unformalized sentence is an opaque proposition (\`Stmt "…"\`).
 - \`sentence <ID> ≝ <term>\`: formalizes the sentence. A \`Prop\` for a proposition; for a noun or concept, a predicate (e.g. \`fun n : Nat => …\`) is fine. The term may use other sentences' IDs as constants (formalize noun/concept sentences as predicates and use them from other sentences).
 - \`sentence <ID> ∷ <type>\`: a sentence that introduces a name (ADR 0081): something unknown shared by several sentences, such as "a certain relation" or "a certain person" in a scenario (e.g. \`sentence s_abc ∷ Fin 3 → Fin 3 → Prop\`). Do not introduce names directly with Lean \`def\`, \`opaque\` and the like (they can clash across files).
-- For a conditional claim (a sentence under "suppose …" or "if …"), do not write the condition into its formalization. Formalize the condition as the condition's own sentence, and prove the conclusion using that sentence as the hypothesis \`h_<ID>\` (it then appears as a premise group in the document; a condition buried in the formalization makes the conclusion look like an unconditional theorem).
-- \`sentence <ID> := <proof>\`: proves the sentence (ADR 0019). The formalization is proved in a context where every other sentence of the document is a hypothesis \`h_<ID>\` (e.g. \`h_s_abc\`). Hypotheses of formalized sentences are unfolded. The hypotheses actually used become the premise group and the document's arrows. Neither the goal nor the premises used can be proved unless formalized. A proof using no hypotheses is fine (it shows a fact without premises).
-- Theorems (ADR 0020, 0054): a sentence with a proof that uses no premises, or whose premises are all theorems, is a theorem. A formalized sentence without a proof stays an assumption; sentences resting on it are conditional (not theorems).
-- \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group written in the document (a term of \`<premise1> → … → <ID>\`). Use it only to fix the proof of a group already in the document; for new proofs use the \`:=\` form.
+- For a conditional claim (a sentence under "suppose …" or "if …"), do not write the condition into its formalization. Formalize the condition as the condition's own sentence, put it in a premise group (\`⇐\`) of the conclusion, and prove the conclusion as a group proof (\`sentence <ID> ⇐ <condition IDs …> := …\`; a condition buried in the formalization makes the conclusion look like an unconditional theorem).
+- \`sentence <ID> ⇐ <premise IDs …> := <proof>\`: a proof of a premise group (a term of \`<premise1> → … → <ID>\`, e.g. \`by intro h1 h2; …\`). Use this for sentences with premise groups. Neither the goal nor the premises used can be proved unless formalized.
+- \`sentence <ID> := <proof>\`: a proof with no premises (a term of \`<ID>\`, making it an unconditional theorem). Other sentences are not automatically in scope as hypotheses; use the \`⇐\` form when proving from premises.
+- Theorems (ADR 0020, 0054): a sentence with a proof using no premises, or a group proof whose premises are all theorems, is a theorem. A formalized sentence without a proof stays an assumption; sentences resting on it are conditional (not theorems).
 - \`[[ID]]\` in a sentence's text refers to that sentence (read its meaning from that sentence's text).
 - Carry over quantifiers, scope, conditions, negation and the strength of the claim exactly as in the text. Do not turn “typically” or “usually” into \`→\`. A sentence with exception (\`∖\`) children also holds only typically; never formalize it as holding without exception: if the exceptions can be listed, exclude them in the condition (\`∀ x, Bird x → ¬ Penguin x → Flies x\`); if not, exclude the sentence's own exception predicate (\`∀ x, Bird x → ¬ abnormal% s_a x → Flies x\`, where s_a is the sentence's ID; \`abnormal% s_a x\` means “x is an exception to sentence s_a” and can be neither proved nor refuted). A proof that applies a typical sentence to an individual puts a sentence formalized as “t is not an exception to s_a” (\`¬ abnormal% s_a t\`) into the premise group (a typicality assumption the author takes on). An exception child can be formalized as \`∀ x, Penguin x → abnormal% s_a x\`. Do not force formalizations of rules of thumb, value judgments or vague sentences.
 - ${
@@ -527,7 +527,7 @@ ${lines}`,
     exampleText: 'sentence s_abc "Adding 0 to a natural number does not change it"',
     formImport: '`import Mathlib.<module>` (Mathlib module to add, only when needed)',
     formFormal: '`sentence <ID> ≝ <term>` (formalization)',
-    formProof: ['`sentence <ID> := <proof>` (proof)', '`sentence <ID> ⇐ <premise IDs …> := <proof>` (group proof)'],
+    formProof: ['`sentence <ID> ⇐ <premise IDs …> := <proof>` (group proof)', '`sentence <ID> := <proof>` (proof without premises)'],
     fixedText: 'sentence text',
     fixedArrange: 'the text and `⊢` of existing sentences',
     fixedChildren: 'existing relations (removing or reordering them)',

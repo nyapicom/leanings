@@ -1,7 +1,7 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
 import { T } from './i18n/index.ts'
-import { ancestry, flatten, layout, type Derived, type Layout, type Occ } from './layout.ts'
+import { ancestry, flatten, layout, type Layout, type Occ, type Refs } from './layout.ts'
 import type { Outline } from './model.ts'
 import { resolveCycles, splitLarge, withHomes } from './workspace.ts'
 
@@ -48,10 +48,8 @@ class DocStore {
   focus: string | null = null
   /** ズームしている文の祖先（入ってきた道。根から親まで。パンくずと、1段戻るときに使う） */
   trail: string[] = []
-  /** 証明が使った前提（Lean の結果。ADR 0019）。表示の層のもの */
-  derived: Derived = new Map()
   /** 形式化・証明が定義で使った文（Lean の結果。ADR 0081）。表示の層のもの */
-  refs: Derived = new Map()
+  refs: Refs = new Map()
   /** 定義の文（形式化の型が Prop でない。Lean の結果。ADR 0105） */
   definitions: ReadonlySet<string> = new Set()
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
@@ -84,7 +82,7 @@ class DocStore {
     if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) this.focus = null
     if (!this.focus) this.trail = []
     else this.trail = this.trail.filter((id) => this.outline.sentences.some((s) => s.id === id))
-    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.derived, this.shown, this.focus, this.refs)
+    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.shown, this.focus, this.refs)
   }
 
   private hiddenIds() {
@@ -93,12 +91,12 @@ class DocStore {
 
   /** 支えを畳まない配置（検索や、隠れた文を出すときに使う） */
   fullLayout(): Layout {
-    return layout(this.outline, this.hiddenIds(), this.open, this.derived, undefined, this.focus, this.refs)
+    return layout(this.outline, this.hiddenIds(), this.open, undefined, this.focus, this.refs)
   }
 
   /** ズームしない、支えも畳まない配置での、文の祖先（根から親まで。ADR 0038） */
   ancestry(id: string): string[] | null {
-    return ancestry(layout(this.outline, this.hiddenIds(), undefined, this.derived).roots, id)
+    return ancestry(layout(this.outline, this.hiddenIds()).roots, id)
   }
 
   /**
@@ -250,7 +248,7 @@ class DocStore {
    * 大きくなったファイルを分ける（ADR 0095）。正本に書く前に呼ぶ。配置は変わらないので描き直さず、取り消しの単位にもしない
    */
   settleHomes() {
-    this.outline = splitLarge(resolveCycles(withHomes(this.outline), this.derived), this.derived)
+    this.outline = splitLarge(resolveCycles(withHomes(this.outline)))
   }
 
   /** ワークスペースを開いたときの付けもの（取り消しの単位にしない） */
@@ -268,12 +266,11 @@ class DocStore {
     this.restore({ outline: this.outline, clip: this.clip, attach: next }, false)
   }
 
-  /** 証明が使った前提を入れ替える。変わったときだけ描き直す */
-  setDerived(d: Derived, refs: Derived = this.refs, definitions: ReadonlySet<string> = this.definitions) {
-    const key = (m: Derived) => JSON.stringify([...m].sort())
+  /** Lean の結果（定義参照・定義文）を入れ替える。変わったときだけ描き直す */
+  setLeanMeta(refs: Refs = this.refs, definitions: ReadonlySet<string> = this.definitions) {
+    const key = (m: Refs) => JSON.stringify([...m].sort())
     const dkey = (s: ReadonlySet<string>) => [...s].sort().join(' ')
-    if (key(d) === key(this.derived) && key(refs) === key(this.refs) && dkey(definitions) === dkey(this.definitions)) return
-    this.derived = d
+    if (key(refs) === key(this.refs) && dkey(definitions) === dkey(this.definitions)) return
     this.refs = refs
     this.definitions = definitions
     this.relayout()
@@ -281,9 +278,8 @@ class DocStore {
     this.notify()
   }
 
-  load(o: Outline, derived: Derived = new Map(), refs: Derived = new Map(), definitions: ReadonlySet<string> = new Set()) {
+  load(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set()) {
     this.outline = o
-    this.derived = derived
     this.refs = refs
     this.definitions = definitions
     this.clip = null

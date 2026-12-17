@@ -1,13 +1,14 @@
-// 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
+// 右の欄の「選択中の文」：主張、形式化、親との関係、出てくる場所、前提の組と証明（前提なしを含む）、乗っているもの、土台にしているもの。
+import { useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { allRelations, coversGroup, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { allRelations, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import type { StaleInfo } from './staleFormal.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
-import { provedGroups, usedOf } from './leanResult.ts'
+import { provedGroups, usedForGroup, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -32,6 +33,8 @@ export function SentencePanel(props: {
   backToEditor: (el?: EventTarget | null) => void
 }) {
   const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, backToEditor } = props
+  /** 前提の組がある文で「前提なしで証明」枠を手動で開いた文の ID（文を切り替えると自動で閉じる） */
+  const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
   const label = (id: string) => labelOf(o, id) || id
   const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
   const established = doc ? establishedOf(doc) : new Set<string>()
@@ -60,23 +63,27 @@ export function SentencePanel(props: {
     s.items.forEach((it) => it.id === sel.id && places.push({ parent: s.id, sym: it.kind === '-' ? '−' : it.kind }))
   }
 
-  /** 組の証明（ADR 0011）の状態 */
+  const usedMap = usedOf(doc)
+
+  /** 組の証明（ADR 0011・0115）の状態 */
   const groupStatus = (group: string[]) => {
     const key = proofKey(group)
     const err = extraErrors[`proof:${sel.id}|${key}`]
-    const ps = proofsOf(sel.id)
-    const p = ps.find((p) => !p.derived && proofKey(p.premises) === key)
-    const d = ps.find((p) => p.derived && p.done && sameGroup(p.premises, group))
-    // 証明が組の一部しか使わないなら、残りはその証明に要らない前提（ADR 0056）
-    const u = ps.find((p) => p.derived && p.done && coversGroup(p.premises, group))
-    const unused = u ? group.filter((x) => !u.premises.includes(x)) : []
-    return { err, done: (!!p?.done && !err) || !!d, unused, used: u?.premises }
+    const p = proofsOf(sel.id).find((p) => p.premises.length > 0 && proofKey(p.premises) === key)
+    const u = usedForGroup(usedMap, sel.id, group)
+    const unused = u ? group.filter((x) => !u.includes(x)) : []
+    const proved = !!p?.done && !err
+    return { err, done: proved && unused.length === 0, hasUnused: proved && unused.length > 0, unused, used: u }
   }
-  /** 証明（ADR 0019）の状態 */
-  const prove = (() => {
-    const p = proofsOf(sel.id).find((p) => p.derived)
-    return { err: extraErrors[`prove:${sel.id}`], done: !!p?.done, premises: p?.premises ?? [] }
+  /** 前提 0 個の証明（無条件の定理。ADR 0115）の状態 */
+  const emptyStatus = (() => {
+    const err = extraErrors[`proof:${sel.id}|`]
+    const p = proofsOf(sel.id).find((p) => p.premises.length === 0)
+    return { err, done: !!p?.done && !err }
   })()
+  const isDef = store.definitions.has(sel.id)
+  const hasEmptyProof = !!sel.proof?.trim()
+  const showEmptyBox = hasEmptyProof || showEmptyFor === sel.id || (sel.froms.length === 0 && !!sel.formal?.trim() && !isDef)
 
   const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' || cur.rel.kind === 'def' ? null : cur.rel.kind
   const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
@@ -144,31 +151,6 @@ export function SentencePanel(props: {
                 )}
               </div>
             </div>
-          )}
-        </div>
-        <div className="formal">
-          <div className="sub" title={T.panel.proofTitle}>{T.panel.proof}</div>
-          {sel.formal?.trim() ? (
-            <>
-              <textarea
-                value={sel.proof ?? ''}
-                placeholder={T.panel.proofPlaceholder}
-                onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
-              />
-              {prove.err && <div className="error">{prove.err}</div>}
-              {sel.proof?.trim() && !prove.err && prove.done && (
-                <>
-                  <div className="proved">
-                    {T.panel.proved(prove.premises.length ? prove.premises.map(label).join(T.common.sep) : null)}
-                  </div>
-                  {unestablished(prove.premises).length > 0 && (
-                    <div className="muted">{T.panel.conditional(unestablished(prove.premises).map(label).join(T.common.sep))}</div>
-                  )}
-                </>
-              )}
-            </>
-          ) : (
-            <div className="muted">{T.panel.formalizeFirst}</div>
           )}
         </div>
       </div>
@@ -263,9 +245,11 @@ export function SentencePanel(props: {
                       ? unestablished(g).length
                         ? T.panel.groupProvedConditional
                         : T.panel.groupProved
-                      : proofText.trim()
-                        ? T.panel.groupDraft
-                        : T.panel.groupAccepted}
+                      : st.hasUnused
+                        ? T.panel.groupUnused
+                        : proofText.trim()
+                          ? T.panel.groupDraft
+                          : T.panel.groupAccepted}
                   </span>
                 </div>
                 {st.unused.length > 0 && (
@@ -275,7 +259,7 @@ export function SentencePanel(props: {
                       title={T.panel.dropUnusedTitle}
                       onClick={(e) => {
                         const used = st.used!
-                        commitRel((o) => dropUnusedPremises(o, sel.id, used))
+                        commitRel((o) => dropUnusedPremises(o, sel.id, used, key))
                         backToEditor(e.currentTarget)
                       }}
                     >
@@ -297,7 +281,7 @@ export function SentencePanel(props: {
                   </div>
                 ))}
                 <code className="prop">{[...g, sel.id].join(' → ')}</code>
-                {!proofText.trim() ? null : unformal.length === 0 ? (
+                {unformal.length === 0 ? (
                   <>
                     <textarea
                       value={proofText}
@@ -314,9 +298,9 @@ export function SentencePanel(props: {
                     />
                     {st.err && <div className="error">{st.err}</div>}
                   </>
-                ) : (
+                ) : proofText.trim() || formalOf(sel.id) ? (
                   <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
-                )}
+                ) : null}
                 <SentenceSelect
                   label={T.panel.addToGroup}
                   options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
@@ -328,6 +312,35 @@ export function SentencePanel(props: {
               </div>
             )
           })}
+          {showEmptyBox && (
+            <div className="group">
+              <div className="group-head">
+                <span>{T.panel.emptyGroup}</span>
+                <span className={emptyStatus.done ? 'proved' : 'muted'}>
+                  {emptyStatus.done ? T.panel.groupProved : hasEmptyProof ? T.panel.groupDraft : T.panel.emptyUnproved}
+                  {sel.froms.length > 0 && !hasEmptyProof && (
+                    <>
+                      {' '}
+                      <button onClick={() => setShowEmptyFor(null)}>×</button>
+                    </>
+                  )}
+                </span>
+              </div>
+              {sel.formal?.trim() ? (
+                <>
+                  <code className="prop">{sel.id}</code>
+                  <textarea
+                    value={sel.proof ?? ''}
+                    placeholder={T.panel.emptyProofPlaceholder}
+                    onChange={(e) => change((s) => void (s.proof = e.target.value || null), { render: false })}
+                  />
+                  {emptyStatus.err && <div className="error">{emptyStatus.err}</div>}
+                </>
+              ) : (
+                <div className="muted">{T.panel.formalizeFirst}</div>
+              )}
+            </div>
+          )}
           <SentenceSelect
             label={sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
             options={sentenceOptions.filter((s) => s.id !== sel.id)}
@@ -336,6 +349,9 @@ export function SentencePanel(props: {
               backToEditor(el)
             }}
           />
+          {!showEmptyBox && !!sel.formal?.trim() && !isDef && (
+            <button onClick={() => setShowEmptyFor(sel.id)}>{T.panel.addEmptyProof}</button>
+          )}
         </div>
       </div>
       <div className="panel-group">
@@ -349,8 +365,11 @@ export function SentencePanel(props: {
 /** この文が乗っているもの（ADR 0045）：前提をたどって、確立していない土台を示す */
 function Foundation(props: { o: Outline; id: string; doc: DocJson | null; established: Set<string>; label: (id: string) => string; editor: Editor }) {
   const { o, id, doc, established, label, editor } = props
-  const f = foundation(o, id, store.derived, established, (x) =>
-    (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.premises),
+  const f = foundation(
+    o,
+    id,
+    established,
+    (x) => (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.used ?? p.premises),
     usedOf(doc),
     store.refs,
   )
@@ -412,7 +431,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
 /** この文を土台にしているもの（ADR 0048）：この文が崩れたら倒れる文・別の組で残る文・裏付けが減る文 */
 function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label: (id: string) => string; editor: Editor }) {
   const { o, id, doc, label, editor } = props
-  const d = dependents(o, id, store.derived, usedOf(doc))
+  const d = dependents(o, id, usedOf(doc))
   const users = definedUsers(o, id, store.refs)
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   // カーソルを乗せている間、本文の行にも印を付ける（表示の層だけ）

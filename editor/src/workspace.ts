@@ -114,7 +114,7 @@ export function moduleOf(path: string, root: string): string {
     .join('.')
 }
 
-/** 項の中で参照している文の ID（`h_<ID>` の仮定も文として数える） */
+/** 項の中で参照している文の ID */
 function termRefs(term: string, ids: Set<string>): string[] {
   const found: string[] = []
   for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*/g)) {
@@ -123,8 +123,7 @@ function termRefs(term: string, ids: Set<string>): string[] {
     // `例外 X` は文を名前で指す（Lean の定数を使わないので import は要らない。ADR 0076）
     if (/(?:例外|abnormal%)\s+$/.test(term.slice(0, m.index))) continue
     const w = m[0]
-    const id = ids.has(w) ? w : w.startsWith('h_') && ids.has(w.slice(2)) ? w.slice(2) : null
-    if (id && !found.includes(id)) found.push(id)
+    if (ids.has(w) && !found.includes(w)) found.push(w)
   }
   return found
 }
@@ -137,11 +136,8 @@ export interface ScopeNeed {
   uses: string
 }
 
-/**
- * 形式化・証明が参照する、別のファイルの文。`derived` は証明が使った前提（ADR 0019。結論 → 前提）で、
- * 名前を書かずに使った仮定（`simp_all` など）も import を残す理由にする
- */
-export function scopeNeeds(o: Outline, derived: ReadonlyMap<string, string[]> = new Map()): ScopeNeed[] {
+/** 形式化・証明が参照する、別のファイルの文 */
+export function scopeNeeds(o: Outline): ScopeNeed[] {
   const home = homesOf(o)
   const ids = new Set(o.sentences.map((s) => s.id))
   const out: ScopeNeed[] = []
@@ -156,13 +152,12 @@ export function scopeNeeds(o: Outline, derived: ReadonlyMap<string, string[]> = 
     for (const t of terms) for (const r of termRefs(t, ids)) if (r !== s.id) add(s.id, r)
     // 組の証明は、前提の定数を定理の型に書く
     for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) add(s.id, p)
-    for (const p of derived.get(s.id) ?? []) add(s.id, p)
   }
   return out
 }
 
 /** ファイルの import の木：ファイル → import するワークスペースのファイル。循環になる参照は入れず、cycles に返す */
-export function scopeGraph(o: Outline, derived?: ReadonlyMap<string, string[]>): { imports: Map<string, string[]>; cycles: ScopeNeed[] } {
+export function scopeGraph(o: Outline): { imports: Map<string, string[]>; cycles: ScopeNeed[] } {
   const imports = new Map<string, string[]>((o.files ?? []).map((f) => [f.path, []]))
   const reaches = (a: string, b: string): boolean => {
     const seen = new Set<string>()
@@ -177,7 +172,7 @@ export function scopeGraph(o: Outline, derived?: ReadonlyMap<string, string[]>):
     return false
   }
   const cycles: ScopeNeed[] = []
-  for (const n of scopeNeeds(o, derived)) {
+  for (const n of scopeNeeds(o)) {
     const list = imports.get(n.from)
     if (!list || list.includes(n.to)) continue
     if (reaches(n.to, n.from)) cycles.push(n)
@@ -223,10 +218,9 @@ export function headerWithMathlib(header: string, modules: readonly string[]): s
 export function fileOutlines(
   o: Outline,
   root: string,
-  derived?: ReadonlyMap<string, string[]>,
   mathlib: readonly string[] = [],
 ): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
-  const { imports, cycles } = scopeGraph(o, derived)
+  const { imports, cycles } = scopeGraph(o)
   const modules = new Set((o.files ?? []).map((f) => moduleOf(f.path, root)))
   const files = new Map<string, Outline>()
   for (const f of o.files ?? []) {
@@ -255,14 +249,13 @@ export function dependentsOf(imports: Map<string, string[]>, changed: Iterable<s
 
 // ---- 循環の直し方（ADR 0075）----
 
-/** 文が Lean の項で参照する文（形式化・証明・組の証明の前提・証明が使った前提） */
-function refsOf(o: Outline, id: string, ids: Set<string>, derived: ReadonlyMap<string, string[]>): string[] {
+/** 文が Lean の項で参照する文（形式化・証明・組の証明の前提） */
+function refsOf(o: Outline, id: string, ids: Set<string>): string[] {
   const s = o.sentences.find((x) => x.id === id)
   if (!s) return []
   const out = new Set<string>()
   for (const t of [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs)]) for (const r of termRefs(t, ids)) out.add(r)
   for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) out.add(p)
-  for (const p of derived.get(id) ?? []) out.add(p)
   out.delete(id)
   return [...out]
 }
@@ -288,11 +281,10 @@ export function cycleFix(
   o: Outline,
   need: ScopeNeed,
   newPath: string,
-  derived: ReadonlyMap<string, string[]> = new Map(),
   preserveOrder = false,
 ): CycleFix | null {
   const home = homesOf(o)
-  const before = new Set(scopeGraph(o, derived).cycles.map(needKey))
+  const before = new Set(scopeGraph(o).cycles.map(needKey))
   before.delete(needKey(need))
   const order = preserveOrder ? rootOrder(o, false) : null
   const ids = new Set(o.sentences.map((s) => s.id))
@@ -303,7 +295,7 @@ export function cycleFix(
     const id = st.pop()!
     if (closure.includes(id)) continue
     closure.push(id)
-    for (const r of refsOf(o, id, ids, derived)) if (home[r] === need.to) st.push(r)
+    for (const r of refsOf(o, id, ids)) if (home[r] === need.to) st.push(r)
   }
   const tries: { moved: string[]; to: string; created?: string }[] = [
     { moved: [need.uses], to: need.from },
@@ -318,7 +310,7 @@ export function cycleFix(
         : o.files
     if (preserveOrder && o.files?.length && files?.length && files[0].path !== o.files[0].path) continue
     const next: Outline = { ...o, files, home: { ...home, ...Object.fromEntries(t.moved.map((id) => [id, t.to])) } }
-    const after = scopeGraph(next, derived).cycles.map(needKey)
+    const after = scopeGraph(next).cycles.map(needKey)
     if (!after.every((k) => before.has(k))) continue
     if (order) {
       const afterOrder = rootOrder(next, true)
@@ -349,17 +341,17 @@ const resolvedTried = new WeakSet<Outline>()
  * ファイルの循環参照（ADR 0075）のうち、根の並びを変えずに文の置き場を移して直せるものを自動で直す。
  * 変わらなければ同じ文書。直せない循環（rawAfter 付きや文どうしの循環など）はそのまま残す
  */
-export function resolveCycles(o: Outline, derived: ReadonlyMap<string, string[]> = new Map()): Outline {
+export function resolveCycles(o: Outline): Outline {
   if (!o.files?.length || resolvedTried.has(o)) return o
   let out = o
   for (let step = 0; step < 16; step++) {
-    const { cycles } = scopeGraph(out, derived)
+    const { cycles } = scopeGraph(out)
     if (!cycles.length) break
     let fixed = false
     for (const c of cycles) {
       const newPath = nextSplitPath(out, c.to)
       if (!newPath) continue
-      const fix = cycleFix(out, c, newPath, derived, true)
+      const fix = cycleFix(out, c, newPath, true)
       if (fix) {
         out = fix.outline
         fixed = true
@@ -381,10 +373,9 @@ export function combinedSource(
   o: Outline,
   root: string,
   paths: readonly string[],
-  derived: ReadonlyMap<string, string[]> = new Map(),
   mathlib: readonly string[] = [],
 ): { source: string; paths: string[] } {
-  const { files, imports } = fileOutlines(o, root, derived, mathlib)
+  const { files, imports } = fileOutlines(o, root, mathlib)
   const seeds = [...new Set(paths)].filter((p) => files.has(p))
   if (!seeds.length) return { source: '', paths: [] }
   if (seeds.length === 1) return { source: outlineToLean(files.get(seeds[0])!), paths: seeds }
@@ -497,7 +488,7 @@ function rootOrder(o: Outline, reload: boolean): string[] {
  * 先行順で最初の塊（案2）。
  * 書き手の Lean を持つファイル、移すと循環が増える・根の並びが変わる案は分けない（null）
  */
-export function splitFile(o: Outline, path: string, derived: ReadonlyMap<string, string[]> = new Map(), chunk = CHUNK): Outline | null {
+export function splitFile(o: Outline, path: string, chunk = CHUNK): Outline | null {
   const home = homesOf(o)
   if (Object.keys(o.rawAfter).some((id) => (home[id] ?? o.home?.[id]) === path)) return null
   const mine = o.sentences.filter((s) => home[s.id] === path)
@@ -564,7 +555,7 @@ export function splitFile(o: Outline, path: string, derived: ReadonlyMap<string,
     keys.push(m[1])
   }
   const hi = keys.length ? keys.reduce((a, b) => (a < b ? a : b)) : null
-  const before = new Set(scopeGraph(o, derived).cycles.map(needKey))
+  const before = new Set(scopeGraph(o).cycles.map(needKey))
   const order = rootOrder(o, false)
   for (const chunks of tries) {
     if (chunks.length < 2) continue
@@ -581,7 +572,7 @@ export function splitFile(o: Outline, path: string, derived: ReadonlyMap<string,
     // 最初のファイルは関係の宣言を書く場所なので、並べ替えで変えない
     if (o.files?.length && files[0].path !== o.files[0].path) return null
     const next: Outline = { ...o, files, home: { ...home, ...moved } }
-    if (!scopeGraph(next, derived).cycles.every((n) => before.has(needKey(n)))) continue
+    if (!scopeGraph(next).cycles.every((n) => before.has(needKey(n)))) continue
     const after = rootOrder(next, true)
     if (order.some((id, i) => after[i] !== id)) continue
     return next
@@ -595,7 +586,7 @@ const tried = new WeakSet<Outline>()
  * 文が SPLIT_AT より多いファイルを分け（splitFile）、エディタが分けて作ったファイルで空になったものを文書から外す。
  * 変わらなければ同じもの。分けられなかった文書は覚えて、同じ文書では試し直さない
  */
-export function splitLarge(o: Outline, derived: ReadonlyMap<string, string[]> = new Map(), limit = SPLIT_AT, chunk = CHUNK): Outline {
+export function splitLarge(o: Outline, limit = SPLIT_AT, chunk = CHUNK): Outline {
   if (!o.files?.length || tried.has(o)) return o
   const home = homesOf(o)
   const count = new Map<string, number>()
@@ -605,7 +596,7 @@ export function splitLarge(o: Outline, derived: ReadonlyMap<string, string[]> = 
   // 最初のファイルは外さない（関係の宣言の置き場。外すと文書のファイルがなくなることもある）
   const empty = o.files.filter((f, i) => i > 0 && isSplitFile(f.path) && !count.get(f.path))
   if (empty.length) out = { ...out, files: o.files.filter((f) => !empty.includes(f)) }
-  for (const f of o.files) if ((count.get(f.path) ?? 0) > limit) out = splitFile(out, f.path, derived, chunk) ?? out
+  for (const f of o.files) if ((count.get(f.path) ?? 0) > limit) out = splitFile(out, f.path, chunk) ?? out
   if (out === o) tried.add(o)
   return out
 }

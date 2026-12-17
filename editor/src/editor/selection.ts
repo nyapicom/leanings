@@ -67,7 +67,7 @@ function withDescendants(o: Outline, ids: Iterable<string>, out = new Set<string
   const walk = (id: string) => {
     if (out.has(id) || !exists(id)) return
     out.add(id)
-    childrenOf(get(o, id)!, exists, store.derived).forEach((k) => walk(k.id))
+    childrenOf(get(o, id)!, exists).forEach((k) => walk(k.id))
     store.refs.get(id)?.forEach(walk)
   }
   for (const id of ids) walk(id)

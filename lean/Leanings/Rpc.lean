@@ -11,22 +11,20 @@ import Leanings.Sentence
 namespace Leanings
 open Lean Server Lsp RequestM
 
-/-- 前提の組の証明。`done` は定理があり `sorry`（エラーを含む）に頼らないこと -/
+/-- 前提の組の証明。`done` は定理があり `sorry`（エラーを含む）に頼らないこと。`used` は実際に使った前提 -/
 structure ProofJson where
   premises : Array String
   text     : String
   done     : Bool
-  /-- 前提を証明から決めた（`sentence <ID> := …`。ADR 0019） -/
-  derived  : Bool := false
+  used     : Array String := #[]
   deriving ToJson, FromJson
 
 /-- 形式化（`formal`）と証明（`proof`）のコマンドの範囲 -/
 structure ExtraJson where
   id    : String
   kind  : String
-  /-- 証明なら組の前提 -/
+  /-- 証明なら組の前提（前提 0 個は空） -/
   premises : Array String := #[]
-  derived  : Bool := false
   range : Lsp.Range
   deriving ToJson, FromJson
 
@@ -96,6 +94,23 @@ partial def splitArrows : Expr → Array Expr × Expr
     else let (ps, q) := splitArrows b; (#[a] ++ ps, q)
   | e => (#[], e)
 
+/-- 証明の項 `v`（型 `p₁ → … → pₙ → q`）が実際に使った前提。先頭 `n` 個のラムダを剥がして
+各束縛変数の出現を見る。ラムダが `n` 個未満（イータ簡約など）ならすべて使ったとみなす -/
+def usedPremises (premises : Array Name) (v : Expr) : Array Name :=
+  let n := premises.size
+  let rec peel : Nat → Expr → Option Expr
+    | 0, e => some e
+    | k, .mdata _ e => peel k e
+    | k + 1, .lam _ _ body _ => peel k body
+    | _, _ => none
+  match peel n v with
+  | none => premises
+  | some body => Id.run do
+    let mut out := #[]
+    for h : i in [0:n] do
+      if body.hasLooseBVar (n - 1 - i) then out := out.push premises[i]
+    return out
+
 /-- 環境から文書を組み立てる -/
 def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson := Id.run do
   let tr (ja enStr : String) : String := if en then enStr else ja
@@ -155,12 +170,14 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
     | _ => pure ()
   let extra : Array ExtraJson :=
     formals.map (fun f => { id := f.id.toString, kind := "formal", range := rangeOf f.startPos f.stopPos }) ++
-    proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), derived := p.derived, range := rangeOf p.startPos p.stopPos })
-  let done (thm : Name) : Bool := match env.find? thm with
+    proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), range := rangeOf p.startPos p.stopPos })
+  let proofInfo (p : ProofEntry) : Bool × Array String :=
+    let ps := p.premises.map (·.toString)
+    match env.find? p.thm with
     | some ci => match ci.value? (allowOpaque := true) with
-      | some v => !v.hasSorry
-      | none => false
-    | none => false
+      | some v => if v.hasSorry then (false, ps) else (true, (usedPremises p.premises v).map (·.toString))
+      | none => (false, ps)
+    | none => (false, ps)
   -- 定義で使った文（ADR 0081）：形式化の定数の型と値、証明の定理の型と値に出てくる文の定数（`s_x.«⇐ …»` は s_x）。
   -- 自分と、その証明の前提（仮定として使ったもの。組として出る）は除く。import した文書の文も数える
   let sentenceOf (n : Name) : Option Name :=
@@ -201,7 +218,8 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
       items := e.items.map fun (k, c) => { kind := k, id := c.toString }
       formal := (formals.find? (·.id == e.id)).map (·.text)
       proofs := (proofs.filter (·.id == e.id)).map fun p =>
-        { premises := p.premises.map (·.toString), text := p.text, done := done p.thm, derived := p.derived }
+        let (isDone, u) := proofInfo p
+        { premises := p.premises.map (·.toString), text := p.text, done := isDone, used := u }
       refs := refsOf e
       definition := formals.any (·.id == e.id) && ((env.find? e.id).map (!·.type.isProp)).getD false
       range := r : SentenceJson }

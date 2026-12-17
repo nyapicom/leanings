@@ -188,14 +188,36 @@ export function newIds(o: Outline, edits: Edit[]): Set<string> {
   return new Set(edits.filter((e) => isLine(e) && !have.has(e.id) && idRe.test(e.id) && pointed.has(e.id)).map((e) => e.id))
 }
 
-/** 案を入れられない理由（入れられるなら undefined）。all は一緒に出た案（新しい文を知るため） */
+/** 案 all を当てた後に、文 id が持つ前提の組（新しい文や、同時に足す組を含む） */
+function plannedFroms(o: Outline, id: string, all: Edit[]): string[][] {
+  const s = get(o, id)
+  let froms: string[][] = s ? s.froms.map((g) => [...g]) : []
+  for (const e of all) {
+    if (e.id !== id) continue
+    if (e.kind === 'arrange') froms = e.froms.map((g) => [...g])
+    else if (e.kind === 'text' && e.froms?.length) {
+      for (const g of e.froms) {
+        if (froms.some((x) => sameGroup(x, g))) continue
+        const i = froms.findIndex((x) => x.every((p) => g.includes(p)))
+        if (i >= 0) froms[i] = [...g]
+        else froms.push([...g])
+      }
+    }
+  }
+  return froms
+}
+
+/** 案を入れられない理由（入れられるなら undefined）。all は一緒に出た案（新しい文や同時に足す組を知るため） */
 export function editProblem(o: Outline, e: Edit, all: Edit[] = [e]): string | undefined {
   const fresh = newIds(o, all)
   const known = (id: string) => !!get(o, id) || fresh.has(id)
   const bad = relTargets(e).filter((id) => !known(id) || id === e.id)
   if (bad.length) return T.edits.unknownRefs(bad.join(' '))
-  // 新しい文の形式化・証明も入れられる（ADR 0101。組の証明は今ある組にだけ）
-  if (fresh.has(e.id) && e.kind !== 'groupProof') return undefined
+  // 新しい文の形式化・証明（組の証明も、その文の組が同時にあるなら）入れられる（ADR 0101・0115）
+  if (fresh.has(e.id)) {
+    if (e.kind === 'groupProof' && !plannedFroms(o, e.id, all).some((g) => sameGroup(g, e.group))) return T.edits.noGroup
+    return undefined
+  }
   const s = get(o, e.id)
   if (!s) return isLine(e) && idRe.test(e.id) ? T.edits.orphanNew : T.edits.notInDoc
   if (e.kind === 'arrange') {
@@ -203,7 +225,7 @@ export function editProblem(o: Outline, e: Edit, all: Edit[] = [e]): string | un
     const lost = childIds(s).filter((id) => orphans.has(id))
     if (lost.length) return T.edits.lost([...new Set(lost)].map((id) => quote(o, all, id, 20)).join(' '))
   }
-  if (e.kind === 'groupProof' && !s.froms.some((g) => sameGroup(g, e.group))) return T.edits.noGroup
+  if (e.kind === 'groupProof' && !plannedFroms(o, e.id, all).some((g) => sameGroup(g, e.group))) return T.edits.noGroup
   return undefined
 }
 
@@ -276,7 +298,9 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
   const ok = edits.filter((e) => !editProblem(o, e, edits))
   const fresh = newIds(o, ok)
   const start: Outline = { ...o, sentences: [...o.sentences, ...ok.filter((e) => isLine(e) && fresh.has(e.id)).map((e) => emptySentence(e.id))] }
-  return ok.reduce((acc, e) => {
+  // 本文・関係の案を先に当て、そのあとで形式化・証明を当てる（同時に足した組の証明を安全に入れるため）
+  const ordered = [...ok.filter(isLine), ...ok.filter((e) => !isLine(e))]
+  return ordered.reduce((acc, e) => {
     return update(acc, e.id, (s) => {
       if (e.kind === 'text') mergeLine(s, e)
       else if (e.kind === 'arrange') {
@@ -290,8 +314,8 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
       else if (e.kind === 'formal') s.formal = e.text
       else if (e.kind === 'proof') s.proof = e.text
       else {
-        const g = s.froms.find((x) => sameGroup(x, e.group))!
-        s.proofs = { ...s.proofs, [proofKey(g)]: e.text }
+        const g = s.froms.find((x) => sameGroup(x, e.group))
+        if (g) s.proofs = { ...s.proofs, [proofKey(g)]: e.text }
       }
     })
   }, start)
@@ -367,13 +391,26 @@ export function editNeeds(o: Outline, edits: Edit[]): Map<string, { parents: str
   const fresh = newIds(o, edits)
   const lineKey = new Map(edits.filter((e) => e.kind === 'text' && fresh.has(e.id)).map((e) => [e.id, editKey(e)]))
   const out = new Map<string, { parents: string[]; requires: string[] }>()
+  const requires = (e: Edit): string[] => {
+    const out: string[] = []
+    if (isLine(e)) {
+      for (const m of e.text.matchAll(/\[\[([^\]|]+)/g)) {
+        const k = lineKey.get(m[1])
+        if (k && k !== editKey(e) && !out.includes(k)) out.push(k)
+      }
+    } else if (e.kind === 'groupProof') {
+      const s = get(o, e.id)
+      if (s && !s.froms.some((g) => sameGroup(g, e.group))) {
+        const provider = edits.find((p) => isLine(p) && p.id === e.id && (p.froms ?? []).some((g) => sameGroup(g, e.group)))
+        if (provider) out.push(editKey(provider))
+      }
+    }
+    return out
+  }
   for (const e of edits) {
     const parents =
       e.kind === 'text' && fresh.has(e.id) ? edits.filter((p) => p.kind === 'text' && relTargets(p).includes(e.id)).map(editKey) : []
-    const requires = isLine(e)
-      ? [...new Set([...e.text.matchAll(/\[\[([^\]|]+)/g)].map((m) => lineKey.get(m[1])).filter((k): k is string => !!k && k !== editKey(e)))]
-      : []
-    out.set(editKey(e), { parents, requires })
+    out.set(editKey(e), { parents, requires: requires(e) })
   }
   return out
 }
