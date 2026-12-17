@@ -8,9 +8,52 @@
 
 use crate::env::lake_path;
 use crate::i18n::tr;
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tauri::{AppHandle, Manager};
+
+/// ワークスペースの書式バージョン。構文やライブラリに互換性のない変更を入れるときに上げ、`migrate_workspace` に手順を足す
+pub const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION_FILE: &str = ".leanings/format-version";
+
+/// ワークスペースに記録された書式バージョン（記録がなければ None）
+pub(crate) fn read_format_version(root: &Path) -> Option<u32> {
+    std::fs::read_to_string(root.join(FORMAT_VERSION_FILE)).ok()?.trim().parse().ok()
+}
+
+/// ワークスペースに書式バージョンを記録する
+pub(crate) fn write_format_version(root: &Path, version: u32) -> Result<(), String> {
+    let p = root.join(FORMAT_VERSION_FILE);
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    write_if_changed(&p, format!("{version}\n").as_bytes())
+}
+
+/// ワークスペース更新（fix_workspace）の結果。画面で移行・版更新・古いアプリ警告を出すのに使う
+#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+pub struct FixResult {
+    pub migrated: bool,
+    pub from_version: u32,
+    pub to_version: u32,
+    pub toolchain_changed: bool,
+    pub newer_app_needed: bool,
+    pub app_version: u32,
+}
+
+/// 旧書式から新書式への段階的マイグレーション。版を上げるときはここへ変換関数を足す
+fn migrate_workspace(_root: &Path, from: u32, to: u32) -> Result<(), String> {
+    let mut v = from;
+    while v < to {
+        match v {
+            // 0 → 1：書式バージョン導入前の既存ワークスペース。構文互換あり（記録の付与のみ）
+            0 => v = 1,
+            _ => v += 1,
+        }
+    }
+    Ok(())
+}
 
 /// ライブラリのソース（Leanings.lean・Leanings/*.lean・lean-toolchain）を src から dst に写し、ライブラリだけの
 /// lakefile を書く。中身が同じファイルは書かない（Lake に作り直させない）
@@ -101,26 +144,81 @@ pub(crate) fn repoint_manifest(text: &str, lib: &Path) -> Option<String> {
     changed.then(|| serde_json::to_string_pretty(&v).unwrap_or_default() + "\n")
 }
 
-/// ワークスペースを今のライブラリに向ける（ADR 0066）。Leanings を path で require しているワークスペースだけを書き直す
+/// ワークスペースを今のライブラリに向け、必要なら更新前バックアップと移行を行う（ADR 0066）。
+/// Leanings を path で require しているワークスペースだけを書き直す
 #[tauri::command]
-pub fn fix_workspace(app: AppHandle, dir: String) -> Result<(), String> {
-    let Some(root) = crate::lean::lake_root(&Path::new(&dir).join("_")) else { return Ok(()) };
-    let lakefile = root.join("lakefile.toml");
-    let Ok(text) = std::fs::read_to_string(&lakefile) else { return Ok(()) };
+pub fn fix_workspace(app: AppHandle, dir: String) -> Result<FixResult, String> {
     let lib = library_dir(&app)?;
+    fix_workspace_with(Path::new(&dir), &lib)
+}
+
+pub(crate) fn fix_workspace_with(dir: &Path, lib: &Path) -> Result<FixResult, String> {
+    let base = FixResult {
+        app_version: FORMAT_VERSION,
+        to_version: FORMAT_VERSION,
+        ..Default::default()
+    };
+    let Some(root) = crate::lean::lake_root(&dir.join("_")) else { return Ok(base) };
+    let lakefile = root.join("lakefile.toml");
+    let Ok(text) = std::fs::read_to_string(&lakefile) else { return Ok(base) };
     if root == lib {
-        return Ok(());
+        return Ok(base);
     }
-    let Some(new) = repoint_lakefile(&text, &lib) else { return Ok(()) };
+    let Some(new) = repoint_lakefile(&text, lib) else { return Ok(base) };
+
+    let recorded = read_format_version(&root);
+    if let Some(ws_ver) = recorded {
+        if ws_ver > FORMAT_VERSION {
+            // アプリより新しい書式のワークスペースは上書きしない
+            return Ok(FixResult {
+                from_version: ws_ver,
+                to_version: ws_ver,
+                newer_app_needed: true,
+                app_version: FORMAT_VERSION,
+                ..Default::default()
+            });
+        }
+    }
+
+    let from_version = recorded.unwrap_or(0);
+    let has_docs = crate::workspace::list_docs(root.to_string_lossy().into_owned())
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    let need_migrate = has_docs && from_version < FORMAT_VERSION;
+    let tc_path = root.join("lean-toolchain");
+    let next_tc = std::fs::read(lib.join("lean-toolchain")).ok();
+    let toolchain_changed = next_tc.as_deref().is_some_and(|tc| std::fs::read(&tc_path).ok().as_deref() != Some(tc));
+
+    // 版の移行や toolchain の更新が入るときは、書き換える前に今の状態をバックアップしておく
+    if need_migrate || toolchain_changed {
+        let mut targets = vec![lakefile.clone(), tc_path.clone(), root.join("lake-manifest.json")];
+        if let Ok(docs) = crate::workspace::list_docs(root.to_string_lossy().into_owned()) {
+            targets.extend(docs.into_iter().map(PathBuf::from));
+        }
+        crate::backup::snapshot_before_upgrade(&root, &targets);
+    }
+    if need_migrate {
+        migrate_workspace(&root, from_version, FORMAT_VERSION)?;
+    }
+
     write_if_changed(&lakefile, new.as_bytes())?;
     let manifest = root.join("lake-manifest.json");
-    if let Some(m) = std::fs::read_to_string(&manifest).ok().and_then(|t| repoint_manifest(&t, &lib)) {
+    if let Some(m) = std::fs::read_to_string(&manifest).ok().and_then(|t| repoint_manifest(&t, lib)) {
         write_if_changed(&manifest, m.as_bytes())?;
     }
-    if let Ok(tc) = std::fs::read(lib.join("lean-toolchain")) {
-        write_if_changed(&root.join("lean-toolchain"), &tc)?;
+    if let Some(tc) = next_tc {
+        write_if_changed(&tc_path, &tc)?;
     }
-    Ok(())
+    write_format_version(&root, FORMAT_VERSION)?;
+
+    Ok(FixResult {
+        migrated: need_migrate,
+        from_version,
+        to_version: FORMAT_VERSION,
+        toolchain_changed,
+        newer_app_needed: false,
+        app_version: FORMAT_VERSION,
+    })
 }
 
 /// Lean を用意する：elan があるか確かめ、ワークスペースの版の Lean がなければ取ってこさせる（初回は数分）。
@@ -223,5 +321,42 @@ mod tests {
         if std::env::var("LEANINGS_KEEP_LIB").is_err() {
             std::fs::remove_dir_all(&tmp).unwrap();
         }
+    }
+
+    #[test]
+    fn fix_workspace_backs_up_and_migrates_and_guards_newer_version() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean").canonicalize().unwrap();
+        let ws = std::env::temp_dir().join(format!("leanings-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(ws.join("Notes")).unwrap();
+        // format-version がない古いワークスペース＋古い toolchain
+        std::fs::write(
+            ws.join("lakefile.toml"),
+            "name = \"workspace\"\n[[require]]\nname = \"leanings\"\npath = \"/old/lib\"\n",
+        )
+        .unwrap();
+        std::fs::write(ws.join("lean-toolchain"), "leanprover/lean4:v4.0.0\n").unwrap();
+        std::fs::write(ws.join("Notes/f_i.lean"), "import Leanings\nsentence s_a \"old\"\n").unwrap();
+
+        let r1 = fix_workspace_with(&ws, &lib).unwrap();
+        assert!(r1.migrated && r1.from_version == 0 && r1.to_version == FORMAT_VERSION);
+        assert!(r1.toolchain_changed && !r1.newer_app_needed);
+        assert_eq!(read_format_version(&ws), Some(FORMAT_VERSION));
+        // 更新前のバックアップが取られていること
+        let backups = crate::backup::list_backups(ws.to_string_lossy().into_owned());
+        assert_eq!(backups.len(), 1);
+
+        // 2回目は変更なし
+        let r2 = fix_workspace_with(&ws, &lib).unwrap();
+        assert!(!r2.migrated && !r2.toolchain_changed && !r2.newer_app_needed);
+
+        // アプリより新しい書式版は上書きせず警告フラグを返す
+        write_format_version(&ws, FORMAT_VERSION + 5).unwrap();
+        std::fs::write(ws.join("lean-toolchain"), "leanprover/lean4:v99.0.0\n").unwrap();
+        let r3 = fix_workspace_with(&ws, &lib).unwrap();
+        assert!(r3.newer_app_needed && r3.from_version == FORMAT_VERSION + 5);
+        assert_eq!(std::fs::read_to_string(ws.join("lean-toolchain")).unwrap(), "leanprover/lean4:v99.0.0\n");
+
+        std::fs::remove_dir_all(&ws).unwrap();
     }
 }

@@ -218,11 +218,19 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   return map
 }
 
+import { isDirectPremise } from '../paletteTree.ts'
+
+/** 前提の欄からの操作（App が登録する：前提を足す・直接の前提を外す） */
+export const basisActions: {
+  add: (conclusionId: string) => void
+  remove: (conclusionId: string, premiseId: string) => void
+} = { add: () => {}, remove: () => {} }
+
 /**
  * 前提の欄の1行（ADR 0093）。本文を押すとその場で直せる（Enter・欄の外へ出ると決める、Esc でやめる、
- * ↑↓・Tab で欄の中を動く）。行末の → でその文へ移る（論証の中で出す）。リンクを含む本文は直さず、押すと移る
+ * ↑↓・Tab で欄の中を動く）。行末の → でその文へ移る（論証の中で出す）。結論の直接の前提なら × で外せる。リンクを含む本文は直さず、押すと移る
  */
-function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElement {
+function basisRow(editor: Editor, id: string, conclusionId: string, conclusionKey: string): HTMLElement {
   const o = store.outline
   const raw = get(o, id)?.text ?? ''
   const label = (x: string) => get(o, x)?.text ?? x
@@ -245,6 +253,17 @@ function basisRow(editor: Editor, id: string, conclusionKey: string): HTMLElemen
     jump()
   }
   row.append(text, go)
+  if (isDirectPremise(o, conclusionId, id)) {
+    const rm = document.createElement('span')
+    rm.className = 'basis-remove'
+    rm.textContent = '×'
+    rm.title = T.editor.basisRemove
+    rm.onmousedown = (e) => {
+      e.preventDefault()
+      basisActions.remove(conclusionId, id)
+    }
+    row.append(rm)
+  }
   if (raw.includes('[[')) {
     text.title = T.editor.basisJump
     text.onmousedown = (e) => {
@@ -363,7 +382,18 @@ export const Basis = Extension.create({
               const key = n.attrs.key as string
               const head = document.createElement('div')
               head.className = 'basis-head'
-              head.textContent = T.editor.basis
+              const headText = document.createElement('span')
+              headText.textContent = T.editor.basis
+              const add = document.createElement('button')
+              add.type = 'button'
+              add.className = 'basis-add'
+              add.textContent = '+'
+              add.title = T.editor.basisAdd
+              add.onmousedown = (e) => {
+                e.preventDefault()
+                basisActions.add(id)
+              }
+              head.append(headText, add)
               box.append(head)
               groups.forEach((g, gi) => {
                 if (gi > 0) {
@@ -372,17 +402,18 @@ export const Basis = Extension.create({
                   or.textContent = T.editor.basisOr
                   box.append(or)
                 }
-                for (const x of g) box.append(basisRow(editor, x, key))
+                for (const x of g) box.append(basisRow(editor, x, id, key))
               })
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
               const allIds = [...new Set(groups.flat())]
               const texts = allIds.map((x) => get(o, x)?.text ?? '').join('\u0000')
+              const directSig = allIds.map((x) => (isDirectPremise(o, id, x) ? '1' : '0')).join('')
               const gsig = groups.map((g) => g.join(' ')).join('/')
               decos.push(
                 Decoration.widget(pos, box, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${gsig}|${texts}|${bo?.proved ? 1 : 0}`,
+                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${bo?.proved ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),

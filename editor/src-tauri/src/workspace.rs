@@ -3,6 +3,7 @@
 use crate::i18n::{is_en, tr};
 use std::path::Path;
 use std::process::Command;
+use tauri::Manager;
 
 /// 開発中の既定の文書（リポジトリの lean/Docs/concept-v2.lean。そのフォルダをワークスペースとして開く）。
 /// 配布した .app にはない（ADR 0066）
@@ -60,14 +61,30 @@ const WELCOME_EN: &str = include_str!("../samples/Welcome.en.lean");
 /// 文書を置くフォルダ（Lake のライブラリ）。Leanings のリポジトリの `Docs` と名前が重なると import できないので別の名前
 const NOTES: &str = "Notes";
 
-/// 新しいワークスペース（ADR 0065）：Leanings を使う Lake プロジェクトを作り、説明の文書を1つ入れる。
+/// 新しいワークスペース（ADR 0065）：Leanings を使う空の Lake プロジェクトを作る（説明の文書は独立ガイドで開く）。
 /// フォルダがあれば空のときだけ使う
 #[tauri::command]
 pub fn create_workspace(app: tauri::AppHandle, dir: String) -> Result<(), String> {
     create_workspace_with(&crate::library::library_dir(&app)?, &dir)
 }
 
-/// lib の Leanings を使う新しいワークスペースを dir に作る
+/// ワークスペースの基本ファイル（lakefile.toml・lean-toolchain・.gitignore・format-version）を書く
+fn init_workspace_files(lib: &Path, d: &Path) -> Result<(), String> {
+    let toolchain = std::fs::read_to_string(lib.join("lean-toolchain")).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(d.join(NOTES)).map_err(|e| e.to_string())?;
+    let lakefile = format!(
+        "name = \"workspace\"\ndefaultTargets = [\"{NOTES}\"]\n\n[[require]]\nname = \"leanings\"\npath = {}\n\n# 文書（エディタが読み書きする Lean ファイル）\n[[lean_lib]]\nname = \"{NOTES}\"\nglobs = [\"{NOTES}.+\"]\n# 消した文の名前を使うと、変数にせず「ない」と報告させる\nleanOptions = {{ autoImplicit = false }}\n",
+        crate::library::toml_str(&lib.to_string_lossy())
+    );
+    let write = |p: std::path::PathBuf, s: &str| std::fs::write(p, s).map_err(|e| e.to_string());
+    write(d.join("lean-toolchain"), &toolchain)?;
+    write(d.join("lakefile.toml"), &lakefile)?;
+    write(d.join(".gitignore"), ".lake/\n")?;
+    crate::library::write_format_version(d, crate::library::FORMAT_VERSION)?;
+    Ok(())
+}
+
+/// lib の Leanings を使う新しいワークスペースを dir に作る（空の文書フォルダを用意する）
 pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String> {
     let d = Path::new(&dir);
     if d.exists() {
@@ -79,19 +96,35 @@ pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String>
             return Err(tr(&format!("フォルダが空でない：{dir}"), &format!("The folder is not empty: {dir}")));
         }
     }
-    // Leanings のライブラリ（開発中はリポジトリの lean/、.app では同梱のものを写した場所。開くたびに書き直す。ADR 0066）
-    let toolchain = std::fs::read_to_string(lib.join("lean-toolchain")).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(d.join(NOTES)).map_err(|e| e.to_string())?;
-    let lakefile = format!(
-        "name = \"workspace\"\ndefaultTargets = [\"{NOTES}\"]\n\n[[require]]\nname = \"leanings\"\npath = {}\n\n# 文書（エディタが読み書きする Lean ファイル）\n[[lean_lib]]\nname = \"{NOTES}\"\nglobs = [\"{NOTES}.+\"]\n# 消した文の名前を使うと、変数にせず「ない」と報告させる\nleanOptions = {{ autoImplicit = false }}\n",
-        crate::library::toml_str(&lib.to_string_lossy())
-    );
-    let write = |p: std::path::PathBuf, s: &str| std::fs::write(p, s).map_err(|e| e.to_string());
-    write(d.join("lean-toolchain"), &toolchain)?;
-    write(d.join("lakefile.toml"), &lakefile)?;
-    write(d.join(".gitignore"), ".lake/\n")?;
-    // ファイル名はエディタが作るほかのファイルと同じ管理用の名前（書き手には見えない。ADR 0096）
-    write(fresh_doc(&d.join(NOTES)), if is_en() { WELCOME_EN } else { WELCOME_JA })
+    init_workspace_files(lib, d)
+}
+
+/// 独立したガイド（説明の文書）用ワークスペースを用意してパスを返す。
+/// 書き手のワークスペースには混ぜず、アプリのデータフォルダ配下で開く。reset が true なら最新の説明で初期化する
+#[tauri::command]
+pub fn guide_workspace(app: tauri::AppHandle, reset: Option<bool>) -> Result<String, String> {
+    let lib = crate::library::library_dir(&app)?;
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("guide")
+        .join(if is_en() { "en" } else { "ja" });
+    guide_workspace_with(&lib, &base, reset.unwrap_or(false))
+}
+
+pub(crate) fn guide_workspace_with(lib: &Path, dir: &Path, reset: bool) -> Result<String, String> {
+    let notes = dir.join(NOTES);
+    let first = notes.join("f_i.lean");
+    let need_init = reset || !dir.join("lakefile.toml").is_file() || !first.is_file();
+    if reset && notes.is_dir() {
+        let _ = std::fs::remove_dir_all(&notes);
+    }
+    if need_init {
+        init_workspace_files(lib, dir)?;
+        std::fs::write(&first, if is_en() { WELCOME_EN } else { WELCOME_JA }).map_err(|e| e.to_string())?;
+    }
+    Ok(dir.to_string_lossy().into_owned())
 }
 
 /// エディタが作る文書のファイルの名前（`f_<鍵>.lean`。ADR 0064・0095・0096）。dir の中で、まだないか空のもの
@@ -327,21 +360,24 @@ mod workspace_tests {
         let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean").canonicalize().unwrap();
         create_workspace_with(&lib, &dir).unwrap();
         assert!(d.join("lakefile.toml").is_file() && d.join("lean-toolchain").is_file());
+        // 新しいワークスペースは空から始まる（説明の文書を混ぜない）
+        assert!(list_docs(dir.clone()).unwrap().is_empty());
+        assert_eq!(create_workspace_with(&lib, &dir).is_err(), true, "空でないフォルダには作らない");
         let first = d.join("Notes/f_i.lean").to_string_lossy().into_owned();
-        assert_eq!(list_docs(dir.clone()).unwrap(), vec![first.clone()]);
-        assert!(create_workspace_with(&lib, &dir).is_err(), "空でないフォルダには作らない");
-        assert_eq!(new_doc_path(dir.clone()), d.join("Notes/f_j.lean").to_string_lossy().into_owned());
-        // 説明をもう一度入れる：文書の末尾に足し、ID をずらし、宣言済みの関係は入れない
-        let again = restore_welcome(dir.clone()).unwrap();
-        assert_eq!(again, first);
-        let text = std::fs::read_to_string(&again).unwrap();
-        let (old, new) = text.split_at(text.find("sentence s_w2_").unwrap());
-        assert!(old.contains("sentence s_w0000 ") && new.contains("sentence s_w2_0000 ") && !new.contains("s_w0"));
-        assert!(!new.contains("sentence ⟨") && !new.contains("import ") && text.matches("import Leanings").count() == 1);
-        // 文書がなければ最初の文書を作る（空のファイルは使ってよい）
-        std::fs::write(&first, "").unwrap();
-        assert_eq!(restore_welcome(dir.clone()).unwrap(), first);
-        assert!(std::fs::read_to_string(&first).unwrap().contains("sentence s_w0000 "));
+        assert_eq!(new_doc_path(dir.clone()), first);
+        // ガイド用ワークスペースは独立して作られ、編集後もリセットできる
+        let g = std::env::temp_dir().join(format!("leanings-guide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&g);
+        let gp = guide_workspace_with(&lib, &g, false).unwrap();
+        assert_eq!(gp, g.to_string_lossy());
+        let gdoc = g.join("Notes/f_i.lean");
+        assert!(std::fs::read_to_string(&gdoc).unwrap().contains("sentence s_w0000 "));
+        std::fs::write(&gdoc, "import Leanings\n-- edited\n").unwrap();
+        guide_workspace_with(&lib, &g, false).unwrap();
+        assert!(std::fs::read_to_string(&gdoc).unwrap().contains("-- edited"));
+        guide_workspace_with(&lib, &g, true).unwrap();
+        assert!(std::fs::read_to_string(&gdoc).unwrap().contains("sentence s_w0000 "));
+        let _ = std::fs::remove_dir_all(&g);
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();
         }

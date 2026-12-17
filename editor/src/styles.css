@@ -692,18 +692,34 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel-style="order"]) > p {
   margin-left: 18px;
 }
-.editor .basis-head { font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
+.editor .basis-head { display: flex; align-items: center; gap: 6px; font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
+.editor .basis-add {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.15em;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity var(--ease), background var(--ease), color var(--ease);
+}
+.editor .basis:hover .basis-add { opacity: 1; }
+.editor .basis-add:hover { background: var(--surface-hover); color: var(--fg); }
 .editor .basis-or { font-size: 0.78em; color: var(--muted); margin: 3px 0; }
 .editor .basis-item { color: var(--fg); line-height: 1.6; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
-/* 欄で本文を直す（ADR 0093）。→ でその文へ移る */
+/* 欄で本文を直す（ADR 0093）。→ でその文へ移る。直接の前提なら × で外せる */
 .editor .basis-text { cursor: text; outline: none; border-radius: var(--radius-sm); padding: 0 2px; user-select: text; -webkit-user-select: text; transition: background var(--ease); }
 .editor .basis-text:not([data-id]) { cursor: pointer; }
 .editor .basis-text:hover { background: var(--surface-hover); }
 .editor .basis-text:focus { background: color-mix(in srgb, var(--follows) 12%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--follows) 45%, transparent); }
-.editor .basis-go { margin-left: 6px; color: var(--muted); cursor: pointer; visibility: hidden; transition: color var(--ease); }
-.editor .basis-item:hover .basis-go, .editor .basis-text:focus + .basis-go { visibility: visible; }
+.editor .basis-go, .editor .basis-remove { margin-left: 6px; color: var(--muted); cursor: pointer; visibility: hidden; transition: color var(--ease); }
+.editor .basis-item:hover .basis-go, .editor .basis-item:hover .basis-remove,
+.editor .basis-text:focus ~ .basis-go, .editor .basis-text:focus ~ .basis-remove { visibility: visible; }
 .editor .basis-go:hover { color: var(--fg); }
+.editor .basis-remove:hover { color: var(--error, #c43e3e); }
 
 /* 実行中の範囲の行・ラベル（ADR 0041） */
 .editor li.running > p {
@@ -1197,6 +1213,27 @@ header .status.loading::before {
   box-shadow: none;
 }
 .palette input:focus { border: none; box-shadow: none; }
+.palette-tree-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.palette-tree-where { color: var(--fg); font-weight: 500; }
+.guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 16px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, var(--follows) 8%, var(--surface));
+  border-bottom: 1px solid var(--line);
+  color: var(--fg);
+}
+.guide-banner .spacer { flex: 1; }
 .palette-list { max-height: 52vh; overflow: auto; padding: 6px; }
 .palette-item {
   display: flex;

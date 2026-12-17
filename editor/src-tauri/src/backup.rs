@@ -268,6 +268,31 @@ fn commit_if_auto(dir: &Path) -> Result<bool, String> {
     }
 }
 
+/// 版更新・移行の前に、書き換えるファイル群（および git-auto なら現状の作業ツリー）を必ず退避する
+pub(crate) fn snapshot_before_upgrade(dir: &Path, paths: &[PathBuf]) {
+    match mode_of(dir).as_str() {
+        "git-auto" => {
+            let _ = git_autocommit(dir.to_string_lossy().into_owned());
+        }
+        "files" => {
+            let all = stamps(dir);
+            let stamp = now().max(all.last().map_or(0, |s| s + 1));
+            for path in paths {
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(r) = rel(dir, path) else { continue };
+                let dst = dir.join(HISTORY).join(stamp.to_string()).join(&r);
+                if let Some(p) = dst.parent() {
+                    let _ = std::fs::create_dir_all(p);
+                }
+                let _ = std::fs::write(&dst, std::fs::read(path).unwrap_or_default());
+            }
+        }
+        _ => {}
+    }
+}
+
 /// 窓を閉じるとき（lib.rs から呼ぶ）
 pub(crate) fn on_close() {
     if let Some(d) = CURRENT.lock().unwrap().clone() {

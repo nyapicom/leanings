@@ -20,7 +20,7 @@ export { dropUnshown, targetSentenceIds } from './selection.ts'
 export { placeAt, placements, unplaceable } from './clipboard.ts'
 export { setRelation, zoomIn, zoomOut } from './structure.ts'
 export { imageExt, rowIdAt, viewActions, viewsKey, type AttachedImage } from './views.ts'
-export { highlightKey, provedKey, runningActions, runningKey, staleFormalActions, staleFormalKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
+export { basisActions, highlightKey, provedKey, runningActions, runningKey, staleFormalActions, staleFormalKey, statusKey, type ProvedState, type RunningState } from './decorations.ts'
 
 /**
  * エディタの拡張。描き直しのたびに同じオブジェクトを渡す。TipTap の useEditor は、設定が前と違うと

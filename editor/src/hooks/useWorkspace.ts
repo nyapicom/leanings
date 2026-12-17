@@ -7,7 +7,7 @@ import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-
 import { T } from '../i18n/index.ts'
 import { LeanClient, type Diagnostic } from '../lsp.ts'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from '../model.ts'
-import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, outlineFromFiles, type ScopeNeed } from '../workspace.ts'
+import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, optimizeScopes, outlineFromFiles, type ScopeNeed } from '../workspace.ts'
 import { store } from '../store.ts'
 import { BACKUP_MODES, type BackupMode } from '../Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
@@ -37,6 +37,15 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return out
 }
 
+interface FixResult {
+  migrated: boolean
+  from_version: number
+  to_version: number
+  toolchain_changed: boolean
+  newer_app_needed: boolean
+  app_version: number
+}
+
 export interface UseWorkspaceDeps {
   editor: Editor | null
   setStatus: (s: string) => void
@@ -48,6 +57,11 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
   const lean = useRef(new LeanClient())
   const [workspace, setWorkspace] = useState('')
   const workspaceRef = useRef('')
+  /** 独立したガイド（説明の文書）を開いているか・開く前の自分のワークスペース */
+  const [isGuide, setIsGuide] = useState(false)
+  const isGuideRef = useRef(false)
+  const [prevWorkspace, setPrevWorkspace] = useState('')
+  const prevWorkspaceRef = useRef('')
   /** ファイルごとの、最後に書いた正本・確かめに出した最新の版・RPC の結果・診断 */
   const lastTexts = useRef(new Map<string, string>())
   const latest = useRef(new Map<string, number>())
@@ -244,7 +258,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
 
   /** ワークスペースを開く（開き直す）。書きかけは先に保存する */
   const openWorkspace = useCallback(
-    async (dir: string) => {
+    async (dir: string, opts?: { guide?: boolean }) => {
+      const guide = !!opts?.guide
       clearTimeout(timer.current)
       if (workspaceRef.current) await sync()
       clearTimeout(commitTimer.current)
@@ -253,7 +268,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
       setBackup(mode)
       workspaceRef.current = dir
       setWorkspace(dir)
-      remember('workspace', dir)
+      isGuideRef.current = guide
+      setIsGuide(guide)
+      // ガイド表示は前回開いたワークスペースの記録を上書きしない
+      if (!guide) remember('workspace', dir)
       lean.current.closeAll()
       lastTexts.current.clear()
       latest.current.clear()
@@ -270,8 +288,18 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
       setLoading(true)
       setStatus(T.app.loadingWorkspace)
       const t0 = performance.now()
+      let upgradeNote = ''
       try {
-        await invoke('fix_workspace', { dir })
+        const fix = await invoke<FixResult | null>('fix_workspace', { dir }).catch((e) => {
+          throw e
+        })
+        if (fix?.newer_app_needed) {
+          upgradeNote = T.app.workspaceNewerApp(fix.from_version, fix.app_version)
+        } else if (fix?.migrated) {
+          upgradeNote = T.app.workspaceMigrated(fix.from_version, fix.to_version)
+        } else if (fix?.toolchain_changed) {
+          upgradeNote = T.app.workspaceToolchainUpdated
+        }
         mathlibRef.current = await invoke<string[] | null>('workspace_mathlib', { dir })
         setMathlib(mathlibRef.current)
         setStatus(T.app.preparingLean)
@@ -290,7 +318,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
           store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
           baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
           refreshStale(store.outline, dir)
-          return setStatus(T.app.emptyWorkspace)
+          return setStatus(upgradeNote || T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
         let done = 0
@@ -313,7 +341,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
         baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
         refreshStale(store.outline, dir)
         applyAll()
-        setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
+        setStatus(upgradeNote || `✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
       } finally {
@@ -407,16 +435,33 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     chooseBackup()
   }
 
-  /** 説明の文書を今のワークスペースに入れて読み直す（既存のワークスペースでも。ADR 0089） */
-  const restoreWelcome = async () => {
-    if (!workspace) return
-    await sync()
-    try {
-      await invoke('restore_welcome', { dir: workspace })
-    } catch (e) {
-      return setStatus(T.common.error(String(e)))
+  /** 独立したガイド（説明の文書）ワークスペースを開く（書き手の文書には混ぜない） */
+  const openGuide = async (reset = false) => {
+    if (!isGuideRef.current && workspaceRef.current) {
+      prevWorkspaceRef.current = workspaceRef.current
+      setPrevWorkspace(workspaceRef.current)
     }
-    await openWorkspace(workspace)
+    try {
+      const dir = await invoke<string>('guide_workspace', { reset })
+      await openWorkspace(dir, { guide: true })
+    } catch (e) {
+      setStatus(T.common.error(String(e)))
+    }
+  }
+
+  /** ガイドを閉じて元のワークスペースに戻る */
+  const closeGuide = async () => {
+    const back = prevWorkspaceRef.current || recall('workspace')
+    if (back) await openWorkspace(back)
+  }
+
+  /** 形式化の置き場を整える（下ろす・共通の先祖へ上げる。ADR 0063 の 3） */
+  const optimizeScopePlacement = () => {
+    const res = optimizeScopes(store.outline)
+    if (!res.moved.length) return setStatus(T.app.scopesNoChange)
+    const down = res.moved.filter((m) => m.kind === 'down').length
+    const up = res.moved.filter((m) => m.kind === 'up').length
+    if (store.commit(res.outline, { render: false })) setStatus(T.app.scopesOptimized(down, up))
   }
 
   /** Lean（elan）を入れて、ワークスペースを開き直す（ADR 0066） */
@@ -537,7 +582,11 @@ export function useWorkspace({ editor, setStatus, onTick, showPick }: UseWorkspa
     openWorkspace,
     chooseWorkspace,
     newWorkspace,
-    restoreWelcome,
+    isGuide,
+    prevWorkspace,
+    openGuide,
+    closeGuide,
+    optimizeScopePlacement,
     installLean,
     chooseBackup,
     changeBackup,

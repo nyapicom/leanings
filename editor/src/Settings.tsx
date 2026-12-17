@@ -280,8 +280,8 @@ export interface WorkspaceSectionProps {
   onOpen: () => void
   /** 新しいワークスペースを作る（ADR 0065） */
   onNew: () => void
-  /** 説明の文書を入れる（ADR 0089） */
-  onWelcome: () => void
+  /** ガイド（説明の文書）を独立ワークスペースで開く */
+  onGuide: () => void
   onRefresh: () => void
   /** Mathlib を使うなら import するモジュール（ADR 0069・0070） */
   mathlib: string[] | null
@@ -313,8 +313,8 @@ function WorkspaceSection(props: WorkspaceSectionProps) {
           <button onClick={props.onRefresh} disabled={!props.path}>
             {T.cmd.refreshDocs}
           </button>
-          <button onClick={props.onWelcome} disabled={!props.path}>
-            {T.cmd.restoreWelcome}
+          <button onClick={props.onGuide}>
+            {T.cmd.openGuide}
           </button>
         </div>
       </section>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, resolveCycles, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
+import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, optimizeScopes, resolveCycles, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -252,4 +252,69 @@ test('combinedSource：複数ファイルと中継ファイルをトポロジカ
   assert.doesNotMatch(res.source, /import Notes\.M/)
   assert.ok(res.source.indexOf('sentence a ≝') < res.source.indexOf('sentence m ≝'))
   assert.ok(res.source.indexOf('sentence m ≝') < res.source.indexOf('sentence b ≝'))
+})
+
+test('optimizeScopes：1か所からしか使われない形式化を下ろし、複数ファイルで使う形式化を共通ファイルへ上げる', () => {
+  // 1. 下ろす：A の中の子文 helper は B からのみ参照され、A 内では使われない → B へ下ろす
+  const downWs = mergeOutlines([
+    { path: '/w/A.lean', outline: doc(s('rootA', { items: [{ kind: '•', id: 'helper' }] }), s('helper', { formal: 'True' })) },
+    { path: '/w/B.lean', outline: doc(s('b1', { formal: 'helper ∧ True' })) },
+  ])
+  const rDown = optimizeScopes(downWs)
+  assert.equal(rDown.moved.length, 1)
+  assert.equal(rDown.moved[0].kind, 'down')
+  assert.equal(rDown.moved[0].id, 'helper')
+  assert.equal(rDown.moved[0].to, '/w/B.lean')
+  assert.deepEqual(scopeGraph(rDown.outline).imports.get('/w/B.lean'), [])
+
+  // 2. 上げる：A に他文と同居している shared が B と C の両方から参照される → 新しい共通ファイルへ切り出す
+  const upWs = mergeOutlines([
+    {
+      path: '/w/A.lean',
+      outline: doc(
+        s('rootA', { items: [{ kind: '•', id: 'shared' }, { kind: '•', id: 'other' }] }),
+        s('shared', { formal: 'True' }),
+        s('other', { formal: 'False' }),
+      ),
+    },
+    { path: '/w/B.lean', outline: doc(s('b1', { formal: 'shared' })) },
+    { path: '/w/C.lean', outline: doc(s('c1', { formal: 'shared' })) },
+  ])
+  const rUp = optimizeScopes(upWs)
+  assert.equal(rUp.moved.length, 1)
+  assert.equal(rUp.moved[0].kind, 'up')
+  assert.equal(rUp.moved[0].id, 'shared')
+  const sharedPath = rUp.moved[0].to
+  assert.notEqual(sharedPath, '/w/A.lean')
+  // B と C は A 全体ではなく shared の共通ファイルだけを import する
+  assert.deepEqual(scopeGraph(rUp.outline).imports.get('/w/B.lean'), [sharedPath])
+  assert.deepEqual(scopeGraph(rUp.outline).imports.get('/w/C.lean'), [sharedPath])
+  assert.equal(scopeGraph(rUp.outline).cycles.length, 0)
+
+  // 2b. 既存の共通先祖（A_Base）を C と D がすでに import しているなら、B の shared を A_Base へ上げる
+  const hoistToExisting = mergeOutlines([
+    { path: '/w/A_Base.lean', outline: doc(s('base1', { formal: 'True' })) },
+    {
+      path: '/w/B.lean',
+      outline: doc(
+        s('rootB', { items: [{ kind: '•', id: 'shared' }] }),
+        s('shared', { formal: 'base1' }),
+      ),
+    },
+    { path: '/w/C.lean', outline: doc(s('c1', { formal: 'base1 ∧ shared' })) },
+    { path: '/w/D.lean', outline: doc(s('d1', { formal: 'base1 ∧ shared' })) },
+  ])
+  const rExisting = optimizeScopes(hoistToExisting)
+  assert.equal(rExisting.moved.length, 1)
+  assert.equal(rExisting.moved[0].kind, 'up')
+  assert.equal(rExisting.moved[0].to, '/w/A_Base.lean')
+  assert.deepEqual(scopeGraph(rExisting.outline).imports.get('/w/C.lean'), ['/w/A_Base.lean'])
+  assert.deepEqual(scopeGraph(rExisting.outline).imports.get('/w/D.lean'), ['/w/A_Base.lean'])
+
+  // 3. rawAfter 付きの文は動かさない
+  const rawWs = mergeOutlines([
+    { path: '/w/A.lean', outline: { ...doc(s('rootA', { items: [{ kind: '•', id: 'helper' }] }), s('helper', { formal: 'True' })), rawAfter: { helper: 'def k := 1' } } },
+    { path: '/w/B.lean', outline: doc(s('b1', { formal: 'helper' })) },
+  ])
+  assert.equal(optimizeScopes(rawWs).moved.length, 0)
 })

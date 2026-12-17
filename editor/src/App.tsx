@@ -19,6 +19,7 @@ import { usedOf } from './leanResult.ts'
 import { aiLabel } from './ai.ts'
 import { baseName, isIme, recall, relativeTo, remember } from './util.ts'
 import {
+  basisActions,
   currentOcc,
   extensions,
   hintHere,
@@ -32,6 +33,7 @@ import {
   zoomIn,
   zoomOut,
 } from './editor/index.ts'
+import { addPremiseToGroup, removeDirectPremise } from './paletteTree.ts'
 import { STEP_PENALTY, ranker, recordPick } from './rank.ts'
 import { argumentSteps } from './foundation.ts'
 import { alignMarks } from './editor/marks.ts'
@@ -188,6 +190,7 @@ export default function App() {
         const t = label(s.id)
         return {
           key: `sentence:${s.id}`,
+          sentenceId: s.id,
           title: t,
           match: t,
           detail: up.length ? up.map((a) => short(label(a), 12)).join(' › ') : T.app.sentenceDetail,
@@ -238,6 +241,64 @@ export default function App() {
     pullTexts(editor)
     store.commit(update(store.outline, cur.id, (s) => void (s.claimed = !s.claimed)), { hint: hintHere(editor) })
   }
+
+  /** 前提の欄・パレットから結論へ前提を足す（組が複数なら組を選んでから文を選ぶ） */
+  const pickPremiseFor = (conclusionId: string, chosenGroup?: number) => {
+    if (!editor) return
+    pullTexts(editor)
+    const target = get(store.outline, conclusionId)
+    if (!target) return
+    if (chosenGroup === undefined && target.froms.length > 1) {
+      showPick(T.app.pickPremiseGroup, [
+        ...target.froms.map((g, i) => ({
+          key: `group:${i}`,
+          title: T.app.premiseGroupN(i + 1, g.map((id) => short(label(id), 14)).join(T.common.sep)),
+          run: () => setTimeout(() => pickPremiseFor(conclusionId, i)),
+        })),
+        {
+          key: 'group:new',
+          title: T.app.premiseGroupNew,
+          run: () => setTimeout(() => pickPremiseFor(conclusionId, target.froms.length)),
+        },
+      ])
+      return
+    }
+    const group = chosenGroup ?? 0
+    const existing = new Set(target.froms[group] ?? [])
+    showPick(
+      T.app.pickPremise,
+      sentenceItems()
+        .filter((it) => {
+          const sid = it.sentenceId
+          return !!sid && sid !== conclusionId && !existing.has(sid)
+        })
+        .map((it) => ({
+          ...it,
+          run: () => {
+            const sid = it.sentenceId!
+            recordPick(sid)
+            if (store.commit(addPremiseToGroup(store.outline, conclusionId, sid, group), { hint: hintHere(editor) })) {
+              setStatus(T.app.premiseAdded(short(label(sid), 20)))
+            }
+            backToEditor()
+          },
+        })),
+    )
+  }
+
+  /** 前提の欄から結論の直接の前提を外す */
+  const removePremiseFrom = (conclusionId: string, premiseId: string) => {
+    if (!editor) return
+    pullTexts(editor)
+    const next = removeDirectPremise(store.outline, conclusionId, premiseId)
+    if (next !== store.outline && store.commit(next, { hint: hintHere(editor) })) {
+      setStatus(T.app.premiseRemoved(short(label(premiseId), 20)))
+    }
+    backToEditor()
+  }
+
+  basisActions.add = (conclusionId) => pickPremiseFor(conclusionId)
+  basisActions.remove = (conclusionId, premiseId) => removePremiseFrom(conclusionId, premiseId)
 
   // 窓全体のキー：⌘⇧P・F1 でコマンド、⌘P で文書を開く（ADR 0022）、⌘F・⌘G で検索、⌘, で設定、⌘O・⌘⇧N でワークスペース、Esc で欄を閉じる。
   useEffect(() => {
@@ -307,10 +368,11 @@ export default function App() {
     { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
     { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void ws.chooseWorkspace() },
     { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void ws.newWorkspace() },
-    { id: 'workspace.welcome', title: T.cmd.restoreWelcome, disabled: noDoc, run: () => void ws.restoreWelcome() },
+    { id: 'workspace.guide', title: T.cmd.openGuide, run: () => void ws.openGuide() },
+    { id: 'workspace.optimizeScopes', title: T.cmd.optimizeScopes, disabled: noDoc, run: () => ws.optimizeScopePlacement() },
     { id: 'workspace.backup', title: T.cmd.backupMode, disabled: noDoc, run: ws.chooseBackup },
     ...(ws.backup === 'files' ? [{ id: 'workspace.restore', title: T.cmd.restoreBackup, run: () => void ws.restoreBackup() }] : []),
-    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void ws.openWorkspace(ws.workspace) },
+    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void ws.openWorkspace(ws.workspace, { guide: ws.isGuide }) },
     { id: 'workspace.mathlib', title: ws.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void ws.toggleMathlib() },
     ...(ws.mathlib
       ? [
@@ -384,6 +446,12 @@ export default function App() {
       disabled: sel ? undefined : T.common.noCursor,
       run: () => setTimeout(() => pickPlace(mode)),
     })),
+    {
+      id: 'sentence.addPremise',
+      title: T.cmd.addPremise,
+      disabled: sel ? undefined : T.common.noCursor,
+      run: () => sel && setTimeout(() => pickPremiseFor(sel.id)),
+    },
     {
       id: 'sentence.claim',
       title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
@@ -501,6 +569,8 @@ export default function App() {
           commands={commands}
           docs={docItems}
           pick={pick}
+          outline={o}
+          labelOf={label}
           onClose={() => {
             setPalette(null)
             backToEditor()
@@ -521,8 +591,11 @@ export default function App() {
             docCount: o.files?.length ?? 0,
             onOpen: () => void ws.chooseWorkspace(),
             onNew: () => void ws.newWorkspace(),
-            onWelcome: () => void ws.restoreWelcome(),
-            onRefresh: () => ws.workspace && void ws.openWorkspace(ws.workspace),
+            onGuide: () => {
+              setSettings(null)
+              void ws.openGuide()
+            },
+            onRefresh: () => ws.workspace && void ws.openWorkspace(ws.workspace, { guide: ws.isGuide }),
             mathlib: ws.mathlib,
             progress: ws.mathlibProgress,
             onMathlib: () => void ws.toggleMathlib(),
@@ -581,7 +654,7 @@ export default function App() {
       )}
       <header>
         <button className="ws" onClick={ws.chooseWorkspace} title={T.app.workspaceTitle(ws.workspace)}>
-          {baseName(ws.workspace) || T.app.workspace}
+          {ws.isGuide ? T.app.guideTitle : baseName(ws.workspace) || T.app.workspace}
           <span className="chevron" aria-hidden>▾</span>
         </button>
         <span className="spacer" />
@@ -622,6 +695,18 @@ export default function App() {
           <GearIcon />
         </button>
       </header>
+      {ws.isGuide && (
+        <div className="guide-banner" role="status">
+          <span>{T.app.guideBanner}</span>
+          <span className="spacer" />
+          <button onClick={() => void ws.openGuide(true)}>{T.app.guideReset}</button>
+          {(ws.prevWorkspace || recall('workspace')) && (
+            <button className="btn-primary" onClick={() => void ws.closeGuide()}>
+              {T.app.guideBack}
+            </button>
+          )}
+        </div>
+      )}
       <main>
         <div className="editor-col">
           {search.bar}
@@ -661,6 +746,7 @@ export default function App() {
                   <>
                     <button className="btn-primary" onClick={() => void ws.newWorkspace()}>{T.cmd.newWorkspace}</button>
                     <button onClick={() => void ws.chooseWorkspace()}>{T.cmd.openWorkspace}</button>
+                    <button onClick={() => void ws.openGuide()}>{T.cmd.openGuide}</button>
                   </>
                 )}
               </div>

@@ -600,3 +600,164 @@ export function splitLarge(o: Outline, limit = SPLIT_AT, chunk = CHUNK): Outline
   if (out === o) tried.add(o)
   return out
 }
+
+// ---- スコープの最適化（ADR 0063 の 3 の残り：下ろす・共通の先祖へ上げる）----
+
+export interface ScopeMove {
+  id: string
+  from: string
+  to: string
+  kind: 'down' | 'up'
+}
+
+/**
+ * 形式化を持つ文の置き場を整える（ADR 0063 の 3）：
+ * 1. 下ろす（down）：同じファイル内では使われず、ちょうど 1 つの他ファイルからだけ参照される形式化をそのファイルへ移す。
+ * 2. 上げる（up）：複数ファイルから参照される形式化を、より少ない依存で共有できる共通の先祖ファイル（または新しい小さな共通ファイル）へ移す。
+ * 書き手の Lean（rawAfter）を持つ文は動かさず、循環が増える・根の並びや最初のファイルが変わる案は採用しない
+ */
+export function optimizeScopes(o: Outline): { outline: Outline; moved: ScopeMove[] } {
+  if (!o.files || o.files.length < 2) return { outline: o, moved: [] }
+  const ids = new Set(o.sentences.map((s) => s.id))
+  const order = rootOrder(o, false)
+  const firstPath = o.files[0].path
+  let cur = o
+  const moved: ScopeMove[] = []
+  const movedIds = new Set<string>()
+
+  const canApply = (base: Outline, next: Outline, beforeCycles: Set<string>): boolean => {
+    if (!next.files?.length || next.files[0].path !== firstPath) return false
+    const afterCycles = scopeGraph(next).cycles.map(needKey)
+    if (!afterCycles.every((k) => beforeCycles.has(k))) return false
+    const afterOrder = rootOrder(next, true)
+    if (order.some((id, i) => afterOrder[i] !== id)) return false
+    return base !== next
+  }
+
+  const edgeCount = (g: Map<string, string[]>) => [...g.values()].reduce((n, xs) => n + xs.length, 0)
+
+  // 1. 下ろす：ファイル内では参照されず、ちょうど 1 つの他ファイルだけから使われている形式化をそのファイルへ
+  for (let pass = 0; pass < 8; pass++) {
+    let progressed = false
+    const home = homesOf(cur)
+    const beforeCycles = new Set(scopeGraph(cur).cycles.map(needKey))
+    const usersOf = new Map<string, Set<string>>()
+    for (const s of cur.sentences) {
+      for (const r of refsOf(cur, s.id, ids)) {
+        const set = usersOf.get(r) ?? new Set<string>()
+        set.add(s.id)
+        usersOf.set(r, set)
+      }
+    }
+    for (const s of cur.sentences) {
+      if (!s.formal?.trim() || s.id in cur.rawAfter || movedIds.has(s.id)) continue
+      const from = home[s.id]
+      const users = [...(usersOf.get(s.id) ?? [])]
+      if (!users.length || users.some((u) => home[u] === from)) continue
+      const userFiles = [...new Set(users.map((u) => home[u]).filter(Boolean))]
+      if (userFiles.length !== 1) continue
+      const to = userFiles[0]
+      if (!to || to === from) continue
+      const next: Outline = { ...cur, home: { ...home, [s.id]: to } }
+      if (!canApply(cur, next, beforeCycles)) continue
+      cur = next
+      moved.push({ id: s.id, from, to, kind: 'down' })
+      movedIds.add(s.id)
+      progressed = true
+      break
+    }
+    if (!progressed) break
+  }
+
+  // 2. 上げる：複数ファイルから参照される形式化を、既存の共通先祖または小さな新しい共通ファイルへ移す
+  for (let pass = 0; pass < 8; pass++) {
+    let progressed = false
+    const home = homesOf(cur)
+    const graph = scopeGraph(cur)
+    const beforeCycles = new Set(graph.cycles.map(needKey))
+    const beforeEdges = edgeCount(graph.imports)
+    const usersOf = new Map<string, Set<string>>()
+    for (const s of cur.sentences) {
+      for (const r of refsOf(cur, s.id, ids)) {
+        const set = usersOf.get(r) ?? new Set<string>()
+        set.add(s.id)
+        usersOf.set(r, set)
+      }
+    }
+    const countIn = new Map<string, number>()
+    for (const s of cur.sentences) countIn.set(home[s.id], (countIn.get(home[s.id]) ?? 0) + 1)
+
+    for (const s of cur.sentences) {
+      if (!s.formal?.trim() || s.id in cur.rawAfter || movedIds.has(s.id)) continue
+      const from = home[s.id]
+      const users = [...(usersOf.get(s.id) ?? [])]
+      const externalFiles = [...new Set(users.map((u) => home[u]).filter((f) => f && f !== from))]
+      const allUserFiles = [...new Set(users.map((u) => home[u]).filter(Boolean))]
+      if (allUserFiles.length < 2) continue
+
+      // 案 A：allUserFiles 以外の既存ファイルのうち、すべての参照元がすでに import（直接・間接）している共通の先祖へ上げる
+      const reaches = (src: string, dst: string): boolean => {
+        const seen = new Set<string>()
+        const st = [src]
+        while (st.length) {
+          const v = st.pop()!
+          if (v === dst) return true
+          if (seen.has(v)) continue
+          seen.add(v)
+          st.push(...(graph.imports.get(v) ?? []))
+        }
+        return false
+      }
+      let picked: { next: Outline; ids: string[]; to: string } | null = null
+      for (const f of cur.files ?? []) {
+        if (f.path === from || allUserFiles.includes(f.path)) continue
+        if (!allUserFiles.every((u) => reaches(u, f.path))) continue
+        const next: Outline = { ...cur, home: { ...home, [s.id]: f.path } }
+        if (!canApply(cur, next, beforeCycles)) continue
+        if (edgeCount(scopeGraph(next).imports) < beforeEdges) {
+          picked = { next, ids: [s.id], to: f.path }
+          break
+        }
+      }
+
+      // 案 B：from に無関係な文が同居し、他ファイル 2 つ以上から参照されているなら、s と同ファイル内依存閉包を新しい共通ファイルへ切り出す
+      // （切り出すことで externalFiles の少なくとも 1 つが from を import しなくて済むようになる場合のみ採用）
+      if (!picked && externalFiles.length >= 2) {
+        const closure: string[] = []
+        const st = [s.id]
+        while (st.length) {
+          const x = st.pop()!
+          if (closure.includes(x)) continue
+          closure.push(x)
+          for (const r of refsOf(cur, x, ids)) if (home[r] === from) st.push(r)
+        }
+        const newPath = nextSplitPath(cur, from)
+        if (
+          newPath &&
+          closure.length < (countIn.get(from) ?? 0) &&
+          !closure.some((x) => x in cur.rawAfter)
+        ) {
+          const files = [...(cur.files ?? []), { path: newPath, header: 'import Leanings' }].sort((a, b) => (a.path < b.path ? -1 : 1))
+          const next: Outline = { ...cur, files, home: { ...home, ...Object.fromEntries(closure.map((x) => [x, newPath])) } }
+          if (canApply(cur, next, beforeCycles)) {
+            const nextImports = scopeGraph(next).imports
+            const detaches = externalFiles.some((u) => !(nextImports.get(u) ?? []).includes(from))
+            if (detaches) picked = { next, ids: closure, to: newPath }
+          }
+        }
+      }
+
+      if (!picked) continue
+      cur = picked.next
+      for (const x of picked.ids) {
+        moved.push({ id: x, from, to: picked.to, kind: 'up' })
+        movedIds.add(x)
+      }
+      progressed = true
+      break
+    }
+    if (!progressed) break
+  }
+
+  return { outline: cur, moved }
+}
