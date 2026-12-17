@@ -23,8 +23,9 @@ for a in ${cargo_args[@]+"${cargo_args[@]}"}; do [ "$a" = --release ] && profile
 bin="$here/target/$profile/leanings-editor"
 app="$here/target/$profile/Leanings-dev.app"
 
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 ln -f "$bin" "$app/Contents/MacOS/leanings-editor"
+cp "$here/icons/icon.icns" "$app/Contents/Resources/icon.icns"
 cat > "$app/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -32,6 +33,8 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <dict>
 	<key>CFBundleExecutable</key>
 	<string>leanings-editor</string>
+	<key>CFBundleIconFile</key>
+	<string>icon.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.leanings.editor</string>
 	<key>CFBundleName</key>

@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- 背景：深みのあるリッチなミッドナイトネイビー -->
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#19253f"/>
+      <stop offset="52%" stop-color="#10182b"/>
+      <stop offset="100%" stop-color="#090e1a"/>
+    </linearGradient>
+    <!-- 上からの控えめな艶 -->
+    <linearGradient id="topSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="28%" stop-color="#93c5fd" stop-opacity="0.015"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- 左上からの論理ブルーのアンビエント光 -->
+    <radialGradient id="glowBlue" cx="0.22" cy="0.24" r="0.60">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.30"/>
+      <stop offset="55%" stop-color="#2563eb" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>
+    </radialGradient>
+    <!-- 右下からの証明グリーンのアンビエント光 -->
+    <radialGradient id="glowGreen" cx="0.78" cy="0.72" r="0.56">
+      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.26"/>
+      <stop offset="55%" stop-color="#16a34a" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#16a34a" stop-opacity="0"/>
+    </radialGradient>
+    <!-- ガラス風の極細リム -->
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.24"/>
+      <stop offset="35%" stop-color="#93c5fd" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <!-- ターンスタル ⊢ 全体のシームレスなグラデーション -->
+    <linearGradient id="turnstile" gradientUnits="userSpaceOnUse" x1="240" y1="286" x2="472" y2="706">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="52%" stop-color="#dbeafe"/>
+      <stop offset="85%" stop-color="#93c5fd"/>
+      <stop offset="100%" stop-color="#60a5fa"/>
+    </linearGradient>
+    <!-- 横棒の右端に向けて継ぎ目なく青→エメラルドへ移ろうアクセント -->
+    <linearGradient id="armAccent" gradientUnits="userSpaceOnUse" x1="312" y1="512" x2="472" y2="512">
+      <stop offset="0%" stop-color="#93c5fd" stop-opacity="0"/>
+      <stop offset="45%" stop-color="#60a5fa" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0.92"/>
+    </linearGradient>
+    <!-- 証明の緑 ✓ -->
+    <linearGradient id="check" gradientUnits="userSpaceOnUse" x1="540" y1="392" x2="756" y2="620">
+      <stop offset="0%" stop-color="#6ee7b7"/>
+      <stop offset="45%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#16a34a"/>
+    </linearGradient>
+    <!-- macOS スクワークルのドロップシャドウ -->
+    <filter id="appShadow" x="-15%" y="-12%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#020617" flood-opacity="0.48"/>
+    </filter>
+    <!-- ⊢ の立体影 -->
+    <filter id="symShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020617" flood-opacity="0.58"/>
+    </filter>
+    <!-- ✓ のほのかな緑グロー -->
+    <filter id="greenGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#16a34a" flood-opacity="0.52"/>
+    </filter>
+    <clipPath id="squircleClip">
+      <rect x="100" y="100" width="824" height="824" rx="186" ry="186"/>
+    </clipPath>
+    <!-- ⊢ の単一シェイプでクリップして継ぎ目をなくす -->
+    <clipPath id="turnstileClip">
+      <path d="M 276 278 A 36 36 0 0 1 312 314 L 312 476 L 436 476 A 36 36 0 0 1 436 548 L 312 548 L 312 710 A 36 36 0 0 1 240 710 L 240 314 A 36 36 0 0 1 276 278 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 本体スクワークル（macOS HIG 準拠の 824x824 + 100px 余白） -->
+  <g filter="url(#appShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bg)"/>
+    <g clip-path="url(#squircleClip)">
+      <rect x="100" y="100" width="824" height="824" fill="url(#glowBlue)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#glowGreen)"/>
+      <rect x="100" y="100" width="824" height="824" fill="url(#topSheen)"/>
+    </g>
+    <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" ry="184.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  </g>
+
+  <!-- 端正なターンスタル ⊢（単一シェイプ＋継ぎ目のない青→緑アクセント） -->
+  <g filter="url(#symShadow)">
+    <path d="M 276 278 A 36 36 0 0 1 312 314 L 312 476 L 436 476 A 36 36 0 0 1 436 548 L 312 548 L 312 710 A 36 36 0 0 1 240 710 L 240 314 A 36 36 0 0 1 276 278 Z" fill="url(#turnstile)"/>
+    <rect x="312" y="476" width="160" height="72" fill="url(#armAccent)" clip-path="url(#turnstileClip)"/>
+  </g>
+
+  <!-- 証明済みの緑 ✓（視覚的重心を ⊢ と揃え、全体の左右余白を均衡させる） -->
+  <g filter="url(#greenGlow)">
+    <path d="M 540 532 L 614 606 L 752 398" fill="none" stroke="url(#check)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
