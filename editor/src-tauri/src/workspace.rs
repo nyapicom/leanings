@@ -187,6 +187,32 @@ pub fn read_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
+/// 同じフォルダに一時ファイルを書いてから rename する原子的書き込み。途中切れによる破損を防ぐ
+fn atomic_write(p: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let dir = p.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".leanings-tmp-{}-{n}", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, p) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn write_file(path: String, content: String, workspace: Option<String>) -> Result<(), String> {
     let p = Path::new(&path);
@@ -199,10 +225,7 @@ pub fn write_file(path: String, content: String, workspace: Option<String>) -> R
         crate::backup::before_write(Path::new(&ws), p);
     }
     // 大きなファイルを分けると、元のファイルと同じ名前のフォルダに書く（ADR 0095）
-    if let Some(dir) = Path::new(&path).parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&path, content).map_err(|e| e.to_string())
+    atomic_write(p, &content)
 }
 
 /// ワークスペースのコマンド（ADR 0026）：`<dir>/.leanings/commands/*.md`。（ファイル名, 中身）
@@ -322,5 +345,32 @@ mod workspace_tests {
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();
         }
+    }
+
+    #[test]
+    fn write_file_is_atomic_and_guards_user_files() {
+        let d = std::env::temp_dir().join(format!("leanings-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let user_file = d.join("Notes/MyDoc.lean");
+        let p = user_file.to_string_lossy().into_owned();
+        write_file(p.clone(), "import Leanings\n".into(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "import Leanings\n");
+        // 一時ファイルが残っていないこと
+        let leftovers: Vec<_> = std::fs::read_dir(user_file.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".leanings-tmp-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        // 書き手のファイルを空にしようとすると拒否される
+        assert!(write_file(p.clone(), "".into(), None).is_err());
+        assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "import Leanings\n");
+        // エディタが作った f_ ファイルは空にできる
+        let split = d.join("Notes/f_abc.lean");
+        let sp = split.to_string_lossy().into_owned();
+        write_file(sp.clone(), "import Leanings\n".into(), None).unwrap();
+        write_file(sp, "".into(), None).unwrap();
+        assert_eq!(std::fs::read_to_string(&split).unwrap(), "");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

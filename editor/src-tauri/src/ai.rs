@@ -5,9 +5,13 @@
 
 use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::env::{full_path, which};
 
@@ -228,30 +232,136 @@ pub async fn ai_detect() -> Vec<Found> {
     .unwrap_or_default()
 }
 
-/// AI に頼む（ADR 0026）。プロンプトはエディタが作る（コマンドの手順＋文書の中身＋返し方）。答えを返す。
-/// path は文書のパス（AI を動かすフォルダを決めるため）
+/// AI 実行の既定タイムアウト（長考する推論も許しつつ、ハングしたプロセスを放置しない）
+const AI_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// 実行中の AI ジョブ（job_id → キャンセル用フラグ）。画面から `ai_cancel` で止める
+static RUNNING: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Default::default);
+
+/// スコープを抜けたら登録を外すガード
+struct JobGuard(Option<String>);
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if let Some(id) = self.0.take() {
+            if let Ok(mut map) = RUNNING.lock() {
+                map.remove(&id);
+            }
+        }
+    }
+}
+
+/// 一時ファイルを成功・失敗・キャンセルのどの経路でも消すガード
+struct TempFile(PathBuf);
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// 実行中の AI ジョブを止める（画面のキャンセルボタンから呼ぶ）
 #[tauri::command]
-pub async fn ai_run(provider: Provider, prompt: String, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || run_blocking(provider, prompt, path))
+pub fn ai_cancel(job_id: String) -> bool {
+    let Ok(map) = RUNNING.lock() else { return false };
+    if let Some(flag) = map.get(&job_id) {
+        flag.store(true, Ordering::SeqCst);
+        true
+    } else {
+        false
+    }
+}
+
+/// アプリ終了時に走っている AI プロセスをすべて止める
+pub fn shutdown() {
+    if let Ok(map) = RUNNING.lock() {
+        for flag in map.values() {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// AI に頼む（ADR 0026）。プロンプトはエディタが作る（コマンドの手順＋文書の中身＋返し方）。答えを返す。
+/// path は文書のパス（AI を動かすフォルダを決めるため）、job_id はキャンセルに使う識別子
+#[tauri::command]
+pub async fn ai_run(provider: Provider, prompt: String, path: String, job_id: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || run_blocking(provider, prompt, path, job_id, AI_TIMEOUT))
         .await
         .map_err(|e| e.to_string())?
 }
 
-fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<String, String> {
+/// 子プロセスの stdout/stderr を別スレッドで読みつつ、キャンセルとタイムアウトを見張りながら完了を待つ
+fn wait_child(mut child: Child, cancel: &AtomicBool, timeout: Duration) -> Result<(std::process::ExitStatus, String, String), String> {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let out_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr {
+            let _ = s.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let started = Instant::now();
+    let status = loop {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            return Err(tr("中断した", "Cancelled"));
+        }
+        if started.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_t.join();
+            let _ = err_t.join();
+            return Err(tr("時間切れで中断した", "Timed out"));
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => std::thread::sleep(POLL_INTERVAL),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default()).into_owned();
+    let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default()).into_owned();
+    Ok((status, stdout, stderr))
+}
+
+fn run_blocking(provider: Provider, prompt: String, path: String, job_id: Option<String>, timeout: Duration) -> Result<String, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _job_guard = if let Some(id) = job_id {
+        if let Ok(mut map) = RUNNING.lock() {
+            map.insert(id.clone(), Arc::clone(&cancel));
+        }
+        JobGuard(Some(id))
+    } else {
+        JobGuard(None)
+    };
     let file = Path::new(&path);
     let cwd = crate::lean::lake_root(file)
         .or_else(|| file.parent().map(Path::to_path_buf))
         .ok_or_else(|| tr("文書のフォルダが分からない", "Cannot tell the document's folder"))?;
     let env_path = full_path();
     let bin = |b: &str| which(b, &env_path).ok_or(tr(&format!("{b} が見つからない"), &format!("{b} not found")));
-    let tmp = std::env::temp_dir().join(format!(
+    let tmp = TempFile(std::env::temp_dir().join(format!(
         "leanings-ai-{}-{}.md",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0)
-    ));
+    )));
     let model = provider.model.as_deref().filter(|m| !m.trim().is_empty());
     let effort = provider.effort.as_deref().filter(|e| !e.trim().is_empty());
     let mut stdin_prompt = false;
@@ -268,7 +378,6 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
             let mut c = Command::new(bin("claude")?);
             c.args([
                 "-p",
-                &prompt,
                 "--output-format",
                 "text",
                 "--allowedTools",
@@ -280,6 +389,8 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
             if let Some(e) = effort {
                 c.args(["--effort", e]);
             }
+            // プロンプトは標準入力で渡す（大きな文書で引数長上限に当たらないように）
+            stdin_prompt = true;
             c
         }
         ("codex", None) => {
@@ -295,7 +406,7 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
                 "never",
                 "-o",
             ])
-            .arg(&tmp);
+            .arg(&tmp.0);
             if let Some(m) = model {
                 c.args(["--model", m]);
             }
@@ -303,7 +414,9 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
                 // 推論の強さには専用の引数がないので設定を上書きする
                 c.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
             }
-            c.arg(&prompt);
+            // `-` で標準入力からプロンプトを読む（長文でも引数長上限に当たらない）
+            c.arg("-");
+            stdin_prompt = true;
             c
         }
         ("agy", None) => {
@@ -346,19 +459,20 @@ fn run_blocking(provider: Provider, prompt: String, path: String) -> Result<Stri
     let mut child = cmd.spawn().map_err(|e| tr(&format!("起動できない：{e}"), &format!("Cannot start: {e}")))?;
     if stdin_prompt {
         if let Some(mut s) = child.stdin.take() {
-            s.write_all(prompt.as_bytes()).map_err(|e| e.to_string())?;
+            // 大きなプロンプトでパイプが詰まらないよう、別スレッドで書き込む
+            let bytes = prompt.into_bytes();
+            std::thread::spawn(move || {
+                let _ = s.write_all(&bytes);
+            });
         }
     }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    if !out.status.success() {
-        return Err(tr(&format!("失敗した（{}）\n{stderr}{stdout}", out.status), &format!("Failed ({})\n{stderr}{stdout}", out.status)));
+    let (status, stdout, stderr) = wait_child(child, &cancel, timeout)?;
+    if !status.success() {
+        return Err(tr(&format!("失敗した（{status}）\n{stderr}{stdout}"), &format!("Failed ({status})\n{stderr}{stdout}")));
     }
     if provider.id == "codex" && provider.command.is_none() {
-        let r = std::fs::read_to_string(&tmp).map_err(|e| tr(&format!("答えを読めない：{e}\n{stderr}"), &format!("Cannot read the answer: {e}\n{stderr}")));
-        let _ = std::fs::remove_file(&tmp);
-        return r;
+        return std::fs::read_to_string(&tmp.0)
+            .map_err(|e| tr(&format!("答えを読めない：{e}\n{stderr}"), &format!("Cannot read the answer: {e}\n{stderr}")));
     }
     Ok(stdout)
 }
@@ -388,6 +502,56 @@ mod tests {
         assert_eq!(ms[1].name, "Gemini 4 Carbon (Medium)");
     }
 
+    #[test]
+    fn ai_cancel_stops_running_process() {
+        let dir = std::env::temp_dir();
+        let doc = dir.join("dummy.lean").to_string_lossy().into_owned();
+        let job_id = format!("test-cancel-{}", std::process::id());
+        let jid = job_id.clone();
+        let t = std::thread::spawn(move || {
+            run_blocking(
+                Provider {
+                    id: "custom".into(),
+                    command: Some("sleep 30".into()),
+                    model: None,
+                    effort: None,
+                },
+                "hello".into(),
+                doc,
+                Some(jid),
+                Duration::from_secs(30),
+            )
+        });
+        // 登録されるまで少し待ってからキャンセル
+        for _ in 0..50 {
+            if ai_cancel(job_id.clone()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let res = t.join().unwrap();
+        assert!(res.is_err());
+    }
+
+    #[test]
+    fn ai_timeout_stops_running_process() {
+        let dir = std::env::temp_dir();
+        let doc = dir.join("dummy.lean").to_string_lossy().into_owned();
+        let res = run_blocking(
+            Provider {
+                id: "custom".into(),
+                command: Some("sleep 30".into()),
+                model: None,
+                effort: None,
+            },
+            "hello".into(),
+            doc,
+            None,
+            Duration::from_millis(200),
+        );
+        assert!(res.is_err());
+    }
+
     /// 実際に AI を呼ぶ（時間と料金がかかるので普段は飛ばす）。
     /// LEANINGS_AI=codex LEANINGS_DOC=/path/to/doc.lean cargo test ai_run_real -- --ignored --nocapture
     #[test]
@@ -400,7 +564,7 @@ mod tests {
         let doc = std::env::var("LEANINGS_DOC").expect("LEANINGS_DOC");
         let text = std::fs::read_to_string(&doc).unwrap();
         let prompt = format!("次の Leanings の文書の、形式化の誤訳を確かめて短く報告して。\n\n{text}");
-        let r = run_blocking(Provider { id, command, model, effort }, prompt, doc);
+        let r = run_blocking(Provider { id, command, model, effort }, prompt, doc, None, AI_TIMEOUT);
         println!("{r:?}");
         assert!(r.is_ok());
     }

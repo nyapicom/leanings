@@ -461,6 +461,8 @@ If output is edits, the editor also adds how Leanings formalizations and proofs 
   lsp: {
     notInLake: (p: string) => `Not inside a Lake project (put it under a folder with a lakefile): ${p}`,
     notOpen: (p: string) => `Not open in the language server: ${p}`,
+    exited: 'The language server exited unexpectedly (will restart on next check)',
+    closed: 'Check aborted because the file was closed',
   },
   prompt: {
     /** mathlib：Mathlib を使うワークスペースなら import しているモジュール（0 件なら空配列）、使わないなら null（ADR 0070・0113） */

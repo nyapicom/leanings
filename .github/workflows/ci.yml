@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: editor/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: editor
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: editor
+        run: npx tsc --noEmit
+
+      - name: Run frontend tests
+        working-directory: editor
+        run: npm test
+
+      - name: Check doc sizes
+        run: ./scripts/doc-sizes.sh
+
+  rust:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor/src-tauri
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path editor/src-tauri/Cargo.toml

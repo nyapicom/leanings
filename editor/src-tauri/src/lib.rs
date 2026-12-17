@@ -6,7 +6,7 @@
 //! `lsp.rs`（言語サーバー）・`workspace.rs`（文書とコマンドのファイル）・`lean.rs`（Lake と `lake env lean`）・
 //! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）・`mathlib.rs`（ワークスペースの Mathlib）・`backup.rs`（バックアップ）に分ける。
 
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 mod ai;
 mod backup;
@@ -40,10 +40,12 @@ pub fn run() {
             app.set_menu(menu)?;
             Ok(())
         })
-        // 窓を閉じるときに、自動コミットのワークスペースをコミットする（ADR 0097）
-        .on_window_event(|_, event| {
+        // 窓を閉じるときに、自動コミットのワークスペースをコミットし、裏のプロセス（LSP・AI）を止める（ADR 0097）
+        .on_window_event(|win, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 backup::on_close();
+                ai::shutdown();
+                win.state::<lsp::AppState>().shutdown();
             }
         })
         .on_menu_event(|app, event| {
@@ -65,6 +67,7 @@ pub fn run() {
             lsp::lsp_send,
             ai::ai_detect,
             ai::ai_run,
+            ai::ai_cancel,
             lean::lean_check,
             workspace::list_commands,
             workspace::create_command,

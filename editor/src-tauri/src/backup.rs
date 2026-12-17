@@ -250,6 +250,8 @@ pub fn git_autocommit(dir: String) -> Result<bool, String> {
     })
     .is_ok_and(|s| !s.trim().is_empty());
     let mut c = git(d);
+    // 自動保存のコミットで GPG / SSH 署名が走って止まらないように無効化する
+    c.args(["-c", "commit.gpgsign=false"]);
     if !named {
         c.args(["-c", "user.name=Leanings", "-c", "user.email=leanings@localhost"]);
     }

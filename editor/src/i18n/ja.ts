@@ -460,6 +460,8 @@ output が edits なら、Leanings の形式化・証明の書き方と、書き
   lsp: {
     notInLake: (p: string) => `Lake プロジェクトの中にない（lakefile のあるフォルダの下に置く）：${p}`,
     notOpen: (p: string) => `言語サーバーに開いていない：${p}`,
+    exited: '言語サーバーが途中で終了した（次の確認で起動し直す）',
+    closed: 'ファイルを閉じたため確認を中断した',
   },
   /** AI に渡すプロンプト（commands.ts）。書き方の説明はこの言語で渡す */
   prompt: {

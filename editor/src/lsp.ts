@@ -2,7 +2,7 @@
 import { lang, T } from './i18n/index.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { DocJson } from './model'
+import type { DocJson } from './model.ts'
 
 export interface Diagnostic {
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
@@ -16,28 +16,56 @@ export function fileUri(path: string): string {
   return 'file://' + path.split('/').map(encodeURIComponent).join('/')
 }
 
+/** 言語サーバーに同時に開いておくファイルの上限（LRU で古いアイドルなファイルから閉じる） */
+export const DEFAULT_MAX_OPEN_FILES = 16
+/** 1ファイルあたり保持する完了済み版の履歴上限 */
+const MAX_FINISHED_VERSIONS = 32
+
 /** 言語サーバーに開いている1ファイルの状態 */
 interface OpenFile {
   finished: Set<number>
-  waiters: Map<number, () => void>
+  waiters: Map<number, { resolve: () => void; reject: (e: unknown) => void }>
+  busy: number
   sessionId: string | null
-  keepAlive: number | undefined
+  keepAlive: ReturnType<typeof setInterval> | undefined
+}
+
+/** Tauri との通信を差し替えられる口（単体テスト用） */
+export interface LspTransport {
+  invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+  listen: <T = unknown>(event: string, handler: (payload: T) => void) => Promise<unknown>
+}
+
+const defaultTransport: LspTransport = {
+  invoke: (cmd, args) => invoke(cmd, args),
+  listen: (event, handler) => listen(event, (e) => handler(e.payload as never)),
 }
 
 /**
  * 言語サーバーとのやり取り。ワークスペースのファイルを並べて開ける（ADR 0063）。
+ * 開き続けるファイル数は maxOpenFiles に抑え、超えたら最も古いアイドルなファイルから閉じる。
  * ファイルはパスで指す
  */
 export class LeanClient {
   private nextId = 1
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>()
+  /** 挿入順をそのまま LRU 順（末尾が最新）として使う */
   private files = new Map<string, OpenFile>()
+  private readonly maxOpenFiles: number
+  private readonly transport: LspTransport
   /** 診断が届いたとき（パスと診断） */
   onDiagnostics: (path: string, d: Diagnostic[]) => void = () => {}
+  /** 言語サーバーが予期せず終了したとき */
+  onExit: (code: number | null) => void = () => {}
 
   private listening = false
   /** いま動いている言語サーバーの Lake プロジェクトの根 */
   private root = ''
+
+  constructor(options?: { maxOpenFiles?: number; transport?: LspTransport }) {
+    this.maxOpenFiles = Math.max(1, options?.maxOpenFiles ?? DEFAULT_MAX_OPEN_FILES)
+    this.transport = options?.transport ?? defaultTransport
+  }
 
   /**
    * path の Lake プロジェクトの言語サーバーを動かす。別のプロジェクトなら起動し直す（開いていたファイルは閉じる）
@@ -45,17 +73,33 @@ export class LeanClient {
   async start(path: string): Promise<void> {
     if (!this.listening) {
       this.listening = true
-      await listen<string>('lsp-message', (e) => this.onMessage(JSON.parse(e.payload)))
+      await this.transport.listen<string>('lsp-message', (payload) => this.onMessage(JSON.parse(payload)))
+      await this.transport.listen<number | null>('lsp-exit', (code) => this.handleExit(code))
     }
-    const root: string | null = await invoke('doc_root', { path })
+    const root = await this.transport.invoke<string | null>('doc_root', { path })
     if (!root) throw T.lsp.notInLake(path)
     if (root === this.root) return
-    for (const f of this.files.values()) clearInterval(f.keepAlive)
-    this.files.clear()
-    this.pending.clear()
-    this.root = await invoke('lsp_start', { docPath: path })
+    this.resetState(T.lsp.closed)
+    this.root = await this.transport.invoke<string>('lsp_start', { docPath: path })
     await this.request('initialize', { processId: null, rootUri: fileUri(this.root), capabilities: {} })
     this.notify('initialized', {})
+  }
+
+  private handleExit(code: number | null) {
+    this.root = ''
+    this.resetState(T.lsp.exited)
+    this.onExit(code)
+  }
+
+  private resetState(reason: string) {
+    for (const f of this.files.values()) {
+      clearInterval(f.keepAlive)
+      for (const w of f.waiters.values()) w.reject(reason)
+      f.waiters.clear()
+    }
+    this.files.clear()
+    for (const p of this.pending.values()) p.reject(reason)
+    this.pending.clear()
   }
 
   /** 次の start で言語サーバーを起動し直させる（lakefile を書き換えたとき。ADR 0069） */
@@ -72,20 +116,47 @@ export class LeanClient {
     return this.files.has(path)
   }
 
-  private send(m: object) {
-    return invoke('lsp_send', { message: JSON.stringify({ jsonrpc: '2.0', ...m }) })
+  /** 現在言語サーバーに開いているファイル数 */
+  openCount(): number {
+    return this.files.size
+  }
+
+  /** path を LRU の末尾（最新）へ移す */
+  private touch(path: string): OpenFile | undefined {
+    const f = this.files.get(path)
+    if (!f) return undefined
+    this.files.delete(path)
+    this.files.set(path, f)
+    return f
+  }
+
+  /** 開いているファイルが上限を超えていたら、古いアイドルなファイルから閉じる */
+  private evictIfNeeded(keep?: string) {
+    if (this.files.size <= this.maxOpenFiles) return
+    for (const [p, f] of [...this.files.entries()]) {
+      if (this.files.size <= this.maxOpenFiles) break
+      if (p === keep || f.waiters.size > 0 || f.busy > 0) continue
+      this.close(p)
+    }
+  }
+
+  private send(m: object): Promise<unknown> {
+    return this.transport.invoke('lsp_send', { message: JSON.stringify({ jsonrpc: '2.0', ...m }) })
   }
 
   request(method: string, params: unknown): Promise<any> {
     const id = this.nextId++
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject })
-      this.send({ id, method, params })
+      this.send({ id, method, params }).catch((e) => {
+        if (!this.pending.delete(id)) return
+        reject(e)
+      })
     })
   }
 
   notify(method: string, params: unknown) {
-    this.send({ method, params })
+    void this.send({ method, params }).catch(() => {})
   }
 
   private pathOf(uri: string): string | undefined {
@@ -104,7 +175,7 @@ export class LeanClient {
     }
     if (m.id !== undefined && m.method) {
       // サーバーからの要求（client/registerCapability など）には空で応える
-      this.send({ id: m.id, result: null })
+      void this.send({ id: m.id, result: null }).catch(() => {})
       return
     }
     if (m.method === '$/lean/fileProgress') {
@@ -113,7 +184,11 @@ export class LeanClient {
       if (f && m.params.processing.length === 0) {
         const v = m.params.textDocument.version as number
         f.finished.add(v)
-        f.waiters.get(v)?.()
+        if (f.finished.size > MAX_FINISHED_VERSIONS) {
+          const oldest = f.finished.values().next().value
+          if (oldest !== undefined) f.finished.delete(oldest)
+        }
+        f.waiters.get(v)?.resolve()
         f.waiters.delete(v)
       }
     }
@@ -126,12 +201,14 @@ export class LeanClient {
   /** ファイルを開く（開いていれば中身を差し替える） */
   open(path: string, text: string, version: number): void {
     if (this.files.has(path)) return this.change(path, text, version)
-    this.files.set(path, { finished: new Set(), waiters: new Map(), sessionId: null, keepAlive: undefined })
+    this.files.set(path, { finished: new Set(), waiters: new Map(), busy: 0, sessionId: null, keepAlive: undefined })
     this.notify('textDocument/didOpen', { textDocument: { uri: fileUri(path), languageId: 'lean4', version, text } })
+    this.evictIfNeeded(path)
   }
 
   change(path: string, text: string, version: number): void {
     if (!this.files.has(path)) return this.open(path, text, version)
+    this.touch(path)
     this.notify('textDocument/didChange', {
       textDocument: { uri: fileUri(path), version },
       contentChanges: [{ text }],
@@ -149,6 +226,8 @@ export class LeanClient {
     if (!f) return
     clearInterval(f.keepAlive)
     this.files.delete(path)
+    for (const w of f.waiters.values()) w.reject(T.lsp.closed)
+    f.waiters.clear()
     this.notify('textDocument/didClose', { textDocument: { uri: fileUri(path) } })
   }
 
@@ -156,39 +235,46 @@ export class LeanClient {
   waitDone(path: string, version: number): Promise<void> {
     const f = this.files.get(path)
     if (!f || f.finished.has(version)) return Promise.resolve()
-    return new Promise((resolve) => f.waiters.set(version, resolve))
+    return new Promise((resolve, reject) => f.waiters.set(version, { resolve, reject }))
   }
 
   private async connect(path: string, f: OpenFile) {
     const uri = fileUri(path)
     const r = await this.request('$/lean/rpc/connect', { uri })
+    if (this.files.get(path) !== f) return
     f.sessionId = r.sessionId
     clearInterval(f.keepAlive)
-    f.keepAlive = window.setInterval(() => this.notify('$/lean/rpc/keepAlive', { uri, sessionId: f.sessionId }), 10000)
+    f.keepAlive = setInterval(() => this.notify('$/lean/rpc/keepAlive', { uri, sessionId: f.sessionId }), 10000)
   }
 
   /** ファイルの文・矢印・問題点を受け取る（Leanings.getDoc） */
   async getDoc(path: string): Promise<DocJson> {
-    const f = this.files.get(path)
+    const f = this.touch(path)
     if (!f) throw T.lsp.notOpen(path)
-    if (!f.sessionId) await this.connect(path, f)
-    const call = () =>
-      this.request('$/lean/rpc/call', {
-        textDocument: { uri: fileUri(path) },
-        position: { line: 0, character: 0 },
-        sessionId: f.sessionId,
-        method: 'Leanings.getDoc',
-        params: { lang },
-      })
+    f.busy++
     try {
-      return await call()
-    } catch (e: any) {
-      // セッションが切れていたら繋ぎ直す
-      if (e?.code === -32900) {
-        await this.connect(path, f)
+      if (!f.sessionId) await this.connect(path, f)
+      const call = () =>
+        this.request('$/lean/rpc/call', {
+          textDocument: { uri: fileUri(path) },
+          position: { line: 0, character: 0 },
+          sessionId: f.sessionId,
+          method: 'Leanings.getDoc',
+          params: { lang },
+        })
+      try {
         return await call()
+      } catch (e: any) {
+        // セッションが切れていたら繋ぎ直す
+        if (e?.code === -32900) {
+          await this.connect(path, f)
+          return await call()
+        }
+        throw e
       }
-      throw e
+    } finally {
+      f.busy--
+      this.evictIfNeeded(path)
     }
   }
 }
