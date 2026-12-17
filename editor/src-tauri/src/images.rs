@@ -2,7 +2,7 @@
 //! 正本（Lean）には書かない。行に付けた HTML（ADR 0092）と同じく文の ID で付く付けもの。名前は画面が決め、
 //! 取り消しで外した画像を書き直すときも同じ名前で書く。
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const EXTS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 

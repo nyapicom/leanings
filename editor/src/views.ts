@@ -1,5 +1,6 @@
 // 行に付ける HTML（ADR 0092）。AI のコマンド（output: html）が作り、ワークスペースの `html/<文の ID>.html` に置く（ADR 0109）。
 // 正本（Lean）には書かない：文の ID で付く付けもの。取り消しの単位には入る（store の Attach）。行の下に、外へ触れられない iframe で出す。
+import { invoke } from '@tauri-apps/api/core'
 
 /** 付けた HTML の中で許すもの：インラインのスクリプト・スタイルと data: の画像だけ。通信・外部の読み込みはさせない */
 export const VIEW_CSP =
@@ -41,7 +42,19 @@ export function viewFrame(html: string, title: string): HTMLIFrameElement {
   f.title = title
   // allow-same-origin は付けない：中のスクリプトから親（Tauri の IPC・文書）に触れさせない
   f.setAttribute('sandbox', 'allow-scripts')
-  f.srcdoc = frameDoc(html)
+  const doc = frameDoc(html)
+  // Tauri の中では独立プロトコル（leanings-view://）から読み、本体の厳格な CSP（script-src 'self'）を継承させない（ADR 0114）
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    void invoke<string>('register_view_frame', { html: doc })
+      .then((url) => {
+        if (f.isConnected || !f.src) f.src = url
+      })
+      .catch(() => {
+        f.srcdoc = doc
+      })
+  } else {
+    f.srcdoc = doc
+  }
   f.style.height = '160px'
   const onMessage = (e: MessageEvent) => {
     if (!f.isConnected) return removeEventListener('message', onMessage)

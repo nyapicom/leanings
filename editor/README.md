@@ -57,7 +57,7 @@ Rust（`src-tauri/src/`）：
 - `lsp.rs`：`lake serve` の起動と LSP メッセージの中継
 - `workspace.rs`：文書の一覧と読み書き、新しいワークスペース（説明の文書は `src-tauri/samples/`）、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）
 - `lean.rs`：Lake プロジェクトの根を探す、書き換え案を `lake env lean` で確かめる
-- `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す。`library.rs`：Leanings のライブラリ（同梱のソースを写す）、ワークスペースの require 先の書き直し、Lean（elan）の用意（ADR 0066）。`images.rs`：行に付けた画像（ADR 0098）。`mathlib.rs`：ワークスペースの Mathlib の付け外しと、import するモジュール、取ってくる進み具合（ADR 0069〜0071。画面の側は `src/mathlib.ts`）
+- `ai.rs`：AI の CLI を探して動かす。`env.rs`：外のプログラム（lake・AI）を探す。`library.rs`：Leanings のライブラリ・Lean の用意（0066）。`images.rs`：行に付けた画像（0098）。`views.rs`：行の HTML の独立プロトコル配信（0114）。`mathlib.rs`：Mathlib とモジュール管理（0069〜0071。画面側は `src/mathlib.ts`）
 
 画面（`src/`）：
 

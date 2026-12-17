@@ -17,6 +17,7 @@ mod lean;
 mod library;
 mod lsp;
 mod mathlib;
+mod views;
 mod workspace;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .manage(lsp::AppState::default())
+        .register_uri_scheme_protocol("leanings-view", |_ctx, req| views::handle_protocol(req.uri().path()))
         .setup(|app| {
             // アプリのメニューに「設定…」（⌘,）を足す（ADR 0025）。押されたら画面に知らせる
             let handle = app.handle();
@@ -68,6 +70,7 @@ pub fn run() {
             workspace::create_command,
             workspace::list_views,
             workspace::write_view,
+            views::register_view_frame,
             images::list_images,
             images::write_image,
             images::remove_image,
