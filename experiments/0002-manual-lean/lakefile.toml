@@ -1,5 +1,0 @@
-name = "ManualLean"
-defaultTargets = ["ManualLean"]
-
-[[lean_lib]]
-name = "ManualLean"
