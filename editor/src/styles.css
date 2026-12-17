@@ -588,7 +588,7 @@ main { flex: 1; display: flex; min-height: 0; }
 
 /* 結論の前の前提（ADR 0080）：たどった先の確立していない土台。表示だけで、押すとその文へ移る */
 .editor .basis {
-  --basis-line: color-mix(in srgb, var(--follows) 48%, var(--bg));
+  --basis-line: var(--follows);
   margin: 6px 0 0 -16px;
   padding: 4px 10px 4px 26px;
   border-left: 2px solid var(--basis-line);
@@ -600,14 +600,14 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 .editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
   content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + 0.75em); width: 0;
-  border-left: 2px solid color-mix(in srgb, var(--follows) 48%, var(--bg)); pointer-events: none;
+  border-left: 2px solid var(--follows); pointer-events: none;
 }
 .editor .basis.proved {
-  --basis-line: color-mix(in srgb, var(--proof) 48%, var(--bg));
+  --basis-line: var(--proof);
   background: color-mix(in srgb, var(--proof) 4%, transparent);
 }
 .editor li.has-basis.basis-proved:not([data-rel="def"]):not([data-rel-style="order"])::after {
-  border-left-color: color-mix(in srgb, var(--proof) 48%, var(--bg));
+  border-left-color: var(--proof);
 }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved) { list-style: none; }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved)::before {
