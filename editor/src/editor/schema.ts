@@ -46,6 +46,15 @@ export const SentenceItem = ListItem.extend({
       folded: dataAttr('folded'),
       /** 支えを畳めるのに、出している（ADR 0035） */
       supportsShown: dataAttr('supports-shown', false),
+      /** 一般の子（支え以外）を書き手が畳んでいる（ADR 0120） */
+      userCollapsed: {
+        ...dataAttr('user-collapsed', false),
+        renderHTML: (a: Record<string, unknown>) => (a.userCollapsed ? { 'data-user-collapsed': 'true' } : {}),
+      },
+      /** 書き手が畳んだ一般の子の数 */
+      foldedChildren: dataAttr('folded-children', 0),
+      /** 一般の子を展開していて、畳める */
+      canCollapse: dataAttr('can-collapse', false),
       claimed: dataAttr('claimed', false),
       /** 主張しているのに支え（∵・+）がない（ADR 0036） */
       unsupported: dataAttr('unsupported', false),

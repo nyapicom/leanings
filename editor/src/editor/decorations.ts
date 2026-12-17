@@ -73,6 +73,12 @@ export const FoldMarks = Extension.create({
                     store.toggleOpen(key, !a.opened, a.opened ? here : insideHint(key, id)),
                   ),
                 )
+              if (a.userCollapsed && a.foldedChildren)
+                add(`userCollapsed:${a.foldedChildren}`, () =>
+                  mark(editor, 'user-collapsed', ` ▸${a.foldedChildren}`, T.editor.expandChildren, () =>
+                    store.toggleCollapse(key, false, here),
+                  ),
+                )
               if (a.folded)
                 add(`folded:${a.folded}`, () =>
                   supportsMark(
@@ -85,6 +91,10 @@ export const FoldMarks = Extension.create({
               if (a.supportsShown)
                 add('shown', () =>
                   mark(editor, 'supports-shown', ' ▴', T.editor.foldSupports, () => store.toggleSupports(key, false, here)),
+                )
+              else if (a.canCollapse && !a.userCollapsed)
+                add('canCollapse', () =>
+                  mark(editor, 'supports-shown', ' ▴', T.editor.collapseChildren, () => store.toggleCollapse(key, true, here)),
                 )
               return true
             })

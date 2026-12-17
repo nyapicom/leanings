@@ -44,6 +44,8 @@ class DocStore {
   open = new Set<string>()
   /** 支え（∵・+）を出している出現の鍵。ほかは畳む（表示だけの状態。取り消しの単位にしない。ADR 0035） */
   shown = new Set<string>()
+  /** 一般の子（支え以外）を畳んでいる出現の鍵（表示だけの状態。取り消しの単位にしない。ADR 0120） */
+  collapsed = new Set<string>()
   /** ズームしている文（その文を根にして、その下だけを出す。表示だけの状態。ADR 0038） */
   focus: string | null = null
   /** ズームしている文の祖先（入ってきた道。根から親まで。パンくずと、1段戻るときに使う） */
@@ -82,7 +84,7 @@ class DocStore {
     if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) this.focus = null
     if (!this.focus) this.trail = []
     else this.trail = this.trail.filter((id) => this.outline.sentences.some((s) => s.id === id))
-    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.shown, this.focus, this.refs)
+    this.layout = layout(this.outline, this.hiddenIds(), this.open, this.shown, this.focus, this.refs, this.collapsed)
   }
 
   private hiddenIds() {
@@ -110,6 +112,7 @@ class DocStore {
     this.trail = id ? (trail ?? this.ancestry(id) ?? []) : []
     this.open = new Set()
     this.shown = new Set()
+    this.collapsed = new Set()
     this.relayout()
     this.reveal(hint)
     this.renderer?.(hint)
@@ -135,15 +138,22 @@ class DocStore {
       this.trail = []
       this.open = new Set()
       this.shown = new Set()
+      this.collapsed = new Set()
       this.relayout()
       if (find(flatten(this.layout.roots))) return
       hit = find(flatten(this.fullLayout().roots))
     }
     if (!hit) return
-    const next = new Set(this.shown)
+    const nextShown = new Set(this.shown)
+    const nextCollapsed = new Set(this.collapsed)
     const parts = hit.key.split('/')
-    for (let i = 2; i < parts.length; i++) next.add(parts.slice(0, i).join('/'))
-    this.shown = next
+    for (let i = 2; i < parts.length; i++) {
+      const anc = parts.slice(0, i).join('/')
+      nextCollapsed.delete(anc)
+      if (/^(?:∵|\+:|def:)/.test(parts[i])) nextShown.add(anc)
+    }
+    this.shown = nextShown
+    this.collapsed = nextCollapsed
     this.relayout()
   }
 
@@ -194,6 +204,7 @@ class DocStore {
     if (p.focus !== this.focus) {
       this.open = new Set()
       this.shown = new Set()
+      this.collapsed = new Set()
     }
     this.focus = p.focus
     this.trail = p.trail
@@ -207,13 +218,80 @@ class DocStore {
   /** 出現の支え（∵・+）を出す・畳む（show を省けば切り替える）。文書は変えない（ADR 0035） */
   toggleSupports(key: string, show?: boolean, hint?: Hint) {
     const now = show ?? !this.shown.has(key)
-    if (now === this.shown.has(key)) return
+    if (now === this.shown.has(key) && (!now || !this.collapsed.has(key))) return
     const next = new Set(this.shown)
-    if (now) next.add(key)
-    else next.delete(key)
+    if (now) {
+      next.add(key)
+      if (this.collapsed.has(key)) {
+        const nc = new Set(this.collapsed)
+        nc.delete(key)
+        this.collapsed = nc
+      }
+    } else next.delete(key)
     this.shown = next
     this.relayout()
     this.renderer?.(hint)
+    this.notify()
+  }
+
+  /** 一般の子の折りたたみ（ADR 0120）。collapse を省けば切り替える。文書は変えない */
+  toggleCollapse(key: string, collapse?: boolean, hint?: Hint) {
+    const now = collapse ?? !this.collapsed.has(key)
+    if (now === this.collapsed.has(key)) return
+    const next = new Set(this.collapsed)
+    if (now) next.add(key)
+    else next.delete(key)
+    this.collapsed = next
+    this.relayout()
+    this.renderer?.(hint)
+    this.notify()
+  }
+
+  /**
+   * 深さ指定で一般のノードを一括で畳む（ADR 0120）。
+   * level が null ならすべて開く。level >= 1 なら深さ level - 1 のノード（ズームの根を除く）を畳む
+   */
+  setFoldDepth(level: number | null, hint?: Hint) {
+    if (level === null) {
+      this.collapsed = new Set()
+      this.relayout()
+      this.renderer?.(hint)
+      this.notify()
+      return
+    }
+    const base = layout(this.outline, this.hiddenIds(), this.open, this.shown, this.focus, this.refs)
+    const nextCollapsed = new Set<string>()
+    const nextShown = new Set(this.shown)
+    const minDepth = Math.max(0, level - 1)
+    const walk = (occ: Occ, depth: number) => {
+      const isZoomRoot = !!this.focus && depth === 0
+      if (depth >= minDepth && !isZoomRoot) {
+        if (occ.canCollapse) nextCollapsed.add(occ.key)
+        nextShown.delete(occ.key)
+      }
+      for (const c of occ.children) walk(c, depth + 1)
+    }
+    for (const r of base.roots) walk(r, 0)
+    this.collapsed = nextCollapsed
+    this.shown = nextShown
+    this.relayout()
+    // カーソルが畳んだ配下に隠れたら、見えている一番近い親へ移す
+    let safeHint = hint
+    if (hint?.key) {
+      const visible = new Set(flatten(this.layout.roots).map((x) => x.key))
+      if (!visible.has(hint.key)) {
+        const parts = hint.key.split('/')
+        for (let i = parts.length - 1; i >= 2; i--) {
+          const anc = parts.slice(0, i).join('/')
+          if (visible.has(anc)) {
+            const id = parts[i - 1].slice(parts[i - 1].indexOf(':') + 1)
+            safeHint = { key: anc, id, end: true }
+            break
+          }
+        }
+      }
+    }
+    this.renderer?.(safeHint)
     this.notify()
   }
 
@@ -285,6 +363,7 @@ class DocStore {
     this.clip = null
     this.open = new Set()
     this.shown = new Set()
+    this.collapsed = new Set()
     this.focus = null
     this.backPlaces = []
     this.forwardPlaces = []

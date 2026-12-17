@@ -35,6 +35,12 @@ export interface Occ {
   folded?: { premise: number; plus: number; def: number }
   /** 支えを畳めるのに、出している（ADR 0035） */
   supportsShown?: boolean
+  /** 一般の子（支え以外）を書き手が畳んでいる（ADR 0120） */
+  userCollapsed?: boolean
+  /** 書き手が畳んだ一般の子の数（直下の子） */
+  foldedChildren?: number
+  /** 一般の子を展開していて、畳める（ADR 0120） */
+  canCollapse?: boolean
   children: Occ[]
   /** 前提の組の最初・最後 */
   gstart?: boolean
@@ -176,6 +182,7 @@ export function layout(
   shown?: ReadonlySet<string>,
   focus?: string | null,
   refs?: Refs,
+  collapsed?: ReadonlySet<string>,
 ): Layout {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const order = new Map(o.sentences.map((s, i) => [s.id, i]))
@@ -278,9 +285,13 @@ export function layout(
     const opened = !first && kids.length > 0 && !!open?.has(key)
     const expanded = first || opened
     const sup = kids.filter((k) => isSupport(k.rel))
+    const nonSup = kids.filter((k) => !isSupport(k.rel))
+    // ズームの根自体は畳まない（全体が空になるのを防ぐ。ADR 0120）
+    const canUserCollapse = first && !opened && !(zoom && parent === null) && nonSup.length > 0
+    const userCollapsed = canUserCollapse && !!collapsed?.has(key)
     const foldable = !!shown && expanded && !opened && sup.length > 0
-    const fold = foldable && !shown.has(key)
-    const visible = fold ? kids.filter((k) => !isSupport(k.rel)) : kids
+    const fold = foldable && (userCollapsed || !shown.has(key))
+    const visible = userCollapsed ? [] : fold ? nonSup : kids
     const count = (f: (k: Child) => boolean) => new Set(sup.filter(f).map((k) => k.id)).size
     return {
       key,
@@ -295,7 +306,9 @@ export function layout(
         ? { folded: { premise: count((k) => k.rel.kind === 'premise'), plus: count((k) => k.rel.kind === '+'), def: count((k) => k.rel.kind === 'def') } }
         : {}),
       ...(foldable && !fold ? { supportsShown: true } : {}),
-      children: expanded ? visible.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
+      ...(userCollapsed ? { userCollapsed: true, foldedChildren: nonSup.length } : {}),
+      ...(canUserCollapse && !userCollapsed ? { canCollapse: true } : {}),
+      children: expanded && !userCollapsed ? visible.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
       ...extra,
     }
   }

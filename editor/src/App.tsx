@@ -99,8 +99,11 @@ export default function App() {
     editor?.commands.focus()
   }
 
-  /** 検索（⌘F。ADR 0024） */
-  const search = useSearch(editor, backToEditor)
+  /** 検索・置換（⌘F・⌥⌘F。ADR 0024・0121） */
+  const search = useSearch(editor, backToEditor, {
+    onOpenPanel: () => setPanelOpen(() => true),
+    onStatus: setStatus,
+  })
   searchOpen.current = search.isOpen
   const searchRef = useRef(search)
   searchRef.current = search
@@ -316,7 +319,8 @@ export default function App() {
       }
       if ((mod && e.shiftKey && key === 'p') || e.key === 'F1') take(() => openPalette('commands'))
       else if (mod && !e.shiftKey && !e.altKey && key === 'p') take(() => openPalette('docs'))
-      else if (mod && !e.altKey && key === 'f') take(() => searchRef.current.open())
+      else if (mod && !e.altKey && key === 'f') take(() => searchRef.current.open(false))
+      else if (mod && e.altKey && !e.shiftKey && e.code === 'KeyF') take(() => searchRef.current.open(true))
       else if (mod && !e.altKey && key === 'g' && searchRef.current.isOpen) take(() => searchRef.current.step(e.shiftKey ? -1 : 1))
       else if (mod && !e.shiftKey && !e.altKey && e.key === ',') take(() => openSettingsRef.current())
       else if (mod && !e.shiftKey && !e.altKey && key === 'o') take(() => void workspaceKeysRef.current.open())
@@ -498,6 +502,32 @@ export default function App() {
       disabled: editor ? undefined : T.common.noDoc,
       run: () => {
         if (editor) setRelation(editor, kind)
+        backToEditor()
+      },
+    })),
+    {
+      id: 'search.replace',
+      title: T.cmd.replace,
+      keys: '⌥⌘F',
+      disabled: editor ? undefined : T.common.noDoc,
+      run: () => searchRef.current.open(true),
+    },
+    ...([null, 1, 2, 3] as const).map((level) => ({
+      id: level === null ? 'view.fold.expandAll' : `view.fold.level${level}`,
+      title:
+        level === null
+          ? T.cmd.expandAll
+          : level === 1
+            ? T.cmd.foldLevel1
+            : level === 2
+              ? T.cmd.foldLevel2
+              : T.cmd.foldLevel3,
+      disabled: editor ? undefined : T.common.noDoc,
+      run: () => {
+        if (editor) {
+          pullTexts(editor)
+          store.setFoldDepth(level, hintHere(editor))
+        }
         backToEditor()
       },
     })),
@@ -774,6 +804,7 @@ export default function App() {
                     if (fix) ai.runCommand(fix, 'sentence')
                   }}
                   onKeepFormal={() => ws.confirmFormal([sel.id])}
+                  onAddPremise={(id, group) => pickPremiseFor(id, group)}
                   backToEditor={backToEditor}
                 />
               ) : (

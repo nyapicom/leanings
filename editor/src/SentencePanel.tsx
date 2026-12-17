@@ -4,7 +4,7 @@ import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
 import { allRelations, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import type { StaleInfo } from './staleFormal.ts'
-import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
+import { dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
@@ -29,10 +29,12 @@ export function SentencePanel(props: {
   onFixFormal?: () => void
   /** 「合っている」として形式化のズレ印を消す */
   onKeepFormal?: () => void
+  /** 前提を追加するピッカーを開く（組番号。組の数以上なら新しい組。ADR 0116・0121） */
+  onAddPremise: (conclusionId: string, group: number) => void
   /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
   backToEditor: (el?: EventTarget | null) => void
 }) {
-  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, backToEditor } = props
+  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, onAddPremise, backToEditor } = props
   /** 前提の組がある文で「前提なしで証明」枠を手動で開いた文の ID（文を切り替えると自動で閉じる） */
   const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
   const label = (id: string) => labelOf(o, id) || id
@@ -87,7 +89,6 @@ export function SentencePanel(props: {
 
   const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' || cur.rel.kind === 'def' ? null : cur.rel.kind
   const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
-  const sentenceOptions = o.sentences.map((s) => ({ id: s.id, label: label(s.id) }))
 
   return (
     <>
@@ -301,14 +302,9 @@ export function SentencePanel(props: {
                 ) : proofText.trim() || formalOf(sel.id) ? (
                   <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
                 ) : null}
-                <SentenceSelect
-                  label={T.panel.addToGroup}
-                  options={sentenceOptions.filter((s) => s.id !== sel.id && !g.includes(s.id))}
-                  onPick={(id, el) => {
-                    commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: gi }, id))
-                    backToEditor(el)
-                  }}
-                />
+                <button className="panel-pick" onClick={() => onAddPremise(sel.id, gi)}>
+                  {T.panel.addToGroup}
+                </button>
               </div>
             )
           })}
@@ -341,14 +337,9 @@ export function SentencePanel(props: {
               )}
             </div>
           )}
-          <SentenceSelect
-            label={sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
-            options={sentenceOptions.filter((s) => s.id !== sel.id)}
-            onPick={(id, el) => {
-              commitRel((o) => addRel(o, sel.id, { kind: 'premise', group: sel.froms.length }, id))
-              backToEditor(el)
-            }}
-          />
+          <button className="panel-pick" onClick={() => onAddPremise(sel.id, sel.froms.length)}>
+            {sel.froms.length ? T.panel.addGroup : T.panel.addPremise}
+          </button>
           {!showEmptyBox && !!sel.formal?.trim() && !isDef && (
             <button onClick={() => setShowEmptyFor(sel.id)}>{T.panel.addEmptyProof}</button>
           )}
@@ -470,22 +461,5 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
         </>
       )}
     </div>
-  )
-}
-
-function SentenceSelect(props: {
-  label: string
-  options: { id: string; label: string }[]
-  onPick: (id: string, el: HTMLSelectElement) => void
-}) {
-  return (
-    <select value="" onChange={(e) => e.target.value && props.onPick(e.target.value, e.target)}>
-      <option value="">{props.label}</option>
-      {props.options.map((s) => (
-        <option key={s.id} value={s.id}>
-          {s.label || T.common.empty}
-        </option>
-      ))}
-    </select>
   )
 }

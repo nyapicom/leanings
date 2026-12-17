@@ -8,7 +8,7 @@ import { store } from '../store.ts'
 import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
 import { crossing, selectedTops } from './selection.ts'
 import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray, zoomIn, zoomInto, zoomOut, bulletAt } from './structure.ts'
-import { clip, dropCut, pasteClip } from './clipboard.ts'
+import { clip, dropCut, pasteClip, pasteMarkdown } from './clipboard.ts'
 import { afterComposing, compositionEvents } from './compose.ts'
 import { imageFiles, rowIdAt, viewActions } from './views.ts'
 
@@ -77,6 +77,8 @@ export const SentenceKeys = Extension.create({
   addProseMirrorPlugins() {
     const editor = this.editor
     const keysOf = (doc: PMNode) => rows(doc).map((r) => r.node.attrs.key).join('\n')
+    /** ⇧⌘V が押された直後は複数行でも 1 行に結合して貼る（ADR 0119） */
+    let plainPasteUntil = 0
     return [
       new Plugin({
         key: new PluginKey('sentenceGuard'),
@@ -117,6 +119,9 @@ export const SentenceKeys = Extension.create({
             const text = event.clipboardData?.getData('text/plain') ?? ''
             if (store.clip && view.state.selection.empty && text === store.clip.text) return pasteClip(editor)
             if (text.includes('\n')) {
+              const forcePlain = Date.now() < plainPasteUntil
+              plainPasteUntil = 0
+              if (!forcePlain && !crossing(view.state) && pasteMarkdown(editor, text)) return true
               view.dispatch(view.state.tr.insertText(text.replace(/\s*\n\s*/g, ' ')))
               return true
             }
@@ -139,6 +144,12 @@ export const SentenceKeys = Extension.create({
             return true
           },
           handleDOMEvents: {
+            // ⇧⌘V の直後の paste は単一行ペーストにする
+            keydown: (_view, event) => {
+              const e = event as KeyboardEvent
+              if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') plainPasteUntil = Date.now() + 400
+              return false
+            },
             // 行頭の点（関係の記号）を押すと、その文にズームする（ADR 0039）
             mousedown: (view, event) => {
               const e = event as MouseEvent

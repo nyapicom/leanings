@@ -6,7 +6,8 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { store } from './store.ts'
 import { flatten } from './layout.ts'
-import { parsePieces } from './model.ts'
+import { parsePieces, piecesToText, type Outline } from './model.ts'
+import { update } from './ops.ts'
 import { labelOf } from './editor/view.ts'
 
 /** 段落の見えている文字の切れ端。リンクは表示名の文字がすべてリンクの節点を指す */
@@ -94,22 +95,128 @@ export function searchHits(doc: PMNode, query: string): Hit[] {
 
 /**
  * query を含む文（支えを畳まない配置の表示の順。文ごとに最初の出現）。key は畳まない配置での出現の鍵。
- * 見えている行の印（searchHits）と違い、畳んだ支えの中の文も入る
+ * 見えている行の印（searchHits）と違い、畳んだ支えや折りたたんだ子の中の文も入る。
+ * includeFormal が真なら形式化（Lean の項）の中も探す（ADR 0121）
  */
-export function allHits(query: string): { key: string; id: string }[] {
+export function allHits(query: string, includeFormal = false): { key: string; id: string; inText: boolean; inFormal: boolean }[] {
   const q = query.toLowerCase()
   if (!q) return []
   const o = store.outline
+  const byId = new Map(o.sentences.map((s) => [s.id, s]))
   const full = store.fullLayout()
-  const out: { key: string; id: string }[] = []
+  const out: { key: string; id: string; inText: boolean; inFormal: boolean }[] = []
   for (const occ of flatten(full.roots)) {
     if (occ.mirror || full.occurrences.get(occ.id)?.[0] !== occ.key) continue
-    const text = parsePieces(o.sentences.find((s) => s.id === occ.id)?.text ?? '')
+    const s = byId.get(occ.id)
+    const text = parsePieces(s?.text ?? '')
       .map((p) => (p.kind === 'str' ? p.text : p.alias || labelOf(o, p.target) || ''))
       .join('')
-    if (text.toLowerCase().includes(q)) out.push({ key: occ.key, id: occ.id })
+    const inText = text.toLowerCase().includes(q)
+    const inFormal = includeFormal && (s?.formal ?? '').toLowerCase().includes(q)
+    if (inText || inFormal) out.push({ key: occ.key, id: occ.id, inText, inFormal })
   }
   return out
+}
+
+/** 大文字・小文字を区別せずに文字列を置換する */
+export function replaceInString(
+  str: string,
+  query: string,
+  replacement: string,
+  firstOnly = false,
+): { text: string; count: number } {
+  if (!query) return { text: str, count: 0 }
+  const q = query.toLowerCase()
+  const lower = str.toLowerCase()
+  let out = ''
+  let pos = 0
+  let count = 0
+  while (pos <= str.length) {
+    const i = lower.indexOf(q, pos)
+    if (i < 0) {
+      out += str.slice(pos)
+      break
+    }
+    out += str.slice(pos, i) + replacement
+    pos = i + query.length
+    count++
+    if (firstOnly) {
+      out += str.slice(pos)
+      break
+    }
+  }
+  return { text: out, count }
+}
+
+/** 本文の文字列部分だけを置換する（`[[ID]]` リンクの構文は壊さない。ADR 0121） */
+export function replaceInText(
+  text: string,
+  query: string,
+  replacement: string,
+  firstOnly = false,
+): { text: string; count: number } {
+  if (!query) return { text, count: 0 }
+  let total = 0
+  const pieces = parsePieces(text).map((p) => {
+    if (p.kind !== 'str' || (firstOnly && total > 0)) return p
+    const r = replaceInString(p.text, query, replacement, firstOnly)
+    total += r.count
+    return r.count ? { ...p, text: r.text } : p
+  })
+  return { text: total ? piecesToText(pieces) : text, count: total }
+}
+
+/** 1文の中の本文（および includeFormal なら形式化）を置換する */
+export function replaceInSentence(
+  o: Outline,
+  id: string,
+  query: string,
+  replacement: string,
+  opts: { includeFormal?: boolean; firstOnly?: boolean } = {},
+): { outline: Outline; count: number } {
+  const s = o.sentences.find((x) => x.id === id)
+  if (!s || !query) return { outline: o, count: 0 }
+  const tr = replaceInText(s.text, query, replacement, opts.firstOnly)
+  let count = tr.count
+  let nextFormal = s.formal
+  if (opts.includeFormal && s.formal && (!opts.firstOnly || count === 0)) {
+    const fr = replaceInString(s.formal, query, replacement, opts.firstOnly)
+    if (fr.count) {
+      nextFormal = fr.text
+      count += fr.count
+    }
+  }
+  if (!count) return { outline: o, count: 0 }
+  const next = update(o, id, (x) => {
+    x.text = tr.text
+    x.formal = nextFormal
+  })
+  return { outline: next, count }
+}
+
+/** 対象の文すべてをまとめて置換する（1回の Undo で戻せる） */
+export function replaceAllInOutline(
+  o: Outline,
+  ids: readonly string[],
+  query: string,
+  replacement: string,
+  opts: { includeFormal?: boolean } = {},
+): { outline: Outline; sentences: number; count: number } {
+  let cur = o
+  let sentences = 0
+  let count = 0
+  const seen = new Set<string>()
+  for (const id of ids) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    const r = replaceInSentence(cur, id, query, replacement, { includeFormal: opts.includeFormal })
+    if (r.count > 0) {
+      cur = r.outline
+      sentences++
+      count += r.count
+    }
+  }
+  return { outline: cur, sentences, count }
 }
 
 /** current は今の文の ID */

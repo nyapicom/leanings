@@ -247,3 +247,63 @@ test('focus を渡せば、その文だけを根にしてその下を作る。�
   assert.deepEqual(ancestry(full, '題'), [])
   assert.equal(ancestry(full, 'ない'), null)
 })
+
+test('一般ノードの折りたたみ（ADR 0120）：collapsed に鍵があれば子を畳み、ズームの根は畳まない', () => {
+  const o = doc(
+    s('親', { froms: [['P']], items: [{ kind: '•', id: '子1' }, { kind: '•', id: '子2' }] }),
+    s('P'),
+    s('子1', { items: [{ kind: '•', id: '孫' }] }),
+    s('子2'),
+    s('孫'),
+  )
+  // 通常は展開し canCollapse が立つ
+  const open = layout(o, undefined, undefined, new Set())
+  assert.equal(open.roots[0].canCollapse, true)
+  assert.equal(open.roots[0].userCollapsed, undefined)
+  assert.equal(open.roots[0].children.length, 2)
+
+  // collapsed に親の鍵を入れると一般の子も支えも畳み、foldedChildren が直下の子数になる
+  const key = open.roots[0].key
+  const folded = layout(o, undefined, undefined, new Set([key]), null, undefined, new Set([key]))
+  assert.equal(folded.roots[0].userCollapsed, true)
+  assert.equal(folded.roots[0].foldedChildren, 2)
+  assert.equal(folded.roots[0].children.length, 0)
+  assert.deepEqual(folded.roots[0].folded, { premise: 1, plus: 0, def: 0 })
+
+  // ズームの根自体は collapsed にあっても畳まない
+  const zoomed = layout(o, undefined, undefined, new Set(), '親', undefined, new Set(['/root:親']))
+  assert.equal(zoomed.roots[0].userCollapsed, undefined)
+  assert.equal(zoomed.roots[0].children.length, 2)
+})
+
+test('setFoldDepth と reveal：深さ指定で一括折りたたみでき、ジャンプ時に必要な親だけを開く（ADR 0120）', async () => {
+  const { store } = await import('./store.ts')
+  const o = doc(
+    s('根', { froms: [['前提']], items: [{ kind: '•', id: '節' }] }),
+    s('前提'),
+    s('節', { items: [{ kind: '•', id: '葉' }] }),
+    s('葉'),
+  )
+  store.load(o)
+  store.setFoldDepth(1)
+  assert.equal(store.layout.roots[0].userCollapsed, true)
+  assert.equal(store.layout.roots[0].children.length, 0)
+
+  // レベル 2 まで表示：根は開き、節（深さ 1）が畳まれる
+  store.setFoldDepth(2)
+  assert.equal(store.layout.roots[0].userCollapsed, undefined)
+  assert.equal(store.layout.roots[0].children.length, 1)
+  assert.equal(store.layout.roots[0].children[0].userCollapsed, true)
+  assert.equal(store.layout.roots[0].children[0].foldedChildren, 1)
+
+  // 葉へ移動すると折りたたまれた節だけが開き、無関係な前提（支え）は開かない
+  store.goto({ id: '葉' })
+  assert.equal(store.layout.roots[0].children[0].userCollapsed, undefined)
+  assert.equal(store.layout.roots[0].children[0].children[0].id, '葉')
+  assert.equal(store.layout.roots[0].supportsShown, undefined)
+
+  // すべて開く
+  store.setFoldDepth(1)
+  store.setFoldDepth(null)
+  assert.equal(store.collapsed.size, 0)
+})

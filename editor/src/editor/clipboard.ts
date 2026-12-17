@@ -1,11 +1,13 @@
 // 文ごとの切り取り・写し・貼り付け（⌘X・⌘C・⌘V）。
 import type { Editor } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { deleteSentence, addRel, get, moveAfter, placeUnder, removeRel, type Placement } from '../ops.ts'
+import { deleteSentence, addRel, addSentence, get, moveAfter, placeUnder, removeRel, type Placement } from '../ops.ts'
+import { emptySentence, newId } from '../model.ts'
+import { countPasteNodes, insertMarkdownTree, parseMarkdownPaste } from '../markdownPaste.ts'
 import { descendants } from '../commands.ts'
 import { relOf } from './schema.ts'
 import { store, type Clip, type Hint } from '../store.ts'
-import { currentOcc, hintHere, idOf, parentOf, pullTexts } from './view.ts'
+import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts } from './view.ts'
 import { crossing, dropUnshown, landing, removeRows, selHint, targets } from './selection.ts'
 
 /** 行の見えている本文（リンクは表示名） */
@@ -157,4 +159,49 @@ export function placeAt(editor: Editor, at: Placement[], dest: string, mode: 'mo
   const same = ts.length === at.length && ts.every((r, i) => idOf(r) === at[i].id && parentOf(r) === at[i].parent)
   const hint = mode === 'move' && same ? (landing(editor, ts, 0) ?? undefined) : hintHere(editor)
   return store.commit(placeUnder(store.outline, at, dest, mode), { hint })
+}
+
+/**
+ * Markdown・複数行テキストを階層つきの文として貼り付ける（ADR 0119）。
+ * 単一ノードにしかならない場合は false を返し、通常の単一行ペーストに任せる
+ */
+export function pasteMarkdown(editor: Editor, text: string): boolean {
+  const tree = parseMarkdownPaste(text)
+  if (countPasteNodes(tree) <= 1) return false
+  pullTexts(editor)
+  if (!store.outline.sentences.length) {
+    const first = emptySentence(newId(), '')
+    store.commit(addSentence(store.outline, first), { hint: { id: first.id, end: true } })
+  }
+  const c = currentOcc(editor)
+  if (!c || !c.id) return false
+  const para = c.node.firstChild!
+  const sel = editor.state.selection
+  const fromOff = c.offset
+  const toOff = sel.$to.parent === para ? sel.$to.parentOffset : fromOff
+  const before = paragraphText(para.cut(0, fromOff))
+  const after = paragraphText(para.cut(toOff))
+  const s = get(store.outline, c.id)
+  if (!s) return false
+  const occs = store.layout.occurrences.get(c.id)?.length ?? 0
+  const emptyLeaf = s.text === '' && !s.froms.length && !s.items.length && occs <= 1
+  const kids = childRows(c.node)
+  const firstChild = kids.find((n) => n.attrs.rel !== '⇔' && n.attrs.rel !== 'def')
+  const { outline, lastId, lastParent } = insertMarkdownTree(
+    store.outline,
+    {
+      id: c.id,
+      parent: c.parent,
+      rel: c.rel,
+      before,
+      after,
+      isZoomRoot: c.rel.kind === 'root' && c.id === store.focus,
+      emptyLeaf,
+      hasExpandedChildren: !c.node.attrs.collapsed && !c.node.attrs.userCollapsed && kids.length > 0,
+      firstChildId: firstChild?.attrs.id ?? null,
+    },
+    tree,
+  )
+  store.commit(outline, { hint: { id: lastId, parent: lastParent, end: true } })
+  return true
 }

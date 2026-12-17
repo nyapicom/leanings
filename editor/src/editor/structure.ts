@@ -320,8 +320,8 @@ export function setRelation(editor: Editor, kind: 'premise' | ItemKind): boolean
 }
 
 /**
- * ⌘↓：2回目以降の出現をその場で開く（ADR 0016）か、畳んだ支え（∵・+）を出す（ADR 0035）。
- * ⌘↑：カーソルの行の支えを畳む。でなければ、カーソルを含む支えの親（近いもの）の支えか、開いた出現を畳む。
+ * ⌘↓：2回目以降の出現をその場で開く（ADR 0016）→ 畳んだ一般の子を開く（ADR 0120）→ 畳んだ支え（∵・+）を出す（ADR 0035）。
+ * ⌘↑：支えが出ていればまず支えを畳む → 一般の子が畳めれば畳む → 親方向へたどって近い支え・開いた出現・一般の親を畳む。
  * 当てはまらなければ何もしない（false を返し、いつものキーの動きに任せる）
  */
 export function fold(editor: Editor, open: boolean): boolean {
@@ -333,6 +333,10 @@ export function fold(editor: Editor, open: boolean): boolean {
       store.toggleOpen(c.key, true, insideHint(c.key, c.id))
       return true
     }
+    if (c.node.attrs.userCollapsed) {
+      store.toggleCollapse(c.key, false, hintHere(editor))
+      return true
+    }
     if (c.node.attrs.folded) {
       store.toggleSupports(c.key, true, hintHere(editor))
       return true
@@ -341,6 +345,10 @@ export function fold(editor: Editor, open: boolean): boolean {
   }
   if (c.node.attrs.supportsShown) {
     store.toggleSupports(c.key, false, hintHere(editor))
+    return true
+  }
+  if (c.node.attrs.canCollapse && !c.node.attrs.userCollapsed) {
+    store.toggleCollapse(c.key, true, hintHere(editor))
     return true
   }
   const $from = editor.state.selection.$from
@@ -355,6 +363,10 @@ export function fold(editor: Editor, open: boolean): boolean {
     }
     if (n.attrs.opened) {
       store.toggleOpen(n.attrs.key, false, n.attrs.key === c.key ? hintHere(editor) : end)
+      return true
+    }
+    if (child && n.attrs.canCollapse && !n.attrs.userCollapsed) {
+      store.toggleCollapse(n.attrs.key, true, end)
       return true
     }
     child = n
