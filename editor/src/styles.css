@@ -636,21 +636,12 @@ main { flex: 1; display: flex; min-height: 0; }
   color: var(--muted);
   user-select: none;
 }
-/* 記号（⊢・+ など）を持つ結論には、前提の欄の左線をそのまま下ろす */
-.editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
-  content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + var(--row-mid) - 0.1em); width: 0;
-  border-left: 2px solid var(--follows); pointer-events: none;
-}
 .editor .basis.proved {
   --basis-line: var(--proof);
   background: color-mix(in srgb, var(--proof) 4%, transparent);
 }
-.editor li.has-basis.basis-proved:not([data-rel="def"]):not([data-rel-style="order"])::after {
-  border-left-color: var(--proof);
-}
-/* 記号のない結論（主張でも定理でもない根・その他）は、前提の欄の左線（2px）から1本の L 字矢印 SVG でつなぐ */
-.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::after { content: none; }
-.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::before {
+/* 前提の欄の左線（2px）から結論へ、1本の L 字矢印 SVG でつなぐ */
+.editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
   content: "";
   position: absolute;
   left: -16px;
@@ -668,8 +659,15 @@ main { flex: 1; display: flex; min-height: 0; }
   mask-repeat: no-repeat;
   pointer-events: none;
 }
-.editor li.has-basis:is(.basis-proved, .follows-proved):is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::before {
+.editor li.has-basis:is(.basis-proved, .follows-proved):not([data-rel="def"]):not([data-rel-style="order"])::after {
   background-color: var(--proof);
+}
+/* 記号（⊢・∋・+ など）を持つ結論は、L 字矢印の右へ記号と本文を寄せて重なりを防ぐ */
+.editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel-style="order"])::before {
+  left: 0;
+}
+.editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel-style="order"]) > p {
+  margin-left: 18px;
 }
 .editor .basis-head { font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
 .editor .basis-or { font-size: 0.78em; color: var(--muted); margin: 3px 0; }
