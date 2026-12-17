@@ -392,7 +392,6 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li > p { margin: 2px 0; border-radius: var(--radius-sm); }
 .editor li.row-selected { background: var(--selected); border-radius: var(--radius-md); }
 .editor li.row-selected li.row-selected { background: none; }
-.editor li::marker { color: color-mix(in srgb, var(--muted) 75%, transparent); }
 
 /* ズーム時の見出し */
 .zoomed .ProseMirror > ul > li { --row-mid: 1.1475em; }
@@ -406,9 +405,34 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 主張（⊢）。確立した文（ADR 0020）は主張していなくても定理として主張と同じに描く（ADR 0021） */
 .editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
 
-/* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
-.editor li { position: relative; --row-mid: 0.85em; }
-.editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"], .editor li[data-rel="⇔"], .editor li[data-rel="def"] { list-style: none; }
+/* 行頭の記号・中点。WKWebView（Safari）は ::marker の content を無視し位置も記号の列（中心 -11px）とずれるため、中点も ::before で揃えて描く */
+.editor li { position: relative; list-style: none; --row-mid: 0.85em; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: var(--row-mid);
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.editor ul ul > li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.editor ul ul ul > li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  border: none;
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+}
 .editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before, .editor li[data-rel="def"]::before {
   /* 縦位置は記号のインクの中心を行の中心に合わせる（--mark-dy は editor/marks.ts が測る。ADR 0086） */
   position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
@@ -416,7 +440,6 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
 
 /* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order はタイムライン（縦の線に結節点。ADR 0090）、aside は小さく添える */
-.editor li[data-symbol] { list-style: none; }
 .editor li[data-symbol]::before { content: attr(data-symbol); --mark-dy: var(--symbol-dy, 0); position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
 /* 結節点は1行目の中ほど（p の上の余白 1px ＋ 行の高さの半分）。線は列の最初の点から最後の点まで、子孫の行も貫いて続ける */
 /* flow-root：p の上下の余白が行の外へ抜けて行の間に 2px のすきまができ、線が切れるのを防ぐ。余白は重ならなくなるので半分にし、行の間隔をほかと同じに */
@@ -510,7 +533,6 @@ main { flex: 1; display: flex; min-height: 0; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
 .editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
 /* 前提から Lean で導いた（定理でも主張でもない）文は緑の矢印（ADR 0085）。前提の欄がある行は下の L 字 SVG で描く */
-.editor li.follows-proved:is([data-rel="root"], [data-rel="•"]) { list-style: none; }
 .editor li.follows-proved:not(.has-basis):is([data-rel="root"], [data-rel="•"])::before {
   content: "";
   position: absolute;
@@ -571,15 +593,15 @@ main { flex: 1; display: flex; min-height: 0; }
   padding-bottom: 2px;
 }
 
-/* 形式化された文（ADR 0011） */
-.editor li > p { position: relative; padding-left: 1.02em; }
+/* 形式化された文（ADR 0011）。状態の欄（✓ / ≔）が空の行は記号・中点と本文の間を詰める（ADR 0107） */
+.editor li > p { position: relative; }
+.editor li:is([data-formal], .established) > p { padding-left: 1.02em; }
 .editor li > p::before { content: ""; position: absolute; left: 0; top: calc(var(--mark-dy, 0) * 1em); line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
 .editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
 /* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔ */
 .editor li[data-formal][data-definition] > p::before { content: "≔"; top: -0.1em; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
-/* 点の行（根・その他の子で記号のない行）：定義の文は点の代わりに ≔ を記号の列に出し、状態の欄が空なら点・≔ と本文の間を詰める（ADR 0107） */
-.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):is(:not([data-formal]), [data-definition]) > p { padding-left: 0; }
-.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] { list-style: none; }
+/* 点の行の定義の文は点の代わりに ≔ を記号の列に出し、状態の欄を詰める（ADR 0107） */
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] > p { padding-left: 0; }
 .editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] > p::before { content: none; }
 .editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition]::before {
   content: "≔"; position: absolute; left: -18px; top: calc(2px - 0.1em); width: 14px; text-align: center; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent);
@@ -627,7 +649,6 @@ main { flex: 1; display: flex; min-height: 0; }
   border-left-color: var(--proof);
 }
 /* 記号のない結論（主張でも定理でもない根・その他）は、前提の欄の左線（2px）から1本の L 字矢印 SVG でつなぐ */
-.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established) { list-style: none; }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::after { content: none; }
 .editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::before {
   content: "";
