@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runAiCommand, type LeanMsg } from './runCommand.ts'
+import { jobHoldsRange, jobLocksRange, runAiCommand, startableJobs, type JobLike, type LeanMsg } from './runCommand.ts'
 import { parseCommand } from './commands.ts'
 import { emptySentence, outlineToLean, type Outline } from './model.ts'
 import type { ResultState } from './Result.tsx'
@@ -76,4 +76,39 @@ test('整理（ADR 0040）：対象の外の文の子の並びの案を除き、
   const cmp = r.compare!(r.edits!.map((e) => e.edit))
   assert.equal(cmp.before, '題\n  • あ\n  • い')
   assert.equal(cmp.after, '題\n  • あい\n    • あ\n    • い')
+})
+
+test('キューと編集ロック：edits 実行中だけロックし、範囲が重なるときだけ適用・破棄まで待たせる', () => {
+  const dummyEdit = { key: 'k' } as never
+  const mk = (id: number, output: JobLike['output'], range: string[] | null, extra: Partial<JobLike> = {}): JobLike => ({
+    id,
+    output,
+    range,
+    result: { busy: false },
+    ...extra,
+  })
+  // 編集ロックは edits の実行中だけ
+  assert.equal(jobLocksRange(mk(1, 'edits', ['s_a'], { result: { busy: true } })), true)
+  assert.equal(jobLocksRange(mk(2, 'report', ['s_a'], { result: { busy: true } })), false)
+  assert.equal(jobLocksRange(mk(3, 'html', ['s_a'], { result: { busy: true } })), false)
+  assert.equal(jobLocksRange(mk(4, 'place', ['s_a'], { result: { busy: true } })), false)
+  assert.equal(jobLocksRange(mk(5, 'edits', ['s_a'], { result: { busy: false, edits: [dummyEdit] } })), false)
+
+  // 未適用の edits がある間は同じ範囲の待機ジョブを待たせ、重ならない範囲は即動かす
+  const aPending = mk(1, 'edits', ['s_a'], { result: { busy: false, edits: [dummyEdit], applied: false } })
+  const bSame = mk(2, 'edits', ['s_a', 's_b'], { waiting: true })
+  const cOther = mk(3, 'edits', ['s_c'], { waiting: true })
+  assert.equal(jobHoldsRange(aPending), true)
+  assert.deepEqual(startableJobs([aPending, bSame, cOther], new Set()), [3])
+
+  // A を適用したら、同じ範囲の B が動き出す
+  const aApplied = mk(1, 'edits', ['s_a'], { result: { busy: false, edits: [dummyEdit], applied: true } })
+  assert.equal(jobHoldsRange(aApplied), false)
+  assert.deepEqual(startableJobs([aApplied, bSame], new Set()), [2])
+
+  // A の案が 0 件、あるいは report が終わった直後は待たせずに B が動き出す
+  const aEmpty = mk(1, 'edits', ['s_a'], { result: { busy: false, edits: [] } })
+  const aReport = mk(1, 'report', ['s_a'], { result: { busy: false } })
+  assert.deepEqual(startableJobs([aEmpty, bSame], new Set()), [2])
+  assert.deepEqual(startableJobs([aReport, bSame], new Set()), [2])
 })

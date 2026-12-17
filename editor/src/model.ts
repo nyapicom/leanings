@@ -27,7 +27,7 @@ export const relationKind = (name: string): ItemKind => `⟨${name}⟩`
 export const isRelationKind = (k: string): k is `⟨${string}⟩` => /^⟨.+⟩$/.test(k)
 
 /** 宣言しなくても使える関係（正本には書かない。同じ名前を宣言すればそちら。ADR 0099） */
-export const presetRelations: Relation[] = [{ name: 'order', label: T.presetRel.order, symbol: '→', style: 'order' }]
+export const presetRelations: Relation[] = [{ name: 'order', label: T.presetRel.order, symbol: '↓', style: 'order' }]
 
 /** 使える関係：組み込みの関係と、書き手が宣言した関係 */
 export function allRelations(o: { relations?: Relation[] }): Relation[] {

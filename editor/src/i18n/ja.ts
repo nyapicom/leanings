@@ -313,6 +313,7 @@ export const ja = {
     normal: '典型性の仮定（例外でないと仮定して、典型的な法則を当てはめている）',
     theoremPlain: '定理（条件なしで言える）',
     noPremises: '前提がない（この文そのものを引き受けている）',
+    cyclicOnly: '前提が循環しており、土台になる文がない',
     unprovenSelf: 'この文への導きは Lean で確かめていない（⇐ を引き受けている）',
     assumed: '根拠のない前提（形式化して仮定に置いている）',
     unformal: '根拠のない前提（未形式化）',
@@ -398,6 +399,7 @@ export const ja = {
   },
   editor: {
     basis: '前提',
+    basisOr: 'または',
     /** 使った定義の子の札と、畳んだ数の印（ADR 0104） */
     defMark: '定義',
     basisJump: 'この文へ移る（論証の中で出す）',

@@ -1,6 +1,6 @@
 // ワークスペースのファイルを1つの文書として持つ（ADR 0063）。どれも純粋な関数。
 // 文の置き場（どのファイルに書くか）は表示しない。関係とリンクはファイルをまたいでよい。
-import { outlineFromLean, type DocJson, type FileInfo, type Outline, type Relation } from './model.ts'
+import { outlineFromLean, outlineToLean, type DocJson, type FileInfo, type Outline, type Relation } from './model.ts'
 
 /** ファイルごとの文書を1つにまとめる。文はファイルの順、ファイルの中は文の順 */
 export function mergeOutlines(parts: { path: string; outline: Outline }[]): Outline {
@@ -284,10 +284,17 @@ const needKey = (n: ScopeNeed) => `${n.by}\u0000${n.uses}`
  * 3. 使われる文と、それが同じ置き場で（間接に）参照する文を、新しいファイル newPath へ移す（両方が import する共通のファイル）
  * 書き手の Lean（rawAfter）を持つ文は、何を参照しているか分からないので動かさない
  */
-export function cycleFix(o: Outline, need: ScopeNeed, newPath: string, derived: ReadonlyMap<string, string[]> = new Map()): CycleFix | null {
+export function cycleFix(
+  o: Outline,
+  need: ScopeNeed,
+  newPath: string,
+  derived: ReadonlyMap<string, string[]> = new Map(),
+  preserveOrder = false,
+): CycleFix | null {
   const home = homesOf(o)
   const before = new Set(scopeGraph(o, derived).cycles.map(needKey))
   before.delete(needKey(need))
+  const order = preserveOrder ? rootOrder(o, false) : null
   const ids = new Set(o.sentences.map((s) => s.id))
   // need.uses と、それが need.to の中で参照する文（間接も）
   const closure: string[] = []
@@ -305,12 +312,142 @@ export function cycleFix(o: Outline, need: ScopeNeed, newPath: string, derived: 
   ]
   for (const t of tries) {
     if (t.moved.some((id) => id in o.rawAfter)) continue
-    const files = t.created && !o.files?.some((f) => f.path === t.created) ? [...(o.files ?? []), { path: t.created, header: 'import Leanings' }] : o.files
+    const files =
+      t.created && !o.files?.some((f) => f.path === t.created)
+        ? [...(o.files ?? []), { path: t.created, header: 'import Leanings' }].sort((a, b) => (a.path < b.path ? -1 : 1))
+        : o.files
+    if (preserveOrder && o.files?.length && files?.length && files[0].path !== o.files[0].path) continue
     const next: Outline = { ...o, files, home: { ...home, ...Object.fromEntries(t.moved.map((id) => [id, t.to])) } }
     const after = scopeGraph(next, derived).cycles.map(needKey)
-    if (after.every((k) => before.has(k))) return { outline: next, ...t }
+    if (!after.every((k) => before.has(k))) continue
+    if (order) {
+      const afterOrder = rootOrder(next, true)
+      if (order.some((id, i) => afterOrder[i] !== id)) continue
+    }
+    return { outline: next, ...t }
   }
   return null
+}
+
+/** 循環の自動解消（ADR 0075・0110）で新しいファイルを置くパス（パスの順で base の直後） */
+function nextSplitPath(o: Outline, base: string): string | null {
+  const dir = base.replace(/\.lean$/, '')
+  const entries = (o.files ?? []).filter((f) => f.path.startsWith(dir + '/')).map((f) => f.path.slice(dir.length + 1).split('/')[0])
+  const keys: string[] = []
+  for (const e of entries) {
+    const m = /^f_([0-9a-z]+)(\.lean)?$/.exec(e)
+    if (!m) return null
+    keys.push(m[1])
+  }
+  const hi = keys.length ? keys.reduce((a, b) => (a < b ? a : b)) : null
+  return `${dir}/f_${keyBetween('', hi)}.lean`
+}
+
+const resolvedTried = new WeakSet<Outline>()
+
+/**
+ * ファイルの循環参照（ADR 0075）のうち、根の並びを変えずに文の置き場を移して直せるものを自動で直す。
+ * 変わらなければ同じ文書。直せない循環（rawAfter 付きや文どうしの循環など）はそのまま残す
+ */
+export function resolveCycles(o: Outline, derived: ReadonlyMap<string, string[]> = new Map()): Outline {
+  if (!o.files?.length || resolvedTried.has(o)) return o
+  let out = o
+  for (let step = 0; step < 16; step++) {
+    const { cycles } = scopeGraph(out, derived)
+    if (!cycles.length) break
+    let fixed = false
+    for (const c of cycles) {
+      const newPath = nextSplitPath(out, c.to)
+      if (!newPath) continue
+      const fix = cycleFix(out, c, newPath, derived, true)
+      if (fix) {
+        out = fix.outline
+        fixed = true
+        break
+      }
+    }
+    if (!fixed) break
+  }
+  if (out === o) resolvedTried.add(o)
+  return out
+}
+
+/**
+ * 複数ファイル（paths）にまたがる対象・書き換え案を1つの Lean ソースにまとめる（AI のプロンプトと lean_check 用）。
+ * 1ファイルだけならそのファイルの正本そのまま。複数ファイルなら、間の依存を中継するファイルも含めて
+ * トポロジカル順に結合し、内側の import を省いたソースを作る（中間の .olean なしで検証できる）
+ */
+export function combinedSource(
+  o: Outline,
+  root: string,
+  paths: readonly string[],
+  derived: ReadonlyMap<string, string[]> = new Map(),
+  mathlib: readonly string[] = [],
+): { source: string; paths: string[] } {
+  const { files, imports } = fileOutlines(o, root, derived, mathlib)
+  const seeds = [...new Set(paths)].filter((p) => files.has(p))
+  if (!seeds.length) return { source: '', paths: [] }
+  if (seeds.length === 1) return { source: outlineToLean(files.get(seeds[0])!), paths: seeds }
+
+  // seeds から下向き（import 先）と上向き（import 元）の両方で到達できるファイル（中継ファイルを含む）
+  const down = new Set<string>()
+  const walkDown = (p: string) => {
+    if (down.has(p)) return
+    down.add(p)
+    for (const q of imports.get(p) ?? []) walkDown(q)
+  }
+  seeds.forEach(walkDown)
+
+  const rev = new Map<string, string[]>()
+  for (const [f, list] of imports) {
+    for (const q of list) rev.set(q, [...(rev.get(q) ?? []), f])
+  }
+  const up = new Set<string>()
+  const walkUp = (p: string) => {
+    if (up.has(p)) return
+    up.add(p)
+    for (const q of rev.get(p) ?? []) walkUp(q)
+  }
+  seeds.forEach(walkUp)
+
+  const bridge = new Set<string>([...down].filter((p) => up.has(p)))
+  // トポロジカル順（import 先が先）
+  const ordered: string[] = []
+  const visited = new Set<string>()
+  const topo = (p: string) => {
+    if (visited.has(p) || !bridge.has(p)) return
+    visited.add(p)
+    for (const q of imports.get(p) ?? []) topo(q)
+    ordered.push(p)
+  }
+  for (const f of o.files ?? []) topo(f.path)
+  for (const p of bridge) topo(p)
+
+  const includedMods = new Set(ordered.map((p) => moduleOf(p, root)))
+  const importLines: string[] = []
+  const otherHeaderLines: string[] = []
+  for (const p of ordered) {
+    const part = files.get(p)!
+    for (const line of part.header.split('\n')) {
+      const m = /^import\s+(\S+)\s*$/.exec(line.trim())
+      if (m) {
+        if (!includedMods.has(m[1]) && !importLines.includes(line.trim())) importLines.push(line.trim())
+      } else if (line.trim() && !otherHeaderLines.includes(line)) {
+        otherHeaderLines.push(line)
+      }
+    }
+  }
+  const header = [...importLines, ...otherHeaderLines].join('\n') || 'import Leanings'
+  const sentences = ordered.flatMap((p) => files.get(p)!.sentences)
+  const rawAfter: Record<string, string> = {}
+  for (const p of ordered) Object.assign(rawAfter, files.get(p)!.rawAfter)
+  const merged: Outline = {
+    header,
+    sentences,
+    rawAfter,
+    ...(o.relations?.length ? { relations: o.relations } : {}),
+  }
+  return { source: outlineToLean(merged), paths: ordered }
 }
 
 // ---- 大きなファイルの自動の分割（ADR 0095）----

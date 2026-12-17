@@ -21,6 +21,7 @@ import {
   parentsOfEdit,
   parseEdits,
   pruneEdits,
+  rangesOverlap,
   treeText,
   unchanged,
   type Edit,
@@ -245,4 +246,38 @@ export function placeRows(o: Outline, text: string, ids: string[], label: (id: s
   return parsePlaces(text)
     .filter((c) => ids.includes(c.id) && get(o, c.dest) && !descendants(o, [c.id]).includes(c.dest))
     .map((c) => ({ key: `${c.id}>${c.dest}`, ...c, text: show(c.id), destText: show(c.dest) }))
+}
+
+/** 待ち行列と実行中ロックの判定に使うジョブの情報（ADR 0042・0043） */
+export interface JobLike {
+  id: number
+  output: AiCommand['output']
+  range: string[] | null
+  waiting?: unknown
+  result: Pick<ResultState, 'busy' | 'applied' | 'edits' | 'places' | 'view'>
+}
+
+/** 実行中の範囲の編集を止めるか：書き換え案を作るコマンド（edits）の実行中だけロックする（report・html・place はロックしない） */
+export function jobLocksRange(j: JobLike): boolean {
+  return j.output === 'edits' && j.result.busy
+}
+
+/** 範囲の重なる次のコマンドを待たせるか：実行中・待機中、または未適用／未反映の結果（edits・place・html）が残っている間 */
+export function jobHoldsRange(j: JobLike): boolean {
+  if (j.result.busy || !!j.waiting) return true
+  if (j.output === 'edits') return !j.result.applied && (j.result.edits?.length ?? 0) > 0
+  if (j.output === 'place') return (j.result.places?.length ?? 0) > 0 && !j.result.places?.some((p) => p.done)
+  if (j.output === 'html') return !!j.result.view && !j.result.view.attached
+  return false
+}
+
+/** 待っているジョブのうち、前にある範囲を押さえているジョブ（jobHoldsRange）と範囲が重ならないものを頼んだ順に返す */
+export function startableJobs(jobs: readonly JobLike[], started: ReadonlySet<number>): number[] {
+  const out: number[] = []
+  jobs.forEach((j, i) => {
+    if (!j.waiting || started.has(j.id)) return
+    if (jobs.slice(0, i).some((x) => jobHoldsRange(x) && rangesOverlap(x.range, j.range))) return
+    out.push(j.id)
+  })
+  return out
 }

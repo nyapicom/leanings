@@ -190,8 +190,8 @@ export const Proved = Extension.create({
  * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の「定義」の行。ADR 0104）。
  * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
-/** proved：結論から欄の前提まで、途中の文がすべて Lean で導いてある（欄を緑にする。ADR 0107） */
-type BasisOf = { premises: string[]; proved: boolean }
+/** proved：結論から欄の前提（groups のいずれかの組）まで、途中もすべて Lean で導いてある（欄を緑にする。ADR 0107・0110） */
+type BasisOf = { groups: string[][]; proved: boolean }
 let basisCache: { o: unknown; st: unknown; derived: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
   const o = store.outline
@@ -205,8 +205,7 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
     if (s.froms.some((g) => g.length) || store.derived.get(s.id)?.length) {
       // 使った定義は欄に出さず、配下の畳んだ「定義」の行で見せる（ADR 0104）
       const f = foundation(o, s.id, store.derived, est, doneGroups, used, store.refs)
-      const premises = f.basis.filter((x) => !f.defs.includes(x))
-      if (premises.length) map.set(s.id, { premises, proved: !f.unproven.length })
+      if (f.basisGroups.length) map.set(s.id, { groups: f.basisGroups, proved: f.proved })
     }
   basisCache = { o, st, derived: store.derived, refs: store.refs, map }
   return map
@@ -348,30 +347,35 @@ export const Basis = Extension.create({
               seen.add(id)
               const bo = first ? map.get(id) : undefined
               // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
-              const premises = bo?.premises ?? []
-              const b = premises
-              if (!b.length) return true
+              const groups = bo?.groups ?? []
+              if (!groups.length) return true
               const box = document.createElement('div')
               box.className = bo?.proved ? 'basis proved' : 'basis'
               box.contentEditable = 'false'
               box.dataset.key = n.attrs.key
               const key = n.attrs.key as string
-              for (const x of premises) {
-                if (x === premises[0]) {
-                  const head = document.createElement('div')
-                  head.className = 'basis-head'
-                  head.textContent = T.editor.basis
-                  box.append(head)
+              const head = document.createElement('div')
+              head.className = 'basis-head'
+              head.textContent = T.editor.basis
+              box.append(head)
+              groups.forEach((g, gi) => {
+                if (gi > 0) {
+                  const or = document.createElement('div')
+                  or.className = 'basis-or'
+                  or.textContent = T.editor.basisOr
+                  box.append(or)
                 }
-                box.append(basisRow(editor, x, key))
-              }
+                for (const x of g) box.append(basisRow(editor, x, key))
+              })
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
-              const texts = b.map((x) => get(o, x)?.text ?? '').join('\u0000')
+              const allIds = [...new Set(groups.flat())]
+              const texts = allIds.map((x) => get(o, x)?.text ?? '').join('\u0000')
+              const gsig = groups.map((g) => g.join(' ')).join('/')
               decos.push(
                 Decoration.widget(pos, box, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${b.join(' ')}|${texts}|${bo?.proved ? 1 : 0}`,
+                  key: `basis|${key}|${gsig}|${texts}|${bo?.proved ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),
@@ -389,11 +393,13 @@ export const Basis = Extension.create({
 })
 
 /**
- * AI のコマンドの実行（ADR 0041・0042）。lines：実行中の範囲の文の ID → コマンドの題（`*` は文書全体）。
- * この行は書き換えられない。labels：範囲の根の行末に出す印（実行中・終わって結果がある）
+ * AI のコマンドの実行（ADR 0041・0042）。lines：実行中の範囲の文の ID → コマンドの題（`*` は文書全体。青く示す）。
+ * locked：書き換えを止める範囲（edits コマンドの実行中だけ。カーソルは置けるので同じ場所へ続けてコマンドを積める）。
+ * labels：範囲の根の行末に出す印（実行中・終わって結果がある）
  */
 export type RunningState = {
   lines: Record<string, string>
+  locked: Record<string, string>
   labels: { id: string; text: string; job: number; busy: boolean }[]
 }
 export const runningKey = new PluginKey<RunningState>('running')
@@ -418,13 +424,14 @@ export const Running = Extension.create({
       new Plugin<RunningState>({
         key: runningKey,
         state: {
-          init: () => ({ lines: {}, labels: [] }),
+          init: () => ({ lines: {}, locked: {}, labels: [] }),
           apply: (tr, v) => tr.getMeta(runningKey) ?? v,
         },
-        // 実行中の範囲の行の本文は変えさせない（描き直しは通す。構造の操作は store が断る。ADR 0042）
+        // 実行中の範囲（edits コマンド）の行の本文は変えさせない（カーソル移動・選択は通すのでキューへ積める。構造の操作は store が断る。ADR 0042）
         filterTransaction: (tr, state) => {
           if (!tr.docChanged || store.rendering || tr.getMeta('leanings')) return true
-          const locked = lockedParagraphs(state.doc, runningKey.getState(state)?.lines ?? {})
+          const lockedMap = runningKey.getState(state)?.locked ?? {}
+          const locked = lockedParagraphs(state.doc, lockedMap)
           if (!locked.length) return true
           let hit = false
           tr.steps.forEach((step, i) => {
@@ -434,7 +441,7 @@ export const Running = Extension.create({
             })
           })
           if (hit) {
-            const name = Object.values(runningKey.getState(state)!.lines)[0]
+            const name = Object.values(lockedMap)[0]
             store.onRefuse?.(T.editor.lockedRange(name))
           }
           return !hit
@@ -449,10 +456,10 @@ export const Running = Extension.create({
               if (n.type.name !== 'listItem') return true
               const id = n.attrs.id as string
               const t = run.lines[id] ?? run.lines['*']
+              const isLocked = (run.locked[id] ?? run.locked['*']) !== undefined
               const end = pos + 1 + n.firstChild!.nodeSize
               if (t !== undefined) {
-                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: 'running', title: T.editor.running(t) }))
-                decos.push(Decoration.node(pos + 1, end, { contenteditable: 'false' }))
+                decos.push(Decoration.node(pos, pos + n.nodeSize, { class: isLocked ? 'running locked' : 'running', title: T.editor.running(t) }))
               }
               for (const l of run.labels)
                 if ((l.id === id || (l.id === '*' && !labeled.size)) && !labeled.has(`${l.job}`)) {

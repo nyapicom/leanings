@@ -360,7 +360,7 @@ header .job.busy { color: var(--follows); border-color: var(--follows); }
 .editor .run-label { margin-left: 10px; font-size: 11px; font-weight: normal; padding: 0 6px; border-radius: 8px; white-space: nowrap; user-select: none; }
 .editor .run-label.busy { color: var(--follows); }
 .editor .run-label.done { color: var(--proof); border: 1px solid var(--proof); cursor: pointer; }
-.editor li.running > p { cursor: default; }
+.editor li.running.locked > p { cursor: default; }
 /* この文を土台にしているもの（ADR 0048）：右の欄にカーソルを乗せている間だけ、本文の行に印 */
 .editor p.hl-origin { outline: 1px solid var(--refutes); border-radius: 3px; }
 .editor p.hl-fallen { background: color-mix(in srgb, var(--refutes) 16%, transparent); border-radius: 3px; }
@@ -392,6 +392,7 @@ header .ws.icon svg { display: block; width: 17px; height: 17px; }
   content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
 }
 .editor .basis-head { font-size: 0.82em; letter-spacing: 0.05em; }
+.editor .basis-or { font-size: 0.8em; color: var(--muted); margin: 2px 0; }
 .editor .basis-item { color: var(--fg); line-height: 1.6; }
 .editor .basis-item::before { content: "· "; color: var(--muted); }
 /* 欄で本文を直す（ADR 0093）。→ でその文へ移る */

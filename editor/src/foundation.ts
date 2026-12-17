@@ -34,6 +34,15 @@ export interface Foundation {
   normal: string[]
   /** たどった文のどこかに組が複数ある（どれか1つの組が成り立てばよいので、すべてが要るとは限らない） */
   alternatives: boolean
+  /** 前提の組はあるが、循環だけで土台（根拠のない前提・定理）に到達しない */
+  cyclic: boolean
+  /**
+   * 結論の前に出す前提の組の並び（定義は除く）。
+   * 証明済みの経路があればその経路だけでたどった極小な組、なければすべての組をたどった組
+   */
+  basisGroups: string[][]
+  /** 欄の前提（basisGroups のいずれかの組）から結論まで、途中もすべて Lean で証明済みの経路がある */
+  proved: boolean
   /**
    * 形式化・証明が定義で使った文（ADR 0081）：この文の形式化・証明が仮定を通さずに直接使った文（名前・定義）だけ。
    * 定義の先の定義と、前提が使った定義はたどらない（ADR 0102）。前提としてたどった文は除く
@@ -41,6 +50,68 @@ export interface Foundation {
   defs: string[]
   /** 結論の前に出すもの（ADR 0080・0081）：定義で使う文、根拠のない前提（normal・assumed・unformal）の順 */
   basis: string[]
+}
+
+const MAX_BASIS_GROUPS = 8
+
+/** 組の並びから重複を除き、minimize が true なら他の組を真に含む冗長な組（極小でない組）を除く */
+function normalizeGroups(groups: string[][], minimize: boolean): string[][] {
+  const uniq: string[][] = []
+  for (const g of groups) {
+    if (!uniq.some((h) => same(h, g))) uniq.push(g)
+  }
+  if (!minimize) return uniq.slice(0, MAX_BASIS_GROUPS)
+  return uniq
+    .filter((g) => !uniq.some((h) => h.length < g.length && h.every((x) => g.includes(x))))
+    .slice(0, MAX_BASIS_GROUPS)
+}
+
+/**
+ * 前提の組をたどって、未確立の葉（根拠のない前提）の組の並び（OR の中の AND）を作る。
+ * groupsOf に証明済みの組だけを渡せば「すべて Lean で導き終えた経路」だけになる。循環した経路は捨てる。
+ */
+function expandBasisGroups(
+  rootId: string,
+  allGroupsOf: (id: string) => string[][],
+  groupsOf: (id: string) => string[][],
+  established: ReadonlySet<string>,
+  minimize: boolean,
+): string[][] {
+  const rec = (cur: string, path: ReadonlySet<string>): string[][] => {
+    if (path.has(cur)) return []
+    if (cur !== rootId && established.has(cur)) return [[]]
+    const all = allGroupsOf(cur)
+    if (!all.length) return cur === rootId ? [] : [[cur]]
+    const gs = groupsOf(cur)
+    if (!gs.length) return []
+    const nextPath = new Set(path)
+    nextPath.add(cur)
+    const out: string[][] = []
+    for (const g of gs) {
+      let acc: string[][] = [[]]
+      for (const p of g) {
+        const sub = rec(p, nextPath)
+        if (!sub.length) {
+          acc = []
+          break
+        }
+        const next: string[][] = []
+        for (const a of acc) {
+          for (const b of sub) {
+            const merged = [...a]
+            for (const x of b) if (!merged.includes(x)) merged.push(x)
+            if (!next.some((h) => same(h, merged))) next.push(merged)
+            if (next.length >= MAX_BASIS_GROUPS) break
+          }
+          if (next.length >= MAX_BASIS_GROUPS) break
+        }
+        acc = next
+      }
+      out.push(...acc)
+    }
+    return normalizeGroups(out, minimize)
+  }
+  return rec(rootId, new Set()).filter((g) => g.length > 0)
 }
 
 /**
@@ -57,10 +128,37 @@ export function foundation(
   refs: Derived = new Map(),
 ): Foundation {
   const byId = new Map(o.sentences.map((s) => [s.id, s]))
-  const out: Foundation = { established: established.has(id), assumed: [], unformal: [], unproven: [], settled: [], typical: [], normal: [], alternatives: false, defs: [], basis: [] }
+  const out: Foundation = {
+    established: established.has(id),
+    assumed: [],
+    unformal: [],
+    unproven: [],
+    settled: [],
+    typical: [],
+    normal: [],
+    alternatives: false,
+    cyclic: false,
+    basisGroups: [],
+    proved: false,
+    defs: [],
+    basis: [],
+  }
   if (out.established) return withDefs(out, id, [id], refs, byIdHas(o))
+  const allGroupsOf = (cur: string): string[][] => {
+    const s = byId.get(cur)
+    if (!s) return []
+    return traceGroups(s.froms, derived.get(cur), used.get(cur))
+      .map((g) => g.filter((x) => byId.has(x)))
+      .filter((g) => g.length)
+  }
+  const doneGroupsOf = (cur: string): string[][] =>
+    doneGroups(cur)
+      .map((g) => g.filter((x) => byId.has(x)))
+      .filter((g) => g.length)
+
   const seen = new Set([id])
   const queue = [id]
+  let rootHasGroup = false
   while (queue.length) {
     const cur = queue.shift()!
     const s = byId.get(cur)
@@ -70,8 +168,8 @@ export function foundation(
       out.settled.push(cur)
       continue
     }
-    const groups = traceGroups(s.froms, derived.get(cur), used.get(cur)).map((g) => g.filter((x) => byId.has(x)))
-    const real = groups.filter((g) => g.length)
+    const real = allGroupsOf(cur)
+    if (cur === id && real.length) rootHasGroup = true
     if (!real.length) {
       // 前提のない文：根拠のない前提（調べる文そのものは除く）
       if (cur !== id) {
@@ -88,6 +186,18 @@ export function foundation(
           seen.add(p)
           queue.push(p)
         }
+  }
+  if (rootHasGroup && !out.assumed.length && !out.unformal.length && !out.normal.length && !out.settled.length) {
+    out.cyclic = true
+  }
+  if (rootHasGroup) {
+    const provedGroups = expandBasisGroups(id, allGroupsOf, doneGroupsOf, established, true)
+    if (provedGroups.length) {
+      out.proved = true
+      out.basisGroups = provedGroups
+    } else {
+      out.basisGroups = expandBasisGroups(id, allGroupsOf, allGroupsOf, established, false)
+    }
   }
   return withDefs(out, id, [id, ...seen], refs, byIdHas(o))
 }

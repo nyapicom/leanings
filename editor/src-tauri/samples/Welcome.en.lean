@@ -33,7 +33,7 @@ sentence s_w0231 "Not on holiday Mondays"
 sentence s_w0240 "Sentences that each follow from the other alone line up with ⇔ (equivalent). Enter on a ⇔ line adds another rewording"
 sentence s_w0250 "e.g. The three sides of the triangle are equal" ⇐ s_w0251
 sentence s_w0251 "The three angles of the triangle are equal" ⇐ s_w0250
-sentence s_w0260 "Order (→) is built in: its children are drawn as a sequence (timeline) in written order. Declare your own relations in “Relations” in Settings. They are drawn as normal children, a sequence or an aside (sources and the like). Examples below"
+sentence s_w0260 "Order (↓) is built in: its children are drawn as a sequence (timeline) in written order. Declare your own relations in “Relations” in Settings. They are drawn as normal children, a sequence or an aside (sources and the like). Examples below"
 sentence s_w0270 "e.g. A day" ⟨order⟩ s_w0271 ⟨order⟩ s_w0272 ⟨order⟩ s_w0273
 sentence s_w0271 "Morning"
 sentence s_w0272 "Noon"

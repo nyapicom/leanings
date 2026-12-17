@@ -268,7 +268,7 @@ test('順序（⟨order⟩）は宣言しなくても使え、正本には書か
   const { relationOf, allRelations, kindLabel } = await import('./model.ts')
   const o: Outline = { header: 'import Leanings', rawAfter: {}, sentences: [] }
   assert.equal(relationOf(o, '⟨order⟩')?.style, 'order')
-  assert.equal(kindLabel(o, '⟨order⟩').symbol, '→')
+  assert.equal(kindLabel(o, '⟨order⟩').symbol, '↓')
   assert.ok(!outlineToLean(o).includes('⟨order⟩'))
   const mine = { ...o, relations: [{ name: 'order', label: 'x', symbol: '>', style: 'tree' as const }] }
   assert.equal(relationOf(mine, '⟨order⟩')?.symbol, '>')

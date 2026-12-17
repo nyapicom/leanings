@@ -19,7 +19,21 @@ const done: Record<string, string[][]> = { s_c: [['s_a', 's_b']], s_b: [[]] }
 
 test('foundation：根拠のない前提・確かめていない導き・確立で止まる', () => {
   const f = foundation(o, 's_c', new Map(), new Set(['s_b']), (id) => done[id] ?? [])
-  assert.deepEqual(f, { established: false, assumed: ['s_d'], unformal: ['s_e'], unproven: ['s_a'], settled: ['s_b'], typical: [], normal: [], alternatives: true, defs: [], basis: ['s_d', 's_e'] })
+  assert.deepEqual(f, {
+    established: false,
+    assumed: ['s_d'],
+    unformal: ['s_e'],
+    unproven: ['s_a'],
+    settled: ['s_b'],
+    typical: [],
+    normal: [],
+    alternatives: true,
+    cyclic: false,
+    basisGroups: [['s_d'], ['s_e']],
+    proved: false,
+    defs: [],
+    basis: ['s_d', 's_e'],
+  })
   assert.equal(foundation(o, 's_b', new Map(), new Set(['s_b']), (id) => done[id] ?? []).established, true)
   // 証明が使った前提（書いていない組）もたどる。循環しても止まる
   const cyc: Outline = { ...o, sentences: [{ ...emptySentence('s_x', 'x'), formal: 'True', proof: 'p' }, { ...emptySentence('s_y', 'y'), froms: [['s_x']] }] }
@@ -131,4 +145,53 @@ test('定義で使った文（ADR 0081・0102）：直接使ったものだけ�
   assert.deepEqual(g.defs, ['B'])
   assert.deepEqual(g.basis, ['B', 'P'])
   assert.deepEqual(definedUsers(o2, 'C', refs2), ['B', 'P'])
+})
+
+test('複数組の証明済み経路と未証明の組を混ぜない・循環のみの未確立を見分ける', () => {
+  const s = (id: string, extra = {}) => ({ ...emptySentence(id, id), ...extra })
+  // X に証明済みの {B} と未証明の {A} がある：緑の欄には B だけが出る（A は混ざらない）
+  const o1: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [s('X', { froms: [['A'], ['B']], formal: 'True' }), s('A', { formal: 'True' }), s('B', { formal: 'True' })],
+  }
+  const f1 = foundation(o1, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['B']] : []))
+  assert.equal(f1.proved, true)
+  assert.deepEqual(f1.basisGroups, [['B']])
+
+  // 証明済みの {B} があるのに、途中に未証明を含む別組 {Y}（Y ⇐ Z）を足しても緑のまま
+  const o2: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [
+      s('X', { froms: [['B'], ['Y']], formal: 'True' }),
+      s('B', { formal: 'True' }),
+      s('Y', { froms: [['Z']] }),
+      s('Z'),
+    ],
+  }
+  const f2 = foundation(o2, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['B']] : []))
+  assert.equal(f2.proved, true)
+  assert.deepEqual(f2.basisGroups, [['B']])
+
+  // 証明済みの経路が複数ある（{A} と {B, C} と冗長な {A, B}）：極小な組 [{A}, {B, C}] が組ごとに残る
+  const o3: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [s('X', { froms: [['A'], ['B', 'C'], ['A', 'B']], formal: 'True' }), s('A'), s('B'), s('C')],
+  }
+  const f3 = foundation(o3, 'X', new Map(), new Set(), (id) => (id === 'X' ? [['A'], ['B', 'C'], ['A', 'B']] : []))
+  assert.equal(f3.proved, true)
+  assert.deepEqual(f3.basisGroups, [['A'], ['B', 'C']])
+
+  // 循環のみで土台がない（A ⇐ B, B ⇐ A 両方証明済み・未確立）：cyclic = true, proved = false, basisGroups = []
+  const o4: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [s('A', { froms: [['B']], formal: 'True' }), s('B', { froms: [['A']], formal: 'True' })],
+  }
+  const f4 = foundation(o4, 'A', new Map(), new Set(), (id) => (id === 'A' ? [['B']] : id === 'B' ? [['A']] : []))
+  assert.equal(f4.cyclic, true)
+  assert.equal(f4.proved, false)
+  assert.deepEqual(f4.basisGroups, [])
 })

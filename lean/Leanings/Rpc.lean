@@ -98,6 +98,7 @@ partial def splitArrows : Expr → Array Expr × Expr
 def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let entries := sentenceExt.getState env
   let ids : Std.HashSet Name := entries.foldl (fun s e => s.insert e.id) {}
+  let allIds : Std.HashSet Name := (importedEntries sentenceExt env).foldl (fun s e => s.insert e.id) ids
   let mut problems := #[]
   let mut seen : Std.HashSet Name := {}
   for e in entries do
@@ -120,15 +121,15 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
         arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "refutes" }
       if k == "∖" && ids.contains c then
         arrows := arrows.push { src := c.toString, dst := e.id.toString, kind := "qualifies" }
-  -- ユーザーが書いた定理：前提と結論が文の定数なら矢印にする
+  -- ユーザーが書いた定理：前提と結論が文の定数（import 先も含む）なら矢印にする
   for (n, ci) in env.constants.map₂.toList do
     if let .thmInfo _ := ci then
       let (ps, q) := splitArrows ci.type
       if let .const qn _ := q then
-        if ids.contains qn then
+        if allIds.contains qn then
           for p in ps do
             if let .const pn _ := p then
-              if ids.contains pn then
+              if allIds.contains pn then
                 arrows := arrows.push
                   { src := pn.toString, dst := qn.toString, kind := "proof", via := some n.toString }
   let formals := formalExt.getState env
@@ -155,7 +156,6 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
     | none => false
   -- 定義で使った文（ADR 0081）：形式化の定数の型と値、証明の定理の型と値に出てくる文の定数（`s_x.«⇐ …»` は s_x）。
   -- 自分と、その証明の前提（仮定として使ったもの。組として出る）は除く。import した文書の文も数える
-  let allIds : Std.HashSet Name := (importedEntries sentenceExt env).foldl (fun s e => s.insert e.id) ids
   let sentenceOf (n : Name) : Option Name :=
     if allIds.contains n then some n else if allIds.contains n.getPrefix then some n.getPrefix else none
   let constsOf1 (n : Name) : Array Name := match env.find? n with

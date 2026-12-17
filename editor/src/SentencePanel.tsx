@@ -344,6 +344,12 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
       {list(T.panel.defs, f.defs)}
       {f.established ? (
         <div className="proved">{T.panel.theoremPlain}</div>
+      ) : f.cyclic ? (
+        <>
+          <div className="muted">{T.panel.cyclicOnly}</div>
+          {f.unproven.includes(id) && <div className="muted">{T.panel.unprovenSelf}</div>}
+          {list(T.panel.unproven, f.unproven.filter((x) => x !== id))}
+        </>
       ) : roots === 0 && !f.settled.length ? (
         <div className="muted">{T.panel.noPremises}</div>
       ) : (

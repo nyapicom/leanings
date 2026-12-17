@@ -7,7 +7,7 @@ import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { LeanClient, type Diagnostic } from './lsp'
 import { establishedOf, outlineToLean, type DocJson, type Outline } from './model.ts'
-import { cycleFix, dependentsOf, fileOutlines, homeOf, isSplitFile, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
+import { combinedSource, cycleFix, dependentsOf, fileOutlines, homeOf, homesOf, isSplitFile, mergeDocs, outlineFromFiles, type ScopeNeed } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update } from './ops.ts'
 import { store, type Attach } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
@@ -19,7 +19,7 @@ import { useSearch } from './SearchBar.tsx'
 import { builtinCommands, commandTemplate } from './builtins.ts'
 import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from './edits.ts'
-import { rootsOf, runAiCommand, type LeanMsg } from './runCommand.ts'
+import { jobHoldsRange, jobLocksRange, rootsOf, runAiCommand, startableJobs, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
 import { definitionsOf, derivedOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
 import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
@@ -69,6 +69,8 @@ interface Job {
   id: number
   /** コマンドの題（上の印に出す） */
   name: string
+  /** コマンドの出力の種類（edits の実行中だけ範囲をロックする。未適用の結果があれば範囲の重なる次を待たせる） */
+  output: AiCommand['output']
   /** 対象の最初の文の本文の頭（上の印に出す） */
   where: string
   /** 対象の最初の文の置き場のファイル（AI に正本として渡し、案を確かめる。ADR 0063） */
@@ -214,17 +216,21 @@ export default function App() {
   const searchRef = useRef(search)
   searchRef.current = search
 
-  // 実行中の範囲を行に示し、書き換えられないようにする。範囲の根の行末に、実行中か結果があるかを出す（ADR 0041・0042）
+  // 実行中の範囲を行に示し、edits コマンドの実行中だけ書き換えられないようにする。範囲の根の行末に、実行中か結果があるかを出す（ADR 0041・0042）
   useEffect(() => {
     store.locked = new Map()
-    const st: RunningState = { lines: {}, labels: [] }
+    const st: RunningState = { lines: {}, locked: {}, labels: [] }
     for (const j of jobs) {
       const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : '*'
       if (j.waiting) st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobWaiting(j.name) })
       else if (j.result.busy) {
+        const lock = jobLocksRange(j)
         for (const id of j.range ?? ['*']) {
           st.lines[id] ??= j.name
-          if (!store.locked.has(id)) store.locked.set(id, j.name)
+          if (lock) {
+            st.locked[id] ??= j.name
+            if (!store.locked.has(id)) store.locked.set(id, j.name)
+          }
         }
         st.labels.push({ id: root, job: j.id, busy: true, text: T.app.jobRunning(j.name) })
       } else if (!j.result.applied && !j.result.view?.attached) {
@@ -964,9 +970,9 @@ export default function App() {
     // 上の印に、対象の最初の文を添える（同じコマンドを並べて動かしても見分けられるように）
     const head = (labelOf(store.outline, ids[0]) ?? '').slice(0, 12) || T.app.emptySentence
     const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, aiLabel(use))
-    // 範囲の重なるコマンドが実行中か待っていれば、待ち行列に入れる（ADR 0043）。終わったら順に動き出す
-    const clash = jobsRef.current.find((j) => active(j) && rangesOverlap(j.range, range))
-    const job: Job = { id, name: cmd.title, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
+    // 範囲の重なるコマンドが実行中・待機中・未適用の結果待ちなら、待ち行列に入れる（ADR 0043）。適用・破棄後に順に動き出す
+    const clash = jobsRef.current.find((j) => jobHoldsRange(j) && rangesOverlap(j.range, range))
+    const job: Job = { id, name: cmd.title, output: cmd.output, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
     jobsRef.current = [...jobsRef.current, job]
     setJobs((js) => [...js, job])
     setStatus(clash ? T.app.queued(clash.name) : '')
@@ -985,18 +991,33 @@ export default function App() {
       return setStatus(T.app.targetGone(cmd.title))
     }
     const range = ids
-    // AI には対象の最初の文の置き場のファイルを正本として渡し、案もそのファイルで確かめる（ADR 0063）
+    // 対象や書き換え案が複数ファイルにまたがるときも、依存を中継するファイルごと結合して AI と lean_check に渡す（ADR 0063・0110）
+    const basePaths = [...new Set(ids.map((x) => homeOf(o, x)).filter((x): x is string => !!x))]
+    if (!basePaths.length && p) basePaths.push(p)
+    const beforeMap = new Map(o.sentences.map((s) => [s.id, s]))
     const toSource = (x: Outline) => {
-      const part = fileOutlines(x, lakeRoot.current, store.derived, mathlibRef.current ?? []).files.get(p)
-      return part ? outlineToLean(part) : ''
+      const h = homesOf(x)
+      const paths = new Set(basePaths)
+      for (const s of x.sentences) {
+        const prev = beforeMap.get(s.id)
+        if (!prev || prev !== s) {
+          const fp = h[s.id]
+          if (fp) paths.add(fp)
+        }
+      }
+      return combinedSource(x, lakeRoot.current, [...paths], store.derived, mathlibRef.current ?? []).source
     }
-    const source = toSource(o)
-    const srcKeys = commandKeys(source)
-    // 今の Lean のエラー（正本を書いた版の診断）
-    const nowErrors =
-      source === lastTexts.current.get(p)
-        ? (fileDiags.current.get(p) ?? []).filter((d) => d.severity === 1).map((d) => describeError(srcKeys, { line: d.range.start.line, message: d.message }))
-        : []
+    const initial = combinedSource(o, lakeRoot.current, basePaths, store.derived, mathlibRef.current ?? [])
+    const source = initial.source
+    // 今の Lean のエラー（対象がまたがる全ファイルの診断）
+    const nowErrors = initial.paths.flatMap((fp) => {
+      const last = lastTexts.current.get(fp)
+      if (!last) return []
+      const keys = commandKeys(last)
+      return (fileDiags.current.get(fp) ?? [])
+        .filter((d) => d.severity === 1)
+        .map((d) => describeError(keys, { line: d.range.start.line, message: d.message }))
+    })
     const title = job.result.title
     const id = job.id
     setJobs((js) => js.map((j) => (j.id === id ? { ...j, waiting: undefined, range, snapshot: o, result: { title, text: '', busy: true } } : j)))
@@ -1022,14 +1043,14 @@ export default function App() {
   startJobRef.current = startJob
   /** 動き出したコマンド（同じものを二度動かさない） */
   const startedJobs = useRef(new Set<number>())
-  // 待っているコマンドのうち、前に頼んだ実行中・待っているものと範囲が重ならないものを、頼んだ順に動かす（ADR 0043）
+  // 待っているコマンドのうち、前に頼んだ実行中・待機中・未適用結果のものと範囲が重ならないものを、頼んだ順に動かす（ADR 0043）
   useEffect(() => {
-    jobs.forEach((j, i) => {
-      if (!j.waiting || startedJobs.current.has(j.id)) return
-      if (jobs.slice(0, i).some((x) => active(x) && rangesOverlap(x.range, j.range))) return
-      startedJobs.current.add(j.id)
+    for (const id of startableJobs(jobs, startedJobs.current)) {
+      const j = jobs.find((x) => x.id === id)
+      if (!j) continue
+      startedJobs.current.add(id)
       void startJobRef.current(j)
-    })
+    }
   }, [jobs])
 
 

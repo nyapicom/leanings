@@ -315,6 +315,7 @@ export const en: typeof ja = {
     normal: 'Typicality assumptions (assumed not to be exceptions, to apply a typical rule)',
     theoremPlain: 'Theorem (holds unconditionally)',
     noPremises: 'No premises (the sentence itself is accepted)',
+    cyclicOnly: 'Premises form a cycle with no foundation',
     unprovenSelf: 'The derivation of this sentence is not checked by Lean (⇐ is accepted)',
     assumed: 'Unfounded premises (formalized and assumed)',
     unformal: 'Unfounded premises (not formalized)',
@@ -400,6 +401,7 @@ export const en: typeof ja = {
   },
   editor: {
     basis: 'Given',
+    basisOr: 'or',
     defMark: 'def',
     basisJump: 'Go to this sentence (shown in the argument)',
     basisEdit: 'Click to edit here (Enter to confirm, Esc to cancel, ↑↓ for the next premise). → goes to the sentence',

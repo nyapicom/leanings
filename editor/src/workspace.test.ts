@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
+import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, resolveCycles, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -204,4 +204,48 @@ test('分けて作ったファイルが空になれば文書から外す', () =>
 test('最初のファイルは、エディタが作った名前で空になっても文書から外さない', () => {
   const o = mergeOutlines([{ path: '/w/Notes/f_i.lean', outline: doc() }])
   assert.equal(splitLarge(o).files!.length, 1)
+})
+
+test('resolveCycles：根の並びを変えずに直せるファイル循環を自動で解消する', () => {
+  // A の子 a1 が B の b1 を参照し、B の子 b2 が A の a2 を参照（循環）。どちらも根ではないので移しても根の並びは変わらない
+  const o = mergeOutlines([
+    {
+      path: '/w/Notes/A.lean',
+      outline: doc(
+        s('rA', { items: [{ kind: '•', id: 'a1' }, { kind: '•', id: 'a2' }] }),
+        s('a1', { formal: 'b1' }),
+        s('a2', { formal: 'True' }),
+      ),
+    },
+    {
+      path: '/w/Notes/B.lean',
+      outline: doc(
+        s('rB', { items: [{ kind: '•', id: 'b1' }, { kind: '•', id: 'b2' }] }),
+        s('b1', { formal: 'True' }),
+        s('b2', { formal: 'a2' }),
+      ),
+    },
+  ])
+  assert.equal(scopeGraph(o).cycles.length, 1)
+  const fixed = resolveCycles(o)
+  assert.equal(scopeGraph(fixed).cycles.length, 0)
+  // 同じ文書では再実行しても変わらない
+  assert.equal(resolveCycles(fixed), fixed)
+})
+
+test('combinedSource：複数ファイルと中継ファイルをトポロジカル順に1つのソースへ結合し内側の import を除く', () => {
+  // Base ← A ← M ← B。paths = [A, B] のとき中継 M も含まれ、import Notes.Base だけが残る
+  const o = mergeOutlines([
+    { path: '/w/Notes/Base.lean', outline: doc(s('base', { formal: 'True' })) },
+    { path: '/w/Notes/A.lean', outline: doc(s('a', { formal: 'base' })) },
+    { path: '/w/Notes/M.lean', outline: doc(s('m', { formal: 'a' })) },
+    { path: '/w/Notes/B.lean', outline: doc(s('b', { formal: 'm' })) },
+  ])
+  const res = combinedSource(o, '/w', ['/w/Notes/A.lean', '/w/Notes/B.lean'])
+  assert.deepEqual(res.paths, ['/w/Notes/A.lean', '/w/Notes/M.lean', '/w/Notes/B.lean'])
+  assert.match(res.source, /import Notes\.Base/)
+  assert.doesNotMatch(res.source, /import Notes\.A/)
+  assert.doesNotMatch(res.source, /import Notes\.M/)
+  assert.ok(res.source.indexOf('sentence a ≝') < res.source.indexOf('sentence m ≝'))
+  assert.ok(res.source.indexOf('sentence m ≝') < res.source.indexOf('sentence b ≝'))
 })
