@@ -85,6 +85,8 @@ structure DocJson where
 structure GetDocParams where
   /-- 予約（今は使わない） -/
   version : Option Nat := none
+  /-- 表示の言語（`"ja"` または `"en"`。省けば環境変数 `LEANINGS_LANG` を参照。ADR 0060） -/
+  lang : Option String := none
   deriving ToJson, FromJson
 
 /-- 型 `P₁ → … → Pₙ → Q` を前提の列と結論に分ける（依存しない矢印だけ） -/
@@ -95,14 +97,15 @@ partial def splitArrows : Expr → Array Expr × Expr
   | e => (#[], e)
 
 /-- 環境から文書を組み立てる -/
-def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
+def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson := Id.run do
+  let tr (ja enStr : String) : String := if en then enStr else ja
   let entries := sentenceExt.getState env
   let ids : Std.HashSet Name := entries.foldl (fun s e => s.insert e.id) {}
   let allIds : Std.HashSet Name := (importedEntries sentenceExt env).foldl (fun s e => s.insert e.id) ids
   let mut problems := #[]
   let mut seen : Std.HashSet Name := {}
   for e in entries do
-    if seen.contains e.id then problems := problems.push s!"ID が重複している: {e.id}"
+    if seen.contains e.id then problems := problems.push (tr s!"ID が重複している: {e.id}" s!"Duplicate sentence ID: {e.id}")
     seen := seen.insert e.id
   let mut arrows := #[]
   -- 文に書いた「⇐」
@@ -136,15 +139,19 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   let proofs := proofExt.getState env
   let rangeOf (a b : Nat) : Lsp.Range := ⟨text.utf8PosToLspPos ⟨a⟩, text.utf8PosToLspPos ⟨b⟩⟩
   for f in formals do
-    unless ids.contains f.id do problems := problems.push s!"形式化した {f.id} の文がない"
+    unless ids.contains f.id do problems := problems.push (tr s!"形式化した {f.id} の文がない" s!"Formalized sentence {f.id} does not exist")
   for p in proofs do
-    unless ids.contains p.id do problems := problems.push s!"証明した {p.id} の文がない"
+    unless ids.contains p.id do problems := problems.push (tr s!"証明した {p.id} の文がない" s!"Proved sentence {p.id} does not exist")
   -- 書き手が Lean で直接置いた中身のない名前（opaque・axiom）：∷ の文にするよう知らせる（ADR 0082）
   for (n, ci) in env.constants.map₂.toList.toArray.qsort (·.1.toString < ·.1.toString) do
     if n.isInternal || ids.contains n || ids.contains n.getPrefix then continue
     match ci with
-    | .opaqueInfo _ => problems := problems.push s!"{n} は Lean で直接置いた名前（opaque）。「sentence s_x ∷ 型」の文にすると、使う文に依存が出て、ほかのファイルの名前とも衝突しない"
-    | .axiomInfo _ => problems := problems.push s!"{n} は axiom。仮定（引数）か「sentence s_x ∷ 型」の文にする（ADR 0002）"
+    | .opaqueInfo _ => problems := problems.push (tr
+        s!"{n} は Lean で直接置いた名前（opaque）。「sentence s_x ∷ 型」の文にすると、使う文に依存が出て、ほかのファイルの名前とも衝突しない"
+        s!"{n} is declared directly in Lean (opaque). Use a sentence `sentence s_x ∷ Type` so dependencies are tracked and names do not clash across files")
+    | .axiomInfo _ => problems := problems.push (tr
+        s!"{n} は axiom。仮定（引数）か「sentence s_x ∷ 型」の文にする（ADR 0002）"
+        s!"{n} is an axiom. Use a hypothesis (argument) or `sentence s_x ∷ Type` (ADR 0002)")
     | _ => pure ()
   let extra : Array ExtraJson :=
     formals.map (fun f => { id := f.id.toString, kind := "formal", range := rangeOf f.startPos f.stopPos }) ++
@@ -203,10 +210,14 @@ def buildDoc (env : Environment) (text : FileMap) : DocJson := Id.run do
   return { sentences, arrows, problems, extra, relations }
 
 @[server_rpc_method]
-def getDoc (_ : GetDocParams) : RequestM (RequestTask DocJson) := do
+def getDoc (params : GetDocParams) : RequestM (RequestTask DocJson) := do
   let doc ← readDoc
+  let en ← match params.lang with
+    | some l => pure (l == "en")
+    | none => isEn
+  let notFound := if en then "Could not check to the end of the document" else "文書の終わりまで確かめられなかった"
   withWaitFindSnap doc (·.isAtEnd)
-    (notFoundX := throw ⟨.invalidParams, "文書の終わりまで確かめられなかった"⟩)
-    fun snap => return buildDoc snap.env doc.meta.text
+    (notFoundX := throw ⟨.invalidParams, notFound⟩)
+    fun snap => return buildDoc snap.env doc.meta.text en
 
 end Leanings

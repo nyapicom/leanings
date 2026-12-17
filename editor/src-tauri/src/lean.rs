@@ -59,6 +59,7 @@ fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, Strin
         .arg(&tmp)
         .current_dir(&root)
         .env("PATH", &env_path)
+        .env("LEANINGS_LANG", crate::i18n::lang_code())
         .stdin(Stdio::null())
         .output()
         .map_err(|e| tr(&format!("lake を起動できない：{e}"), &format!("Cannot start lake: {e}")));

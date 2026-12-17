@@ -1,5 +1,5 @@
 // Lean の言語サーバー（lake serve）との最小のやり取り。メッセージの中継は Rust 側（src-tauri）が行う。
-import { T } from './i18n/index.ts'
+import { lang, T } from './i18n/index.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { DocJson } from './model'
@@ -178,7 +178,7 @@ export class LeanClient {
         position: { line: 0, character: 0 },
         sessionId: f.sessionId,
         method: 'Leanings.getDoc',
-        params: {},
+        params: { lang },
       })
     try {
       return await call()

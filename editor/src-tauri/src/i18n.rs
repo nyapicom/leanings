@@ -9,6 +9,11 @@ pub fn is_en() -> bool {
     EN.load(Ordering::Relaxed)
 }
 
+/// Lean 側へ環境変数 `LEANINGS_LANG` で渡す言語コード（ADR 0060）
+pub fn lang_code() -> &'static str {
+    if is_en() { "en" } else { "ja" }
+}
+
 /// 今の言語の文言
 pub fn tr(ja: &str, en: &str) -> String {
     if EN.load(Ordering::Relaxed) { en } else { ja }.to_string()

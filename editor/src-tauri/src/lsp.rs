@@ -29,6 +29,7 @@ pub fn lsp_start(app: AppHandle, state: State<AppState>, doc_path: String) -> Re
     let mut child = Command::new(crate::env::lake_path())
         .arg("serve")
         .current_dir(&root)
+        .env("LEANINGS_LANG", crate::i18n::lang_code())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

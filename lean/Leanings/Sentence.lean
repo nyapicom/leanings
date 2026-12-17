@@ -55,6 +55,14 @@ sentence s_7f3a9c ⇐ s_x s_y := by
 namespace Leanings
 open Lean Elab Command
 
+/-- 表示の言語が英語か（環境変数 `LEANINGS_LANG=en`。ADR 0060） -/
+def isEn : IO Bool := do
+  return (← IO.getEnv "LEANINGS_LANG") == some "en"
+
+/-- 環境変数 `LEANINGS_LANG` に応じた文言 -/
+def trMsg (ja en : String) : IO String := do
+  return if ← isEn then en else ja
+
 /-- 1文の記録。位置は UTF-8 のバイト位置 -/
 structure SentenceEntry where
   id       : Name
@@ -208,9 +216,10 @@ syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
   let record (premises : Array Name) (thm : Name) : CommandElabM Unit := modifyEnv fun env => proofExt.addEntry env {
     id, premises, thm, text := sourceOf stx[3], derived := true
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  let en ← isEn
   unless env.contains id do
     record #[] .anonymous
-    throwErrorAt stx[1] "文 {id} がない"
+    throwErrorAt stx[1] "{if en then s!"Sentence {id} does not exist" else s!"文 {id} がない"}"
   -- 仮定にする文：このファイルと、import した文書（先祖のスコープ）の文（ADR 0063）
   let cands := (importedEntries sentenceExt env ++ sentenceExt.getState env).map (·.id)
     |>.filter fun c => c != id && env.contains c
@@ -237,7 +246,7 @@ syntax (name := sentenceProveCmd) "sentence " ident " := " term : command
         let v ← instantiateMVars v
         let used := (fvars.zip hyps).filter fun (f, _) => v.containsFVar f.fvarId!
         let premises := used.map (·.2.1)
-        if v.hasMVar then return (premises, some m!"証明が終わっていない")
+        if v.hasMVar then return (premises, some (if en then m!"Proof is incomplete" else m!"証明が終わっていない"))
         let val ← Meta.mkLambdaFVars (used.map (·.1)) v
         let ty := used.foldr (fun (_, (_, e)) acc => .forallE `h e acc .default) targetC
         addDecl (.thmDecl { name := proofName id premises, levelParams := [], type := ty, value := val })
@@ -256,7 +265,7 @@ syntax (name := sentenceCmd)
 
 @[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
   let id := stx[1]
-  let some text := stx[2].isStrLit? | throwErrorAt stx[2] "本文は文字列で書く"
+  let some text := stx[2].isStrLit? | throwErrorAt stx[2] "{← trMsg "本文は文字列で書く" "Sentence text must be a string literal"}"
   let isClaimed := stx[3].getOptional?.isSome
   -- `(" ⇐" (ppSpace ident)+)*` は、組ごとに [⇐, 名前の並び] の node が並ぶ
   let froms := stx[4].getArgs.map fun g => g[1].getArgs.map (·.getId)
@@ -311,11 +320,11 @@ initialize relationExt : SimplePersistentEnvExtension RelationEntry (Array Relat
 syntax (name := relationCmd) "sentence " "⟨" ident "⟩ " str ppSpace str ppSpace ident : command
 
 @[command_elab relationCmd] def elabRelation : CommandElab := fun stx => do
-  let some label := stx[4].isStrLit? | throwErrorAt stx[4] "呼び方は文字列で書く"
-  let some symbol := stx[5].isStrLit? | throwErrorAt stx[5] "記号は文字列で書く"
+  let some label := stx[4].isStrLit? | throwErrorAt stx[4] "{← trMsg "呼び方は文字列で書く" "Relation label must be a string literal"}"
+  let some symbol := stx[5].isStrLit? | throwErrorAt stx[5] "{← trMsg "記号は文字列で書く" "Relation symbol must be a string literal"}"
   let style := stx[6].getId.toString
   unless ["tree", "order", "aside"].contains style do
-    throwErrorAt stx[6] "描き方は tree・order・aside のどれか"
+    throwErrorAt stx[6] "{← trMsg "描き方は tree・order・aside のどれか" "Relation style must be one of: tree, order, aside"}"
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => relationExt.addEntry env
     { name := stx[2].getId, label, symbol, style, startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
