@@ -5,6 +5,7 @@ import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
+import type { StaleMap } from '../staleFormal.ts'
 import { provedEquiv } from '../layout.ts'
 import { displayText, isUnusedPremise } from '../model.ts'
 import { foundation } from '../foundation.ts'
@@ -517,6 +518,71 @@ export const Highlight = Extension.create({
               if (n.type.name !== 'listItem') return true
               const cls = marks[n.attrs.id as string]
               if (cls) decos.push(Decoration.node(pos + 1, pos + 1 + n.firstChild!.nodeSize, { class: cls }))
+              return true
+            })
+            return DecorationSet.create(state.doc, decos)
+          },
+        },
+      }),
+    ]
+  },
+})
+
+/**
+ * 形式化後に本文や限定（∖）が変わった文の印（ADR 0111）。行末に控えめなバッジを出し、押すと右の欄を開く。
+ * ✓ の色分け（ADR 0020）は変えず、`p::after`（典型的に等）とも衝突しないようウィジェットで描く
+ */
+export const staleFormalKey = new PluginKey<StaleMap>('staleFormal')
+export const staleFormalActions: { open: (id: string) => void } = { open: () => {} }
+
+export const StaleFormal = Extension.create({
+  name: 'staleFormal',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<StaleMap>({
+        key: staleFormalKey,
+        state: {
+          init: () => ({}),
+          apply: (tr, v) => tr.getMeta(staleFormalKey) ?? v,
+        },
+        props: {
+          decorations(state) {
+            const map = staleFormalKey.getState(state)
+            if (!map || !Object.keys(map).length) return DecorationSet.empty
+            const o = store.outline
+            const label = (x: string) => get(o, x)?.text ?? x
+            const decos: Decoration[] = []
+            state.doc.descendants((n, pos) => {
+              if (n.type.name !== 'listItem') return true
+              const id = n.attrs.id as string
+              const info = map[id]
+              if (!info) return true
+              const prev = displayText(info.prevText, label)
+              const reason =
+                info.textChanged && info.qualifiersChanged
+                  ? T.panel.staleBoth(prev)
+                  : info.textChanged
+                    ? T.panel.staleText(prev)
+                    : T.panel.staleQualifiers
+              const end = pos + 1 + n.firstChild!.nodeSize
+              decos.push(
+                Decoration.widget(
+                  end - 1,
+                  () => {
+                    const b = document.createElement('span')
+                    b.className = 'stale-mark'
+                    b.textContent = T.editor.staleMark
+                    b.title = T.editor.staleMarkTitle(reason)
+                    b.contentEditable = 'false'
+                    b.onmousedown = (e) => {
+                      e.preventDefault()
+                      staleFormalActions.open(id)
+                    }
+                    return b
+                  },
+                  { side: 1, ignoreSelection: true, key: `stale|${id}|${info.textChanged ? 1 : 0}|${info.qualifiersChanged ? 1 : 0}|${prev}` },
+                ),
+              )
               return true
             })
             return DecorationSet.create(state.doc, decos)

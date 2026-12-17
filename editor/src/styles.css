@@ -361,6 +361,13 @@ header .job.busy { color: var(--follows); border-color: var(--follows); }
 .editor .run-label.busy { color: var(--follows); }
 .editor .run-label.done { color: var(--proof); border: 1px solid var(--proof); cursor: pointer; }
 .editor li.running.locked > p { cursor: default; }
+/* 形式化後に本文・限定が変わった文の印（ADR 0111） */
+.editor .stale-mark { margin-left: 8px; padding: 0 5px; font-size: 0.72em; font-weight: normal; color: var(--unsupported); border: 1px dashed currentColor; border-radius: 3px; vertical-align: 0.12em; cursor: pointer; white-space: nowrap; user-select: none; }
+.editor .stale-mark:hover { background: color-mix(in srgb, var(--unsupported) 12%, transparent); }
+aside .stale-box { margin-top: 6px; padding: 6px 8px; border: 1px dashed var(--unsupported); border-radius: 5px; font-size: 12px; color: var(--fg); background: color-mix(in srgb, var(--unsupported) 7%, transparent); }
+aside .stale-actions { display: flex; gap: 6px; margin-top: 6px; }
+aside .stale-actions button { padding: 2px 8px; font-size: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); cursor: pointer; }
+aside .stale-actions button:hover { border-color: var(--unsupported); }
 /* この文を土台にしているもの（ADR 0048）：右の欄にカーソルを乗せている間だけ、本文の行に印 */
 .editor p.hl-origin { outline: 1px solid var(--refutes); border-radius: 3px; }
 .editor p.hl-fallen { background: color-mix(in srgb, var(--refutes) 16%, transparent); border-radius: 3px; }

@@ -22,6 +22,7 @@ import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, real
 import { jobHoldsRange, jobLocksRange, rootsOf, runAiCommand, startableJobs, type LeanMsg } from './runCommand.ts'
 import { notifyAway } from './notify.ts'
 import { definitionsOf, derivedOf, errorsOf, provedGroups, refsOf, usedOf } from './leanResult.ts'
+import { markChecked, parseBaselines, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from './staleFormal.ts'
 import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from './ai.ts'
 import { baseName, recall, relativeTo, remember } from './util.ts'
 import {
@@ -35,6 +36,8 @@ import {
   pullTexts,
   runningActions,
   runningKey,
+  staleFormalActions,
+  staleFormalKey,
   imageExt,
   viewActions,
   viewsKey,
@@ -69,6 +72,8 @@ interface Job {
   id: number
   /** コマンドの題（上の印に出す） */
   name: string
+  /** コマンドの ID（誤訳を直す完了時の自動確認済みに使う。ADR 0111） */
+  cmdId: string
   /** コマンドの出力の種類（edits の実行中だけ範囲をロックする。未適用の結果があれば範囲の重なる次を待たせる） */
   output: AiCommand['output']
   /** 対象の最初の文の本文の頭（上の印に出す） */
@@ -179,6 +184,10 @@ export default function App() {
   const [wsCommands, setWsCommands] = useState<AiCommand[]>([])
   /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
+  /** 形式化後に本文・限定が変わった文の検知（ADR 0111）。基準はワークスペースごとに localStorage へ保存 */
+  const baselinesRef = useRef<FormalBaselines>({})
+  const staleRef = useRef<StaleMap>({})
+  const [staleMap, setStaleMap] = useState<StaleMap>({})
   const lastDoc = useRef<DocJson | null>(null)
   const searchOpen = useRef(false)
 
@@ -240,9 +249,51 @@ export default function App() {
     }
     store.onRefuse = setStatus
     runningActions.open = setOpenJob
+    staleFormalActions.open = (id) => {
+      store.jump({ id, end: true })
+      setPanelOpen(() => true)
+      editor?.commands.focus()
+    }
     if (!editor) return
     whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(runningKey, st)))
   }, [editor, jobs])
+
+  /** 形式化ズレの印を画面とエディタへ反映する（変化がなければ再描画しない） */
+  const pushStale = useCallback(
+    (next: StaleMap) => {
+      const same = JSON.stringify(staleRef.current) === JSON.stringify(next)
+      staleRef.current = next
+      if (!same) setStaleMap(next)
+      if (!editor) return
+      if (!same) whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(staleFormalKey, next)))
+    },
+    [editor],
+  )
+  const refreshStale = useCallback(
+    (o: Outline, dir = workspaceRef.current) => {
+      if (!dir) return
+      const synced = syncBaselines(o, baselinesRef.current)
+      baselinesRef.current = synced
+      remember(`staleFormal:${dir}`, JSON.stringify(synced))
+      pushStale(staleFormals(o, synced))
+    },
+    [pushStale],
+  )
+  const confirmFormal = useCallback(
+    (ids: readonly string[]) => {
+      const dir = workspaceRef.current
+      if (!dir || !ids.length) return
+      const next = markChecked(store.outline, baselinesRef.current, ids)
+      baselinesRef.current = next
+      remember(`staleFormal:${dir}`, JSON.stringify(next))
+      pushStale(staleFormals(store.outline, next))
+    },
+    [pushStale],
+  )
+  useEffect(() => {
+    if (!editor) return
+    whenNotComposing(editor, () => editor.view.dispatch(editor.state.tr.setMeta(staleFormalKey, staleRef.current)))
+  }, [editor])
 
 
   /** ファイルごとの Lean の結果をまとめて画面に反映する */
@@ -351,10 +402,11 @@ export default function App() {
     store.locator = () => hintHere(editor)
     return store.subscribe(() => {
       setTick((t) => t + 1)
+      refreshStale(store.outline)
       clearTimeout(timer.current)
       timer.current = window.setTimeout(() => sync(), DEBOUNCE_MS)
     })
-  }, [editor, sync])
+  }, [editor, sync, refreshStale])
 
   useEffect(() => {
     lean.current.onDiagnostics = (p, d) => {
@@ -537,6 +589,8 @@ export default function App() {
       setProblems([])
       setExtraErrors({})
       setCycles([])
+      baselinesRef.current = {}
+      pushStale({})
       setNeedLean(false)
       setLoading(true)
       setStatus(T.app.loadingWorkspace)
@@ -560,6 +614,8 @@ export default function App() {
         if (!list.length) {
           const first: string = await invoke('new_doc_path', { dir })
           store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
+          baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
+          refreshStale(store.outline, dir)
           return setStatus(T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
@@ -582,6 +638,8 @@ export default function App() {
         if (workspaceRef.current !== dir) return
         const merged = mergeDocs(loaded.map((l) => l.doc))
         store.load(outlineFromFiles(loaded), derivedOf(merged), refsOf(merged), definitionsOf(merged))
+        baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
+        refreshStale(store.outline, dir)
         applyAll()
         setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
@@ -972,7 +1030,7 @@ export default function App() {
     const title = T.app.jobTitle(cmd.title, targetLabels[target], ids.length, aiLabel(use))
     // 範囲の重なるコマンドが実行中・待機中・未適用の結果待ちなら、待ち行列に入れる（ADR 0043）。適用・破棄後に順に動き出す
     const clash = jobsRef.current.find((j) => jobHoldsRange(j) && rangesOverlap(j.range, range))
-    const job: Job = { id, name: cmd.title, output: cmd.output, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
+    const job: Job = { id, name: cmd.title, cmdId: cmd.id, output: cmd.output, where: head, path: p, range, snapshot: store.outline, result: { title, text: '', busy: false }, waiting: { cmd, target, use, cursor }, at: placements(editor) }
     jobsRef.current = [...jobsRef.current, job]
     setJobs((js) => [...js, job])
     setStatus(clash ? T.app.queued(clash.name) : '')
@@ -1037,7 +1095,10 @@ export default function App() {
     if (openJobRef.current !== id) setStatus(T.app.jobDone(cmd.title))
     // アプリを見ていなければ OS の通知で知らせる（ADR 0044）
     const n = done.result.edits?.length
-    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, n, done.result.text.startsWith(T.common.errorPrefix)))
+    const isErr = done.result.text.startsWith(T.common.errorPrefix)
+    // 「誤訳を直す」で問題なし（案 0 件・エラーなし）なら確認済みにする（ADR 0111）
+    if (cmd.id === 'builtin:fix-formal' && !isErr && !n) confirmFormal(ids)
+    void notifyAway(T.app.notifyTitle(cmd.title), T.app.notifyBody(job.where, n, isErr))
   }
   const startJobRef = useRef(startJob)
   startJobRef.current = startJob
@@ -1072,6 +1133,7 @@ export default function App() {
     const chosen = rows.filter((e) => e.accept && e.status !== 'unknown').map((e) => e.edit)
     // 選ばなかった新しい文を指す関係を外し（ADR 0040）、新しい文の仮の ID（new_1 など）を本当の ID に替えて入れる（ADR 0031）
     const done = chosen.length > 0 && store.commit(applyEdits(o, realizeIds(o, pruneEdits(o, chosen))), { hint: hintHere(editor) })
+    if (done && job.cmdId === 'builtin:fix-formal') confirmFormal(job.range ?? [])
     updateJob(job.id, (r) => ({ ...r, edits: rows, applied: done || r.applied }))
     if (stale.size) setStatus(T.app.staleSkipped(stale.size))
   }
@@ -1478,6 +1540,12 @@ export default function App() {
                   outline={o}
                   doc={lastDoc.current}
                   extraErrors={extraErrors}
+                  stale={staleMap[sel.id]}
+                  onFixFormal={() => {
+                    const fix = aiCommands.find((c) => c.id === 'builtin:fix-formal')
+                    if (fix) runCommand(fix, 'sentence')
+                  }}
+                  onKeepFormal={() => confirmFormal([sel.id])}
                   backToEditor={backToEditor}
                 />
               ) : (

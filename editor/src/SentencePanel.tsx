@@ -1,7 +1,8 @@
 // 右の欄の「選択中の文」：主張、形式化、証明、親との関係、出てくる場所、前提の組とその証明、乗っているもの、土台にしているもの。
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { allRelations, coversGroup, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { allRelations, coversGroup, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, sameGroup, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import type { StaleInfo } from './staleFormal.ts'
 import { addRel, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { definedUsers, dependents, foundation } from './foundation.ts'
@@ -21,10 +22,16 @@ export function SentencePanel(props: {
   doc: DocJson | null
   /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
   extraErrors: Record<string, string>
+  /** 形式化後に本文や限定が変わった情報（ADR 0111） */
+  stale?: StaleInfo
+  /** 「誤訳を直す」をこの文に実行する */
+  onFixFormal?: () => void
+  /** 「合っている」として形式化のズレ印を消す */
+  onKeepFormal?: () => void
   /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
   backToEditor: (el?: EventTarget | null) => void
 }) {
-  const { editor, cur, sel, outline: o, doc, extraErrors, backToEditor } = props
+  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, backToEditor } = props
   const label = (id: string) => labelOf(o, id) || id
   const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
   const established = doc ? establishedOf(doc) : new Set<string>()
@@ -104,6 +111,39 @@ export function SentencePanel(props: {
             onChange={(e) => change((s) => void (s.formal = e.target.value || null))}
           />
           {extraErrors[`formal:${sel.id}`] && <div className="error">{extraErrors[`formal:${sel.id}`]}</div>}
+          {stale && (
+            <div className="stale-box">
+              <div>
+                {stale.textChanged && stale.qualifiersChanged
+                  ? T.panel.staleBoth(displayText(stale.prevText, label))
+                  : stale.textChanged
+                    ? T.panel.staleText(displayText(stale.prevText, label))
+                    : T.panel.staleQualifiers}
+              </div>
+              <div className="stale-actions">
+                {onFixFormal && (
+                  <button
+                    onClick={(e) => {
+                      onFixFormal()
+                      backToEditor(e.target)
+                    }}
+                  >
+                    {T.panel.staleFix}
+                  </button>
+                )}
+                {onKeepFormal && (
+                  <button
+                    onClick={(e) => {
+                      onKeepFormal()
+                      backToEditor(e.target)
+                    }}
+                  >
+                    {T.panel.staleKeep}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
         <div className="formal">
           <div className="sub" title={T.panel.proofTitle}>{T.panel.proof}</div>
