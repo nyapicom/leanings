@@ -395,6 +395,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li::marker { color: color-mix(in srgb, var(--muted) 75%, transparent); }
 
 /* ズーム時の見出し */
+.zoomed .ProseMirror > ul > li { --row-mid: 1.1475em; }
 .zoomed .ProseMirror > ul > li > p {
   font-size: 1.35em;
   font-weight: 600;
@@ -406,7 +407,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
 
 /* 関係の記号（data-rel）。WKWebView（Safari）は ::marker の content を無視するので ::before で描く */
-.editor li { position: relative; }
+.editor li { position: relative; --row-mid: 0.85em; }
 .editor li[data-claimed="true"], .editor li.established, .editor li[data-rel="premise"], .editor li[data-rel="+"], .editor li[data-rel="∋"], .editor li[data-rel="-"], .editor li[data-rel="∖"], .editor li[data-rel="⇔"], .editor li[data-rel="def"] { list-style: none; }
 .editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before, .editor li[data-rel="def"]::before {
   /* 縦位置は記号のインクの中心を行の中心に合わせる（--mark-dy は editor/marks.ts が測る。ADR 0086） */
@@ -508,10 +509,25 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
 /* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
 .editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
-/* 前提から Lean で導いた（定理でも主張でもない）文は緑の →（ADR 0085） */
-.editor li.follows-proved[data-rel="root"], .editor li.follows-proved[data-rel="•"] { list-style: none; }
-.editor li.follows-proved[data-rel="root"]::before, .editor li.follows-proved[data-rel="•"]::before {
-  content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--proof);
+/* 前提から Lean で導いた（定理でも主張でもない）文は緑の矢印（ADR 0085）。前提の欄がある行は下の L 字 SVG で描く */
+.editor li.follows-proved:is([data-rel="root"], [data-rel="•"]) { list-style: none; }
+.editor li.follows-proved:not(.has-basis):is([data-rel="root"], [data-rel="•"])::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: calc(var(--row-mid) - 7px);
+  width: 14px;
+  height: 14px;
+  background-color: var(--proof);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M1.5 7H11M8 3.5L11.5 7L8 10.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left center;
+  -webkit-mask-size: 14px 14px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M1.5 7H11M8 3.5L11.5 7L8 10.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left center;
+  mask-size: 14px 14px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
 }
 /* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
 .editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
@@ -598,8 +614,9 @@ main { flex: 1; display: flex; min-height: 0; }
   color: var(--muted);
   user-select: none;
 }
+/* 記号（⊢・+ など）を持つ結論には、前提の欄の左線をそのまま下ろす */
 .editor li.has-basis:not([data-rel="def"]):not([data-rel-style="order"])::after {
-  content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + 0.75em); width: 0;
+  content: ""; position: absolute; left: -16px; top: -3px; height: calc(3px + var(--row-mid) - 0.1em); width: 0;
   border-left: 2px solid var(--follows); pointer-events: none;
 }
 .editor .basis.proved {
@@ -609,9 +626,29 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li.has-basis.basis-proved:not([data-rel="def"]):not([data-rel-style="order"])::after {
   border-left-color: var(--proof);
 }
-.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved) { list-style: none; }
-.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved)::before {
-  content: "→"; position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
+/* 記号のない結論（主張でも定理でもない根・その他）は、前提の欄の左線（2px）から1本の L 字矢印 SVG でつなぐ */
+.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established) { list-style: none; }
+.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::after { content: none; }
+.editor li.has-basis:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: -3px;
+  width: 14px;
+  height: calc(3px + var(--row-mid) + 6px);
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left bottom;
+  -webkit-mask-size: 14px 64px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left bottom;
+  mask-size: 14px 64px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+.editor li.has-basis:is(.basis-proved, .follows-proved):is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established)::before {
+  background-color: var(--proof);
 }
 .editor .basis-head { font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
 .editor .basis-or { font-size: 0.78em; color: var(--muted); margin: 3px 0; }
