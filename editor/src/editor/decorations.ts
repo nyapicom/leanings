@@ -14,6 +14,15 @@ import { get, update } from '../ops.ts'
 import { hintHere, pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
+/** 行末に添える説明バッジ（p::after は ProseMirror が末尾に挿す trailingBreak の後ろへ回り改行するためウィジェットで描く） */
+function rowBadge(cls: string, text: string): HTMLElement {
+  const b = document.createElement('span')
+  b.className = 'row-badge ' + cls
+  b.textContent = text
+  b.contentEditable = 'false'
+  return b
+}
+
 /** 行末の印を作る（押すと切り替える）。エディタの外から押しても、続けてキーで操作できるようにする */
 function mark(editor: Editor, cls: string, text: string, title: string, onPress: () => void): HTMLElement {
   const b = document.createElement('span')
@@ -67,6 +76,7 @@ export const FoldMarks = Extension.create({
               const here = { key, id, end: true }
               const add = (k: string, f: () => HTMLElement) =>
                 decos.push(Decoration.widget(end, f, { side: 1, ignoreSelection: true, key: `${key}|${k}` }))
+              if (a.typical) add('typical', () => rowBadge('typical', T.editor.typical))
               if (a.collapsed || a.opened)
                 add(a.opened ? 'opened' : 'collapsed', () =>
                   mark(editor, a.opened ? 'opened' : '', a.opened ? ' ▴' : ' ⋯', a.opened ? T.editor.fold : T.editor.openHere, () =>
@@ -167,6 +177,8 @@ export const Proved = Extension.create({
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
               const cls: string[] = []
+              const key = (n.attrs.key as string) || (n.attrs.id as string) || String(pos)
+              const end = pos + 2 + n.firstChild!.content.size
               const gkey: string | null = n.attrs.gkey
               if (gkey && done.has(gkey)) {
                 cls.push('proved')
@@ -177,7 +189,16 @@ export const Proved = Extension.create({
               if (gkey && n.attrs.rel === 'premise') {
                 const premises = gkey.slice(gkey.indexOf('|') + 1).split(' ').filter(Boolean)
                 const u = st?.used[`${n.attrs.parent}|`] ?? st?.used[gkey]
-                if (isUnusedPremise(u, premises, n.attrs.id)) cls.push('unused-premise')
+                if (isUnusedPremise(u, premises, n.attrs.id)) {
+                  cls.push('unused-premise')
+                  decos.push(
+                    Decoration.widget(end, () => rowBadge('unused-premise', T.editor.unusedPremise), {
+                      side: 1,
+                      ignoreSelection: true,
+                      key: `${key}|unused-premise`,
+                    }),
+                  )
+                }
               }
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
               // 前提から導いた（ADR 0085・0108）：定理でも主張でもなく、前提の欄の前提からこの文まで途中がすべて証明済みの文。
@@ -186,7 +207,16 @@ export const Proved = Extension.create({
                 cls.push('follows-proved')
               if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
               // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
-              if (n.attrs.rel === '-' && n.attrs.parent && est.has(n.attrs.parent)) cls.push('refutes-theorem')
+              if (n.attrs.rel === '-' && n.attrs.parent && est.has(n.attrs.parent)) {
+                cls.push('refutes-theorem')
+                decos.push(
+                  Decoration.widget(end, () => rowBadge('refutes-theorem', T.editor.refutesTheorem), {
+                    side: 1,
+                    ignoreSelection: true,
+                    key: `${key}|refutes-theorem`,
+                  }),
+                )
+              }
               if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
               return true
             })
@@ -577,7 +607,7 @@ export const Highlight = Extension.create({
 
 /**
  * 形式化後に本文や限定（∖）が変わった文の印（ADR 0111）。行末に控えめなバッジを出し、押すと右の欄を開く。
- * ✓ の色分け（ADR 0020）は変えず、`p::after`（典型的に等）とも衝突しないようウィジェットで描く
+ * ✓ の色分け（ADR 0020）は変えず、ウィジェットで描く
  */
 export const staleFormalKey = new PluginKey<StaleMap>('staleFormal')
 export const staleFormalActions: { open: (id: string) => void } = { open: () => {} }

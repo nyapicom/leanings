@@ -15,7 +15,7 @@ import { imageFiles, rowIdAt, viewActions } from './views.ts'
 
 /**
  * 段落の中で、カーソルより下の視覚行に編集可能な中身（本文・リンク）があるか。
- * 行末の `p::after`（「典型的に」等）やウィジェット（畳む印・古い印等）は含めない。
+ * 行末のウィジェット（「典型的に」等のバッジ・畳む印・古い印等）は含めない。
  * WKWebView はこれらが次の行に折り返されたり末尾に並んだりすると、↓ で次の項目へ抜けられず止まる。
  */
 function hasEditableLineBelow(view: EditorView, pos: number, pDOM: HTMLElement): boolean {
@@ -229,7 +229,7 @@ export const SentenceKeys = Extension.create({
             if (id) viewActions.addImages(id, imgs)
             return true
           },
-          // 段落の編集可能な最終行からの ↓ を自前で次の項目へ移す（WKWebView が行末の `p::after` やウィジェットで止まるのを防ぐ）
+          // 段落の編集可能な最終行からの ↓ を自前で次の項目へ移す（WKWebView が行末のウィジェットで止まるのを防ぐ）
           handleKeyDown: (view, event) => {
             if (event.key !== 'ArrowDown' || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || isIme(event) || view.composing) {
               return false

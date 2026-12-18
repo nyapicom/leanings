@@ -486,37 +486,33 @@ main { flex: 1; display: flex; min-height: 0; }
 /* − 反証（ADR 0046）：親に反する。支えとも派生とも違うので赤系 */
 .editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
 
-/* 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない。本文を薄くし、行末に印 */
-.editor li.unused-premise > p { color: var(--muted); }
-.editor li.unused-premise > p::after {
-  content: var(--label-unused-premise);
+/* 行末の説明バッジ（余計な前提・定理への反証・典型的に）。
+   ProseMirror がウィジェットやリンクの末尾に挿す <br class="ProseMirror-trailingBreak"> の後ろへ回って改行しないよう、p::after でなくウィジェットで描く */
+.editor .row-badge {
   margin-left: 7px;
   padding: 1px 5px;
   font-size: 0.72em;
   font-weight: 500;
+  border-radius: var(--radius-sm);
+  vertical-align: 0.12em;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない。本文を薄くし、行末に印 */
+.editor li.unused-premise > p { color: var(--muted); }
+.editor .row-badge.unused-premise {
   color: var(--muted);
   background: color-mix(in srgb, var(--muted) 8%, transparent);
   border: 1px dashed color-mix(in srgb, var(--muted) 55%, transparent);
-  border-radius: var(--radius-sm);
-  vertical-align: 0.12em;
-  white-space: nowrap;
-  user-select: none;
 }
 
 /* 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾 */
-.editor li.refutes-theorem > p::after {
-  content: var(--label-refutes-theorem);
-  margin-left: 7px;
-  padding: 1px 5px;
-  font-size: 0.72em;
-  font-weight: 500;
+.editor .row-badge.refutes-theorem {
   color: var(--refutes);
   background: color-mix(in srgb, var(--refutes) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--refutes) 40%, transparent);
-  border-radius: var(--radius-sm);
-  vertical-align: 0.12em;
-  white-space: nowrap;
-  user-select: none;
 }
 
 /* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */
@@ -542,19 +538,10 @@ main { flex: 1; display: flex; min-height: 0; }
 
 /* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
 .editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
-.editor li[data-typical="true"] > p::after {
-  content: var(--label-typical);
-  margin-left: 7px;
-  padding: 1px 5px;
-  font-size: 0.72em;
-  font-weight: 500;
+.editor .row-badge.typical {
   color: var(--qualifies);
   background: color-mix(in srgb, var(--qualifies) 9%, transparent);
   border: 1px solid color-mix(in srgb, var(--qualifies) 35%, transparent);
-  border-radius: var(--radius-sm);
-  vertical-align: 0.12em;
-  white-space: nowrap;
-  user-select: none;
 }
 
 /* • その他：主張していれば ⊢、していなければ普通の点 */

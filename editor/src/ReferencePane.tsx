@@ -141,6 +141,7 @@ export function ReferencePane({
       >
         <p className="ref-row">
           <span className="ref-row-text">{renderText(s)}</span>
+          {isTypical(s) && <span className="row-badge typical">{T.editor.typical}</span>}
           {(collapsedRepeat || occ.opened) && (
             <span
               className={`fold-mark${occ.opened ? ' opened' : ''}`}

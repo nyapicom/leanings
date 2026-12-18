@@ -1,15 +1,11 @@
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import App from './App'
-import { lang, T } from './i18n/index.ts'
+import { lang } from './i18n/index.ts'
 import './styles.css'
 
-// 表示の言語（ADR 0060）。CSS の ::after で出す印の文言も渡す
-const root = document.documentElement
-root.lang = lang
-root.style.setProperty('--label-unused-premise', JSON.stringify(T.editor.unusedPremise))
-root.style.setProperty('--label-refutes-theorem', JSON.stringify(T.editor.refutesTheorem))
-root.style.setProperty('--label-typical', JSON.stringify(T.editor.typical))
+// 表示の言語（ADR 0060）
+document.documentElement.lang = lang
 // Rust 側のエラーの文言とメニューも合わせる（Tauri の外では何もしない）
 try {
   invoke('set_lang', { lang }).catch(() => {})
