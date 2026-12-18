@@ -90,3 +90,23 @@ test('証明済みの組：使った前提が書いた組より少ないなら�
   assert.deepEqual(usedForGroup(used, 'c', ['a']), [])
   assert.deepEqual(usedForGroup(used, 'd', ['a', 'b']), ['a'])
 })
+
+test('関係証明（rel_proof）の診断を rel:<id>|<relKind>|<child> に集約する（ADR 0131）', async () => {
+  const { extraDiagnosticsOf } = await import('./leanResult.ts')
+  const doc: DocJson = {
+    sentences: [sentence('p', 5), sentence('c', 6)],
+    arrows: [],
+    problems: [],
+    extra: [
+      { id: 'p', kind: 'rel_proof', relKind: '-', child: 'c', range: { start: { line: 10, character: 0 }, end: { line: 12, character: 8 } } },
+    ],
+  }
+  const diags = [
+    { severity: 1, message: 'unsolved goals', range: { start: { line: 11, character: 2 }, end: { line: 11, character: 6 } } },
+  ]
+  const errs = errorsOf(doc, diags)
+  assert.equal(errs.extra['rel:p|-|c'], 'unsolved goals')
+  const all = extraDiagnosticsOf(doc, diags)
+  assert.equal(all['rel:p|-|c']?.length, 1)
+  assert.equal(all['rel:p|-|c']?.[0].message, 'unsolved goals')
+})

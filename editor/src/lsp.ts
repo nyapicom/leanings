@@ -25,6 +25,15 @@ export interface LspCompletionItem {
   sortText?: string
 }
 
+export interface EvalMessage {
+  severity: 'info' | 'warning' | 'error'
+  text: string
+}
+
+export interface EvalResult {
+  messages: EvalMessage[]
+}
+
 export interface LspLocation {
   uri: string
   path: string | null
@@ -315,6 +324,36 @@ export class LeanClient {
         throw e
       }
       } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
+  /** 正本を変更せず、現在のファイルの環境上で #eval / #check / #print axioms 等を実行する（Leanings.evalSnippet。ADR 0131） */
+  async evalSnippet(path: string, code: string): Promise<EvalResult> {
+    const f = this.touch(path)
+    if (!f) throw T.lsp.notOpen(path)
+    f.busy++
+    try {
+      if (!f.sessionId) await this.connect(path, f)
+      const call = () =>
+        this.request('$/lean/rpc/call', {
+          textDocument: { uri: fileUri(path) },
+          position: { line: 0, character: 0 },
+          sessionId: f.sessionId,
+          method: 'Leanings.evalSnippet',
+          params: { code, lang },
+        })
+      try {
+        return await call()
+      } catch (e: any) {
+        if (e?.code === -32900) {
+          await this.connect(path, f)
+          return await call()
+        }
+        throw e
+      }
+    } finally {
       f.busy--
       this.evictIfNeeded(path)
     }

@@ -1,6 +1,6 @@
 // ワークスペースのファイルを1つの文書として持つ（ADR 0063）。どれも純粋な関数。
 // 文の置き場（どのファイルに書くか）は表示しない。関係とリンクはファイルをまたいでよい。
-import { outlineFromLean, outlineToLean, type DocJson, type FileInfo, type Outline, type Relation } from './model.ts'
+import { isRelationKind, nameOwnersOf, outlineFromLean, outlineToLean, relProofKey, termOwnerRefs, type DocJson, type FileInfo, type Outline, type Relation } from './model.ts'
 
 /** ファイルごとの文書を1つにまとめる。文はファイルの順、ファイルの中は文の順 */
 export function mergeOutlines(parts: { path: string; outline: Outline }[]): Outline {
@@ -114,21 +114,7 @@ export function moduleOf(path: string, root: string): string {
     .join('.')
 }
 
-/** 項の中で参照している文の ID */
-function termRefs(term: string, ids: Set<string>): string[] {
-  const found: string[] = []
-  for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*/g)) {
-    const before = m.index! > 0 ? term[m.index! - 1] : ''
-    if (before === '.' || /[A-Za-z0-9_']/.test(before)) continue
-    // `例外 X` は文を名前で指す（Lean の定数を使わないので import は要らない。ADR 0076）
-    if (/(?:例外|abnormal%)\s+$/.test(term.slice(0, m.index))) continue
-    const w = m[0]
-    if (ids.has(w) && !found.includes(w)) found.push(w)
-  }
-  return found
-}
-
-/** ファイルの import の要る理由：このファイルの文 `by` が、別のファイルの文 `uses` を Lean の項で参照する */
+/** ファイルの import の要る理由：このファイルの文 `by` が、別のファイルの文 `uses` を Lean の項・宣言で参照する */
 export interface ScopeNeed {
   from: string
   to: string
@@ -136,22 +122,30 @@ export interface ScopeNeed {
   uses: string
 }
 
-/** 形式化・証明が参照する、別のファイルの文 */
+/** 形式化・証明が参照する、別のファイルの文（文 ID および宣言ブロックが導入するトップレベル名。ADR 0130・0131） */
 export function scopeNeeds(o: Outline): ScopeNeed[] {
   const home = homesOf(o)
-  const ids = new Set(o.sentences.map((s) => s.id))
+  const owners = nameOwnersOf(o.sentences)
+  const firstPath = o.files?.[0]?.path
   const out: ScopeNeed[] = []
-  const add = (by: string, uses: string) => {
-    const from = home[by]
-    const to = home[uses]
+  const addFile = (from: string | undefined, to: string | undefined, by: string, uses: string) => {
     if (from && to && from !== to && !out.some((n) => n.from === from && n.to === to && n.uses === uses && n.by === by))
       out.push({ from, to, by, uses })
   }
+  const add = (by: string, uses: string) => addFile(home[by], home[uses], by, uses)
   for (const s of o.sentences) {
-    const terms = [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs)]
-    for (const t of terms) for (const r of termRefs(t, ids)) if (r !== s.id) add(s.id, r)
+    const terms = [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs), ...Object.values(s.relProofs ?? {})]
+    for (const t of terms) for (const r of termOwnerRefs(t, owners, true)) if (r !== s.id) add(s.id, r)
     // 組の証明は、前提の定数を定理の型に書く
     for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) add(s.id, p)
+    // 関係の証明は、子の定数を定理の型に書く。意味付きカスタム関係は宣言元の最初のファイルも要る（ADR 0131）
+    if (s.relProofs) {
+      for (const it of s.items) {
+        if (!s.relProofs[relProofKey(it.kind, it.id)]?.trim()) continue
+        if (it.id !== s.id) add(s.id, it.id)
+        if (isRelationKind(it.kind) && firstPath) addFile(home[s.id], firstPath, s.id, it.kind)
+      }
+    }
   }
   return out
 }
@@ -249,13 +243,17 @@ export function dependentsOf(imports: Map<string, string[]>, changed: Iterable<s
 
 // ---- 循環の直し方（ADR 0075）----
 
-/** 文が Lean の項で参照する文（形式化・証明・組の証明の前提） */
-function refsOf(o: Outline, id: string, ids: Set<string>): string[] {
+/** 文が Lean の項・宣言ブロックで参照する文（形式化・証明・組の証明の前提・関係証明の子） */
+function refsOf(o: Outline, id: string, owners: ReadonlyMap<string, string>): string[] {
   const s = o.sentences.find((x) => x.id === id)
   if (!s) return []
   const out = new Set<string>()
-  for (const t of [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs)]) for (const r of termRefs(t, ids)) out.add(r)
+  for (const t of [s.formal ?? '', s.proof ?? '', ...Object.values(s.proofs), ...Object.values(s.relProofs ?? {})])
+    for (const r of termOwnerRefs(t, owners, true)) out.add(r)
   for (const g of s.froms) if (s.proofs[g.join(' ')]?.trim()) for (const p of g) out.add(p)
+  if (s.relProofs) {
+    for (const it of s.items) if (s.relProofs[relProofKey(it.kind, it.id)]?.trim()) out.add(it.id)
+  }
   out.delete(id)
   return [...out]
 }
@@ -287,7 +285,7 @@ export function cycleFix(
   const before = new Set(scopeGraph(o).cycles.map(needKey))
   before.delete(needKey(need))
   const order = preserveOrder ? rootOrder(o, false) : null
-  const ids = new Set(o.sentences.map((s) => s.id))
+  const owners = nameOwnersOf(o.sentences)
   // need.uses と、それが need.to の中で参照する文（間接も）
   const closure: string[] = []
   const st = [need.uses]
@@ -295,7 +293,7 @@ export function cycleFix(
     const id = st.pop()!
     if (closure.includes(id)) continue
     closure.push(id)
-    for (const r of refsOf(o, id, ids)) if (home[r] === need.to) st.push(r)
+    for (const r of refsOf(o, id, owners)) if (home[r] === need.to) st.push(r)
   }
   const tries: { moved: string[]; to: string; created?: string }[] = [
     { moved: [need.uses], to: need.from },
@@ -618,7 +616,7 @@ export interface ScopeMove {
  */
 export function optimizeScopes(o: Outline): { outline: Outline; moved: ScopeMove[] } {
   if (!o.files || o.files.length < 2) return { outline: o, moved: [] }
-  const ids = new Set(o.sentences.map((s) => s.id))
+  const owners = nameOwnersOf(o.sentences)
   const order = rootOrder(o, false)
   const firstPath = o.files[0].path
   let cur = o
@@ -643,7 +641,7 @@ export function optimizeScopes(o: Outline): { outline: Outline; moved: ScopeMove
     const beforeCycles = new Set(scopeGraph(cur).cycles.map(needKey))
     const usersOf = new Map<string, Set<string>>()
     for (const s of cur.sentences) {
-      for (const r of refsOf(cur, s.id, ids)) {
+      for (const r of refsOf(cur, s.id, owners)) {
         const set = usersOf.get(r) ?? new Set<string>()
         set.add(s.id)
         usersOf.set(r, set)
@@ -678,7 +676,7 @@ export function optimizeScopes(o: Outline): { outline: Outline; moved: ScopeMove
     const beforeEdges = edgeCount(graph.imports)
     const usersOf = new Map<string, Set<string>>()
     for (const s of cur.sentences) {
-      for (const r of refsOf(cur, s.id, ids)) {
+      for (const r of refsOf(cur, s.id, owners)) {
         const set = usersOf.get(r) ?? new Set<string>()
         set.add(s.id)
         usersOf.set(r, set)
@@ -729,7 +727,7 @@ export function optimizeScopes(o: Outline): { outline: Outline; moved: ScopeMove
           const x = st.pop()!
           if (closure.includes(x)) continue
           closure.push(x)
-          for (const r of refsOf(cur, x, ids)) if (home[r] === from) st.push(r)
+          for (const r of refsOf(cur, x, owners)) if (home[r] === from) st.push(r)
         }
         const newPath = nextSplitPath(cur, from)
         if (

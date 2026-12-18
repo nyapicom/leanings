@@ -1646,6 +1646,146 @@ header .status.loading::before {
 .rel-grid button { width: 100%; padding-left: 8px; padding-right: 8px; }
 .rel-grid button.rel-remove { color: var(--muted); }
 .rel-grid button.rel-remove:hover:not(:disabled) { color: var(--error); }
+.rel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.rel-extra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+.rel-extra-add { margin-top: 8px; }
+.rel-laws {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.rel-law-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  cursor: pointer;
+  user-select: none;
+}
+.rel-meaning {
+  flex: 1 1 220px;
+  min-width: 180px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.refuted { color: var(--refutes); font-weight: 500; }
+.refuted.badge {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--refutes) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--refutes) 35%, transparent);
+  font-size: 12px;
+}
+.rel-proof-title {
+  text-align: left;
+  font-size: 12px;
+  color: var(--fg);
+  padding: 0;
+  max-width: 72%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.normal-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.normal-add-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.normal-add-form input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 2px 6px;
+}
+.normal-add-form button { padding: 2px 8px; font-size: 11.5px; }
+.eval-section summary {
+  cursor: pointer;
+  user-select: none;
+  list-style: disclosure-closed;
+}
+.eval-section[open] summary {
+  list-style: disclosure-open;
+  margin-bottom: 6px;
+}
+.eval-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.eval-input {
+  width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--fg);
+  resize: vertical;
+}
+.eval-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.eval-actions button { padding: 3px 10px; font-size: 12px; }
+.eval-output {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.eval-msg {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.eval-info {
+  background: color-mix(in srgb, var(--follows) 8%, var(--surface));
+  border-left: 3px solid var(--follows);
+}
+.eval-warning {
+  background: color-mix(in srgb, var(--derives) 10%, var(--surface));
+  border-left: 3px solid var(--derives);
+}
+.eval-error {
+  background: color-mix(in srgb, var(--error) 10%, var(--surface));
+  border-left: 3px solid var(--error);
+  color: var(--error);
+}
 .command-row {
   min-height: 42px;
   padding: 9px 12px;
@@ -1689,6 +1829,38 @@ header .status.loading::before {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+.formal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.lean-decl-select {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.lean-decl-select:hover { color: var(--fg); background: var(--surface-hover); }
+.formal-decls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+}
+.formal-decl-chip {
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--link) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--link) 25%, var(--line));
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
 }
 .lean-mode-btn {
   padding: 1px 7px;

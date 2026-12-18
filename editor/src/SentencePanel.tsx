@@ -2,9 +2,9 @@
 import { useMemo, useRef, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { allRelations, displayText, establishedOf, isTypical, normalityOf, proofKey, relationKind, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { allRelations, displayText, emptySentence, establishedOf, exceptionRefs, isRelationKind, isTypical, newId, normalityOf, proofKey, relationKind, relationOf, relProofKey, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
 import type { StaleInfo } from './staleFormal.ts'
-import { dropUnusedPremises, get, removeRel, update } from './ops.ts'
+import { addSentence, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
 import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
@@ -20,9 +20,9 @@ import {
   type LocalDiagnostic,
 } from './leanDisplay.ts'
 import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEditor.tsx'
-import type { LspCompletionItem } from './lsp.ts'
+import type { EvalResult, LspCompletionItem } from './lsp.ts'
 import type { ExtraDiagWithSource, LeanDefinitionResult, LeanPosRequest } from './hooks/useWorkspace.ts'
-import { recall, remember } from './util.ts'
+import { isIme, recall, remember } from './util.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | BuiltinKind, string> = T.panel.relLabels
@@ -56,6 +56,8 @@ export function SentencePanel(props: {
   queryLeanCompletion?: (req: LeanPosRequest) => Promise<LspCompletionItem[]>
   /** カーソル位置の定義先を問い合わせる（ADR 0129） */
   queryLeanDefinition?: (req: LeanPosRequest) => Promise<LeanDefinitionResult | null>
+  /** 正本を変更せず現在のファイル環境で #eval / #check / #print axioms を実行する（ADR 0131） */
+  runLeanEval?: (sentenceId: string, code: string) => Promise<EvalResult>
   /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
   backToEditor: (el?: EventTarget | null) => void
 }) {
@@ -76,12 +78,19 @@ export function SentencePanel(props: {
     queryLeanHover,
     queryLeanCompletion,
     queryLeanDefinition,
+    runLeanEval,
     backToEditor,
   } = props
   /** 「証明を追加」で開いた空の証明枠（前提なし証明がまだない文用） */
   const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
   /** 前提なし証明が既にある文で「証明を追加」を押したときの下書き枠（ADR 0123） */
   const [draft, setDraft] = useState<{ id: string; text: string } | null>(null)
+  /** 典型性の仮定を追加するミニ入力欄（ADR 0076・0131） */
+  const [normalPrompt, setNormalPrompt] = useState<{ groupIdx: number; targetId: string; subj: string } | null>(null)
+  /** ライブ試行（#eval / #check / #print axioms。ADR 0131） */
+  const [evalCode, setEvalCode] = useState('')
+  const [evalBusy, setEvalBusy] = useState(false)
+  const [evalResult, setEvalResult] = useState<EvalResult | null>(null)
   /** 空の証明枠が h_ID 参照で組へ昇格した直後にフォーカスを引き継ぐ先 */
   const promotedFocusRef = useRef<{ sentenceId: string; groupIdx: number; offset: number } | null>(null)
   /** Lean の式・証明・エラーで s_ID / h_ID を本文チップに置換するか（ADR 0122） */
@@ -122,18 +131,18 @@ export function SentencePanel(props: {
     }
     return out
   }
-  const lspPropsFor = (kind: 'formal' | 'proof', premises?: string[]) => ({
+  const lspPropsFor = (kind: 'formal' | 'proof' | 'rel_proof', premises?: string[], relKind?: string, child?: string) => ({
     queryInfo: queryLeanInfo
-      ? (localLine: number, localChar: number) => queryLeanInfo({ id: sel.id, kind, premises, localLine, localChar })
+      ? (localLine: number, localChar: number) => queryLeanInfo({ id: sel.id, kind, premises, relKind, child, localLine, localChar })
       : undefined,
     queryHover: queryLeanHover
-      ? (localLine: number, localChar: number) => queryLeanHover({ id: sel.id, kind, premises, localLine, localChar })
+      ? (localLine: number, localChar: number) => queryLeanHover({ id: sel.id, kind, premises, relKind, child, localLine, localChar })
       : undefined,
     queryCompletion: queryLeanCompletion
-      ? (localLine: number, localChar: number) => queryLeanCompletion({ id: sel.id, kind, premises, localLine, localChar })
+      ? (localLine: number, localChar: number) => queryLeanCompletion({ id: sel.id, kind, premises, relKind, child, localLine, localChar })
       : undefined,
     queryDefinition: queryLeanDefinition
-      ? (localLine: number, localChar: number) => queryLeanDefinition({ id: sel.id, kind, premises, localLine, localChar })
+      ? (localLine: number, localChar: number) => queryLeanDefinition({ id: sel.id, kind, premises, relKind, child, localLine, localChar })
       : undefined,
   })
   const label = (id: string) => labelOf(o, id) || id
@@ -192,6 +201,78 @@ export function SentencePanel(props: {
   const relValue = cur.rel.kind === 'root' || cur.rel.kind === '⇔' || cur.rel.kind === 'def' ? null : cur.rel.kind
   const equiv = (store.layout.equiv.get(sel.id) ?? []).filter((x) => x !== sel.id)
 
+  /** 反証（`-`）と意味述語付きカスタム関係（`⟨rel⟩`）の子（重複なし。ADR 0131） */
+  const provableRelItems = useMemo(() => {
+    const out: { kind: ItemKind; id: string; rel?: ReturnType<typeof relationOf> }[] = []
+    const seen = new Set<string>()
+    for (const it of sel.items) {
+      const k = relProofKey(it.kind, it.id)
+      if (seen.has(k)) continue
+      if (it.kind === '-') {
+        seen.add(k)
+        out.push({ kind: it.kind, id: it.id })
+      } else if (isRelationKind(it.kind)) {
+        const rel = relationOf(o, it.kind)
+        if (rel?.meaning?.trim()) {
+          seen.add(k)
+          out.push({ kind: it.kind, id: it.id, rel })
+        }
+      }
+    }
+    return out
+  }, [o, sel.items])
+
+  const relProofsOfSel = doc?.sentences.find((s) => s.id === sel.id)?.relProofs ?? []
+  const isRefuted = provableRelItems.some(
+    (it) =>
+      it.kind === '-' &&
+      established.has(it.id) &&
+      !extraErrors[`rel:${sel.id}|-|${it.id}`] &&
+      relProofsOfSel.some((rp) => rp.kind === '-' && rp.child === it.id && rp.done),
+  )
+
+  /** 選択中の文に属する証明済み定理名（`#print axioms` クイック実行用） */
+  const provedTheoremNames = useMemo(() => {
+    const names: string[] = []
+    for (const p of proofsOf(sel.id)) {
+      if (p.done) names.push(`${sel.id}.«⇐ ${p.premises.join(' ')}»`)
+    }
+    for (const rp of relProofsOfSel) {
+      if (rp.done) names.push(`${sel.id}.«${rp.kind} ${rp.child}»`)
+    }
+    return names
+  }, [doc, sel.id, relProofsOfSel])
+
+  const executeEval = async (code: string) => {
+    if (!runLeanEval || !code.trim()) return
+    setEvalBusy(true)
+    try {
+      const res = await runLeanEval(sel.id, code)
+      setEvalResult(res)
+    } finally {
+      setEvalBusy(false)
+    }
+  }
+
+  /** 典型的な文 targetId について「subj は targetId の例外でない」文を作り、組 groupIdx に追加する（ADR 0076・0131） */
+  const addNormalityAssumption = (groupIdx: number, targetId: string, subjRaw: string) => {
+    const subj = subjRaw.trim()
+    if (!subj) return
+    const nid = newId()
+    const created: Sentence = {
+      ...emptySentence(nid, T.panel.addNormalText(subj, targetId)),
+      formal: `¬ 例外 ${targetId} ${subj}`,
+    }
+    commitRel((curOutline) => {
+      const withNew = addSentence(curOutline, created, sel.id)
+      return update(withNew, sel.id, (s) => {
+        const g = s.froms[groupIdx]
+        if (g && !g.includes(nid)) g.push(nid)
+      })
+    })
+    setNormalPrompt(null)
+  }
+
   return (
     <>
       {(store.locked.get(sel.id) ?? store.locked.get('*')) && (
@@ -212,18 +293,54 @@ export function SentencePanel(props: {
         <span className="panel-id" title="ID">{sel.id}</span>
       </div>
       {established.has(sel.id) && <div className="proved badge">{T.panel.theorem}</div>}
+      {isRefuted && <div className="refuted badge">{T.panel.refutedBadge}</div>}
       <div className="panel-group">
         <div className="formal">
           <div className="formal-head">
             <div className="sub" title={T.panel.formalTitle}>{T.panel.formal}{sel.formal?.trim() ? ' ✓' : ''}</div>
-            <button
-              className={`lean-mode-btn${readable ? ' on' : ''}`}
-              title={T.leanEditor.readableToggleTitle}
-              aria-pressed={readable}
-              onClick={toggleReadable}
-            >
-              {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
-            </button>
+            <div className="formal-head-actions">
+              <select
+                className="lean-decl-select"
+                value=""
+                title={T.panel.insertDeclTitle}
+                aria-label={T.panel.insertDecl}
+                onChange={(e) => {
+                  const kind = e.target.value
+                  if (!kind) return
+                  const templates: Record<string, string> = {
+                    structure: `structure ${sel.id} where\n  field : Type`,
+                    inductive: `inductive ${sel.id} where\n  | case1\n  | case2`,
+                    class: `class ${sel.id} (α : Type) where\n  op : α → α`,
+                    abbrev: `abbrev ${sel.id} := _`,
+                    def: `def ${sel.id} (x : _) : _ :=\n  _`,
+                    instance: `instance : _ where\n  _`,
+                    opaque: `∷ Type`,
+                  }
+                  const tpl = templates[kind]
+                  if (!tpl) return
+                  const curText = sel.formal?.trim() ?? ''
+                  const next = curText ? `${curText}\n\n${tpl}` : tpl
+                  change((s) => void (s.formal = next), { render: !curText })
+                }}
+              >
+                <option value="">{T.panel.insertDecl}</option>
+                <option value="structure">structure</option>
+                <option value="inductive">inductive</option>
+                <option value="class">class</option>
+                <option value="abbrev">abbrev</option>
+                <option value="def">def</option>
+                <option value="instance">instance</option>
+                <option value="opaque">∷ opaque</option>
+              </select>
+              <button
+                className={`lean-mode-btn${readable ? ' on' : ''}`}
+                title={T.leanEditor.readableToggleTitle}
+                aria-pressed={readable}
+                onClick={toggleReadable}
+              >
+                {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
+              </button>
+            </div>
           </div>
           <LeanCodeEditor
             value={sel.formal ?? ''}
@@ -240,6 +357,20 @@ export function SentencePanel(props: {
               change((s) => void (s.formal = next || null), { render: had !== has })
             }}
           />
+          {(() => {
+            const decls = (doc?.sentences.find((s) => s.id === sel.id)?.decls ?? []).filter(
+              (d) => d !== sel.id && !d.startsWith('inst'),
+            )
+            if (!decls.length) return null
+            return (
+              <div className="formal-decls">
+                <span className="muted">{T.panel.declsLabel}:</span>
+                {decls.map((d) => (
+                  <code key={d} className="formal-decl-chip">{d}</code>
+                ))}
+              </div>
+            )
+          })()}
           {extraErrors[`formal:${sel.id}`] && (
             <div className="error">
               <LeanRichText text={extraErrors[`formal:${sel.id}`]} labelMap={labelMap} readable={readable} onJump={jumpTo} />
@@ -425,6 +556,52 @@ export function SentencePanel(props: {
                     +
                   </button>
                 </div>
+                {(() => {
+                  const typicalInGroup = g.filter((f) => {
+                    const fs = get(o, f)
+                    return fs?.formal ? exceptionRefs(fs.formal).some((r) => r.id === f) : false
+                  })
+                  if (!typicalInGroup.length) return null
+                  const active = normalPrompt?.groupIdx === gi
+                  return (
+                    <div className="normal-add-row">
+                      {!active ? (
+                        typicalInGroup.map((tId) => (
+                          <button
+                            key={tId}
+                            className="lean-mode-btn"
+                            onClick={() => setNormalPrompt({ groupIdx: gi, targetId: tId, subj: '' })}
+                          >
+                            {T.panel.addNormalBtn}
+                            {typicalInGroup.length > 1 ? ` (${label(tId)})` : ''}
+                          </button>
+                        ))
+                      ) : (
+                        <div className="normal-add-form">
+                          <input
+                            autoFocus
+                            placeholder={T.panel.addNormalPlaceholder}
+                            value={normalPrompt.subj}
+                            onChange={(e) => setNormalPrompt({ ...normalPrompt, subj: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (isIme(e)) return
+                              if (e.key === 'Enter') addNormalityAssumption(gi, normalPrompt.targetId, normalPrompt.subj)
+                              else if (e.key === 'Escape') setNormalPrompt(null)
+                            }}
+                          />
+                          <button
+                            className="btn-primary"
+                            disabled={!normalPrompt.subj.trim()}
+                            onClick={() => addNormalityAssumption(gi, normalPrompt.targetId, normalPrompt.subj)}
+                          >
+                            {T.panel.addNormalConfirm}
+                          </button>
+                          <button onClick={() => setNormalPrompt(null)}>×</button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
                 {isFormalProp && (unformal.length === 0 || proofText.trim()) ? (
                   <>
                     <LeanCodeEditor
@@ -600,6 +777,160 @@ export function SentencePanel(props: {
           )}
         </div>
       </div>
+      {provableRelItems.length > 0 && (
+        <div className="panel-group">
+          <div className="froms">
+            <div className="sub" title={T.panel.relProofsTitle}>{T.panel.relProofs}</div>
+            {provableRelItems.map((it) => {
+              const rk = relProofKey(it.kind, it.id)
+              const diagKey = `rel:${sel.id}|${it.kind}|${it.id}`
+              const err = extraErrors[diagKey]
+              const rp = relProofsOfSel.find((x) => x.kind === it.kind && x.child === it.id)
+              const done = !!rp?.done && !err
+              const refutedHere = it.kind === '-' && done && established.has(it.id)
+              const proofText = sel.relProofs?.[rk] ?? ''
+              const unformal = [sel.id, it.id].filter((x) => !formalOf(x))
+              const heading =
+                it.kind === '-'
+                  ? T.panel.refuteProofLabel(label(it.id))
+                  : T.panel.customRelProofLabel(it.rel?.symbol ?? it.kind, it.rel?.label ?? it.kind, label(it.id))
+              return (
+                <div key={rk} className="group">
+                  <div className="group-head">
+                    <button className="link rel-proof-title" onClick={() => jumpTo(it.id)}>
+                      {heading}
+                    </button>
+                    <span className={refutedHere ? 'refuted' : done ? 'proved' : 'muted'}>
+                      {refutedHere
+                        ? T.panel.refutedBadge
+                        : done
+                          ? T.panel.groupProved
+                          : proofText.trim()
+                            ? T.panel.groupDraft
+                            : T.panel.emptyUnproved}
+                    </span>
+                  </div>
+                  {unformal.length === 0 || proofText.trim() ? (
+                    <>
+                      <LeanCodeEditor
+                        value={proofText}
+                        placeholder={T.panel.relProofPlaceholder}
+                        labelMap={labelMap}
+                        readable={readable}
+                        formalPropIds={formalPropIds}
+                        isProof
+                        checkSeq={checkSeq}
+                        diagnostics={localDiagsFor(diagKey, proofText)}
+                        {...lspPropsFor('rel_proof', undefined, it.kind, it.id)}
+                        onJump={jumpTo}
+                        onChange={(next) => {
+                          change(
+                            (s) => {
+                              const nextMap = { ...(s.relProofs ?? {}) }
+                              if (next.trim()) nextMap[rk] = next
+                              else delete nextMap[rk]
+                              s.relProofs = Object.keys(nextMap).length ? nextMap : undefined
+                            },
+                            { render: false },
+                          )
+                        }}
+                      />
+                      {unformal.length > 0 && (
+                        <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
+                      )}
+                      {err && (
+                        <div className="error">
+                          <LeanRichText text={err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+      {runLeanEval && (
+        <div className="panel-group">
+          <details className="eval-section">
+            <summary className="sub">{T.panel.evalTitle}</summary>
+            <div className="eval-quick">
+              <button
+                className="lean-mode-btn"
+                disabled={evalBusy}
+                onClick={() => {
+                  const cmd = `#check ${sel.id}`
+                  setEvalCode(cmd)
+                  void executeEval(cmd)
+                }}
+              >
+                {T.panel.evalCheckBtn}
+              </button>
+              {provedTheoremNames.length > 0 && (
+                <button
+                  className="lean-mode-btn"
+                  disabled={evalBusy}
+                  onClick={() => {
+                    const cmd = provedTheoremNames.map((n) => `#print axioms ${n}`).join('\n')
+                    setEvalCode(cmd)
+                    void executeEval(cmd)
+                  }}
+                >
+                  {T.panel.evalAxiomsBtn}
+                </button>
+              )}
+              <button
+                className="lean-mode-btn"
+                disabled={evalBusy}
+                onClick={() => {
+                  const cmd = `#eval ${sel.id}`
+                  setEvalCode(cmd)
+                }}
+              >
+                {T.panel.evalEvalBtn}
+              </button>
+            </div>
+            <textarea
+              className="eval-input"
+              rows={3}
+              placeholder={T.panel.evalPlaceholder}
+              value={evalCode}
+              onChange={(e) => setEvalCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (!isIme(e) && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  void executeEval(evalCode)
+                }
+              }}
+            />
+            <div className="eval-actions">
+              <button
+                className="btn-primary"
+                disabled={evalBusy || !evalCode.trim()}
+                onClick={() => void executeEval(evalCode)}
+              >
+                {evalBusy ? T.panel.evalRunning : T.panel.evalRun}
+              </button>
+            </div>
+            {evalResult && (
+              <div className="eval-output">
+                {evalResult.messages.length === 0 ? (
+                  <div className="muted">{T.panel.evalEmpty}</div>
+                ) : (
+                  evalResult.messages.map((m, i) => (
+                    <div key={i} className={`eval-msg eval-${m.severity}`}>
+                      <LeanRichText text={m.text} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </details>
+        </div>
+      )}
       <div className="panel-group">
         <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
         <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />

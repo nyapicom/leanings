@@ -113,8 +113,12 @@ partial def firstAtom : Syntax → Option String
 /-- 形式化の記録 -/
 structure FormalEntry where
   id       : Name
-  /-- 項のソース -/
+  /-- 項のソース（宣言ブロックでは `⦃ ... ⦄` の中身） -/
   text     : String
+  /-- 宣言ブロック（`sentence s_x ⦃ ... ⦄`。ADR 0130）か -/
+  isBlock  : Bool := false
+  /-- 宣言ブロックが環境に新規追加したトップレベル定数名（内部名除く） -/
+  decls    : Array Name := #[]
   startPos : Nat
   stopPos  : Nat
   deriving Inhabited, Repr
@@ -168,6 +172,55 @@ syntax (name := sentenceDeclCmd) "sentence " ident " ∷ " term : command
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => formalExt.addEntry env {
     id := idStx.getId, text := "∷ " ++ sourceOf stx[3]
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
+/--
+宣言ブロックの形式化（ADR 0130）：`sentence s_x ⦃ ... ⦄` は、文 `s_x` に結びつく任意の Lean 4 コマンド
+（`structure`・`inductive`・`class`・`instance`・`abbrev`・`def`・`notation` 等）を 1 つ以上実行する。
+ブロック内で文 `s_x` 自体を定義すればそれが文の定数になり、別名定義や `instance`・`notation` 等も
+文に結びついた宣言として依存追跡・ファイル分割の対象になる。
+-/
+syntax (name := sentenceBlockCmd) "sentence " ident " ⦃" command* "⦄" : command
+
+/-- ブロック実行前後の環境差分から、新しく追加されたトップレベル定数名（内部名・同ブロック内定数の配下を除く）を取り出す -/
+private def newTopDecls (before after : PHashMap Name ConstantInfo) : Array Name := Id.run do
+  let mut added : Std.HashSet Name := {}
+  for (n, _) in after.toList do
+    if !before.contains n && !n.isInternal then
+      added := added.insert n
+  let hasAddedAncestor (n : Name) : Bool := Id.run do
+    let mut cur := n.getPrefix
+    while !cur.isAnonymous do
+      if added.contains cur then return true
+      cur := cur.getPrefix
+    return false
+  let mut top : Array Name := #[]
+  for n in added.toList do
+    if !hasAddedAncestor n then
+      top := top.push n
+  return top.qsort (·.toString < ·.toString)
+
+@[command_elab sentenceBlockCmd] def elabSentenceBlock : CommandElab := fun stx => do
+  let idStx : Ident := ⟨stx[1]⟩
+  let before := (← getEnv).constants.map₂
+  for cmd in stx[3].getArgs do
+    try
+      elabCommand cmd
+    catch e =>
+      logErrorAt cmd e.toMessageData
+  let after := (← getEnv).constants.map₂
+  let decls := newTopDecls before after
+  let range := stx.getRange?.getD ⟨0, 0⟩
+  -- `⦃` の直後から `⦄` の直前までを元のソースから取り出す（ブロック内のコメントや字下げをそのまま保つ）
+  let body ← match stx[2].getTailPos?, stx[4].getPos? with
+    | some a, some b =>
+      let src := (← getFileMap).source
+      pure (String.Pos.Raw.extract src a b)
+    | _, _ => pure (sourceOf stx[3])
+  -- ブロック外側の先頭・末尾の空行だけ外す（先頭行の2文字字下げも含め、行単位で dedent できるよう整える）
+  let body := (body.dropWhile (· == '\n') |>.dropEndWhile (fun c => c == ' ' || c == '\t' || c == '\n' || c == '\r')).toString
+  modifyEnv fun env => formalExt.addEntry env {
+    id := idStx.getId, text := body, isBlock := true, decls
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 /-- import した文書（先祖のスコープ。ADR 0063）の記録 -/
@@ -276,12 +329,16 @@ sentence s_q "引用元" ⟨source⟩ s_3
   （エディタがまとめて、最初のファイルの頭に書く）。同じ名前を何度宣言しても、最後のものを使う。
 -/
 
-/-- 書き手が宣言した関係 -/
+/-- 書き手が宣言した関係（ADR 0077・0131） -/
 structure RelationEntry where
-  name   : Name
-  label  : String
-  symbol : String
-  style  : String
+  name     : Name
+  label    : String
+  symbol   : String
+  style    : String
+  /-- 構造的な律（`acyclic`・`irreflexive`・`unique_parent`） -/
+  laws     : Array String := #[]
+  /-- 関係の Lean 意味述語（例：`fun p c => ∀ x, c x → p x`）。あれば親子ペアを証明できる -/
+  meaning  : Option String := none
   startPos : Nat
   stopPos  : Nat
   deriving Inhabited, Repr
@@ -289,7 +346,10 @@ structure RelationEntry where
 initialize relationExt : SimplePersistentEnvExtension RelationEntry (Array RelationEntry) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
 
-syntax (name := relationCmd) "sentence " "⟨" ident "⟩ " str ppSpace str ppSpace ident : command
+syntax relationLaws := "[" ident,* "]"
+syntax relationMeaning := " := " term
+syntax (name := relationCmd)
+  "sentence " "⟨" ident "⟩ " str ppSpace str ppSpace ident (ppSpace relationLaws)? (relationMeaning)? : command
 
 @[command_elab relationCmd] def elabRelation : CommandElab := fun stx => do
   let some label := stx[4].isStrLit? | throwErrorAt stx[4] "{← trMsg "呼び方は文字列で書く" "Relation label must be a string literal"}"
@@ -297,8 +357,120 @@ syntax (name := relationCmd) "sentence " "⟨" ident "⟩ " str ppSpace str ppSp
   let style := stx[6].getId.toString
   unless ["tree", "order", "aside"].contains style do
     throwErrorAt stx[6] "{← trMsg "描き方は tree・order・aside のどれか" "Relation style must be one of: tree, order, aside"}"
+  let mut laws : Array String := #[]
+  if let some lawsStx := stx[7].getOptional? then
+    for l in lawsStx[1].getSepArgs do
+      let ls := l.getId.toString
+      unless ["acyclic", "irreflexive", "unique_parent"].contains ls do
+        throwErrorAt l "{← trMsg "律は acyclic・irreflexive・unique_parent のどれか" "Relation law must be one of: acyclic, irreflexive, unique_parent"}"
+      unless laws.contains ls do laws := laws.push ls
+  let meaning : Option String := stx[8].getOptional?.map fun mStx => sourceOf mStx[1]
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => relationExt.addEntry env
-    { name := stx[2].getId, label, symbol, style, startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+    { name := stx[2].getId, label, symbol, style, laws, meaning
+      startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+
+/-! ## 関係の証明（反証 `-` と、意味付きカスタム関係 `⟨rel⟩`。ADR 0131） -/
+
+/-- 関係の証明の記録（`sentence p - c := ...` や `sentence p ⟨rel⟩ c := ...`） -/
+structure RelProofEntry where
+  id       : Name
+  relKind  : String
+  child    : Name
+  thm      : Name
+  text     : String
+  startPos : Nat
+  stopPos  : Nat
+  deriving Inhabited, Repr
+
+initialize relProofExt : SimplePersistentEnvExtension RelProofEntry (Array RelProofEntry) ←
+  registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
+
+/-- 関係の証明の定理名：`<parent>.«- <child>»` / `<parent>.«⟨rel⟩ <child>»` -/
+def relProofName (id : Name) (relKind : String) (child : Name) : Name :=
+  id ++ Name.mkSimple (relKind ++ " " ++ child.toString)
+
+/-- 式中の指定した形式化済み文の定数を 1 段展開し、beta 簡約して見通しのよいゴール型を作る -/
+private def unfoldTargetsForProof (formal : Std.HashSet Name) (targets : Array Name) (e : Expr) : MetaM Expr := do
+  let e' ← Meta.transform e (pre := fun sub => do
+    match sub with
+    | .const n _ =>
+      if targets.contains n && formal.contains n then
+        if let some u ← Meta.unfoldDefinition? sub then
+          return .done u
+      return .continue
+    | _ => return .continue)
+  Core.betaReduce e'
+
+private def elabRelProofWith (parentStx : Ident) (relKind : String) (relName? : Option Ident) (childStx : Ident) (t : Term) (range : Syntax.Range) : CommandElabM Unit := do
+  let parentId := parentStx.getId
+  let childId := childStx.getId
+  let thm := relProofName parentId relKind childId
+  let env ← getEnv
+  let record (thmName : Name) : CommandElabM Unit := modifyEnv fun env => relProofExt.addEntry env {
+    id := parentId, relKind, child := childId, thm := thmName, text := sourceOf t
+    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  let en ← isEn
+  unless env.contains parentId do
+    record .anonymous
+    throwErrorAt parentStx "{if en then s!"Sentence {parentId} does not exist" else s!"文 {parentId} がない"}"
+  unless env.contains childId do
+    record .anonymous
+    throwErrorAt childStx "{if en then s!"Sentence {childId} does not exist" else s!"文 {childId} がない"}"
+  let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+  let meaningTerm? : Option Term ← match relName? with
+    | none => pure none
+    | some rStx =>
+      let allRels := importedEntries relationExt env ++ relationExt.getState env
+      let found := allRels.foldl (fun acc r => if r.name == rStx.getId then some r else acc) none
+      match found.bind (·.meaning) with
+      | none =>
+        record .anonymous
+        throwErrorAt rStx "{if en then s!"Relation ⟨{rStx.getId}⟩ has no Lean meaning predicate" else s!"関係 ⟨{rStx.getId}⟩ には Lean の意味述語が定義されていない"}"
+      | some mStr =>
+        match Parser.runParserCategory env `term mStr "<relation-meaning>" with
+        | .ok stx => pure (some ⟨stx⟩)
+        | .error e =>
+          record .anonymous
+          throwErrorAt rStx "{if en then s!"Failed to parse meaning of ⟨{rStx.getId}⟩: {e}" else s!"関係 ⟨{rStx.getId}⟩ の意味述語を解釈できない: {e}"}"
+  let err ← runTermElabM fun _ => do
+    try
+      let constTy ← match meaningTerm? with
+        | none =>
+          -- 反証 `-`：`child → ¬ parent`
+          let pE ← mkConstWithLevelParams parentId
+          let cE ← mkConstWithLevelParams childId
+          let notP := mkApp (mkConst ``Not) pE
+          pure (.forallE `h cE notP .default)
+        | some mTerm =>
+          let tyStx ← `(($mTerm) $parentStx $childStx)
+          let ty ← Term.elabType tyStx
+          Term.synthesizeSyntheticMVarsNoPostponing
+          instantiateMVars ty
+      let shownTy ← unfoldTargetsForProof formal #[parentId, childId] constTy
+      let v ← Term.elabTermEnsuringType t shownTy
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let v ← instantiateMVars v
+      if v.hasMVar then return some (if en then m!"Proof is incomplete" else m!"証明が終わっていない")
+      let declTy := if (← Meta.isDefEq shownTy constTy) then constTy else shownTy
+      addDecl (.thmDecl { name := thm, levelParams := [], type := declTy, value := v })
+      return none
+    catch e =>
+      return some e.toMessageData
+  record (if err.isNone then thm else .anonymous)
+  if let some m := err then logErrorAt t m
+
+/-- 反証（`-`）の証明：`sentence parent - child := <proof>`（`child → ¬ parent`。ADR 0131） -/
+syntax (name := sentenceRefuteProofCmd) "sentence " ident " - " ident " := " term : command
+
+@[command_elab sentenceRefuteProofCmd] def elabSentenceRefuteProof : CommandElab := fun stx =>
+  elabRelProofWith ⟨stx[1]⟩ "-" none ⟨stx[3]⟩ ⟨stx[5]⟩ (stx.getRange?.getD ⟨0, 0⟩)
+
+/-- 意味付きカスタム関係の証明：`sentence parent ⟨rel⟩ child := <proof>`（ADR 0131） -/
+syntax (name := sentenceRelProofCmd) "sentence " ident " ⟨" ident "⟩ " ident " := " term : command
+
+@[command_elab sentenceRelProofCmd] def elabSentenceRelProof : CommandElab := fun stx =>
+  let relId : Ident := ⟨stx[3]⟩
+  elabRelProofWith ⟨stx[1]⟩ ("⟨" ++ relId.getId.toString ++ "⟩") (some relId) ⟨stx[5]⟩ ⟨stx[7]⟩ (stx.getRange?.getD ⟨0, 0⟩)
 
 end Leanings

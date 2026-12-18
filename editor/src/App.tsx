@@ -1083,6 +1083,7 @@ export default function App() {
                   queryLeanHover={ws.queryLeanHover}
                   queryLeanCompletion={ws.queryLeanCompletion}
                   queryLeanDefinition={ws.queryLeanDefinition}
+                  runLeanEval={ws.runLeanEval}
                   backToEditor={backToEditor}
                 />
               ) : (

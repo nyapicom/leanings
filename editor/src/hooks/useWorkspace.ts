@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { T } from '../i18n/index.ts'
-import { LeanClient, type Diagnostic, type LspCompletionItem } from '../lsp.ts'
+import { LeanClient, type Diagnostic, type EvalResult, type LspCompletionItem } from '../lsp.ts'
 import { establishedOf, outlineToLean, proofKey, type DocJson, type Outline } from '../model.ts'
 import { mapLocalToFilePos } from '../leanDisplay.ts'
 import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, optimizeScopes, outlineFromFiles, type ScopeNeed } from '../workspace.ts'
@@ -60,8 +60,10 @@ export type ExtraDiagWithSource = ExtraDiagEntry & { fileSource: string }
 
 export interface LeanPosRequest {
   id: string
-  kind: 'formal' | 'proof'
+  kind: 'formal' | 'proof' | 'rel_proof'
   premises?: string[]
+  relKind?: string
+  child?: string
   localLine: number
   localChar: number
 }
@@ -852,7 +854,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         (e) =>
           e.id === req.id &&
           e.kind === req.kind &&
-          (req.kind === 'formal' || proofKey(e.premises ?? []) === wantKey),
+          (req.kind === 'formal' ||
+            (req.kind === 'rel_proof'
+              ? e.relKind === req.relKind && e.child === req.child
+              : proofKey(e.premises ?? []) === wantKey)),
       )
       if (!extra) continue
       const src = lastTexts.current.get(path)
@@ -864,13 +869,15 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     return null
   }, [])
 
-  /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
+  /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122・0131） */
   const queryLeanInfo = useCallback(
     async (req: LeanPosRequest): Promise<{ goals: string[] | null; hover: string | null }> => {
       const hit = locateExtraPos(req)
       if (!hit) return { goals: null, hover: null }
       const [goals, hover] = await Promise.all([
-        req.kind === 'proof' ? lean.current.plainGoal(hit.path, hit.pos.line, hit.pos.character) : Promise.resolve(null),
+        req.kind === 'proof' || req.kind === 'rel_proof'
+          ? lean.current.plainGoal(hit.path, hit.pos.line, hit.pos.character)
+          : Promise.resolve(null),
         lean.current.hover(hit.path, hit.pos.line, hit.pos.character),
       ])
       return { goals, hover }
@@ -933,6 +940,30 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     [flushSync, locateExtraPos],
   )
 
+  /** 正本を変更せず、指定した文のファイルの環境上で #eval / #check / #print axioms 等を実行する（ADR 0131） */
+  const runLeanEval = useCallback(
+    async (sentenceId: string, code: string): Promise<EvalResult> => {
+      await flushSync()
+      let targetPath: string | null = null
+      for (const [path, doc] of fileDocs.current.entries()) {
+        if (doc.sentences.some((s) => s.id === sentenceId)) {
+          targetPath = path
+          break
+        }
+      }
+      if (!targetPath) targetPath = fileDocs.current.keys().next().value ?? null
+      if (!targetPath || !lean.current.isOpen(targetPath)) {
+        return { messages: [{ severity: 'error', text: T.panel.evalNotReady }] }
+      }
+      try {
+        return await lean.current.evalSnippet(targetPath, code)
+      } catch (e) {
+        return { messages: [{ severity: 'error', text: typeof e === 'string' ? e : (e as Error)?.message ?? JSON.stringify(e) }] }
+      }
+    },
+    [flushSync],
+  )
+
   return {
     workspace,
     workspaceRef,
@@ -979,6 +1010,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     queryLeanHover,
     queryLeanCompletion,
     queryLeanDefinition,
+    runLeanEval,
     externalPending,
     checkExternalChanges,
     applyExternalReload,

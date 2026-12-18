@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, optimizeScopes, resolveCycles, scopeGraph, splitFile, splitLarge, withHomes } from './workspace.ts'
+import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, optimizeScopes, resolveCycles, scopeGraph, scopeNeeds, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: 'import Leanings', rawAfter: {}, sentences })
@@ -317,4 +317,51 @@ test('optimizeScopes：1か所からしか使われない形式化を下ろし�
     { path: '/w/B.lean', outline: doc(s('b1', { formal: 'helper' })) },
   ])
   assert.equal(optimizeScopes(rawWs).moved.length, 0)
+})
+
+test('宣言ブロックが導入した別名（structure / inductive 等）でも別ファイル import が自動で張られる（ADR 0130）', () => {
+  const ws = mergeOutlines([
+    {
+      path: '/w/A.lean',
+      outline: doc(
+        s('s_color', { formal: 'inductive Color where\n  | red | blue' }),
+      ),
+    },
+    {
+      path: '/w/B.lean',
+      outline: doc(
+        s('s_use', { formal: '∀ c : Color, c = Color.red ∨ c = Color.blue' }),
+      ),
+    },
+  ])
+  const needs = scopeNeeds(ws)
+  assert.deepEqual(needs, [{ from: '/w/B.lean', to: '/w/A.lean', by: 's_use', uses: 's_color' }])
+  assert.deepEqual(scopeGraph(ws).imports.get('/w/B.lean'), ['/w/A.lean'])
+})
+
+test('関係の証明は子のあるファイルと関係宣言元の最初のファイルを自動で import する（ADR 0131）', () => {
+  const ws = mergeOutlines([
+    {
+      path: '/w/A.lean',
+      outline: {
+        ...doc(s('s_root')),
+        relations: [{ name: 'sub', label: '下位概念', symbol: '⊂', style: 'tree', meaning: 'fun p c => ∀ x, c x → p x' }],
+      },
+    },
+    {
+      path: '/w/B.lean',
+      outline: doc(
+        s('s_p', {
+          formal: 'fun n : Nat => n > 0',
+          items: [{ kind: '⟨sub⟩', id: 's_c' }],
+          relProofs: { '⟨sub⟩|s_c': 'by intro n h; omega' },
+        }),
+      ),
+    },
+    {
+      path: '/w/C.lean',
+      outline: doc(s('s_c', { formal: 'fun n : Nat => n > 5' })),
+    },
+  ])
+  assert.deepEqual(scopeGraph(ws).imports.get('/w/B.lean'), ['/w/A.lean', '/w/C.lean'])
 })

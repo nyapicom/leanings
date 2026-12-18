@@ -13,6 +13,7 @@ export function clone(o: Outline): Outline {
       froms: s.froms.map((g) => [...g]),
       items: s.items.map((i) => ({ ...i })),
       proofs: { ...s.proofs },
+      ...(s.relProofs ? { relProofs: { ...s.relProofs } } : {}),
     })),
   }
 }

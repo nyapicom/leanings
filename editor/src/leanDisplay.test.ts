@@ -233,4 +233,51 @@ describe('leanDisplay', () => {
     assert.equal(lspCompletionKindToType(2), 'method')
     assert.equal(lspCompletionKindToType(6), 'variable')
   })
+
+  it('宣言ブロック（block: true）のローカル位置とファイル位置を正確に往復変換する（ADR 0130）', () => {
+    const fileSource = [
+      'import Leanings',
+      '',
+      'sentence s_person ⦃',
+      '  structure Person where',
+      '    age : Nat',
+      '⦄',
+    ].join('\n')
+    const extra = {
+      id: 's_person',
+      kind: 'formal' as const,
+      block: true,
+      range: { start: { line: 2, character: 0 }, end: { line: 5, character: 1 } },
+    }
+    const localText = 'structure Person where\n  age : Nat'
+    // local (0, 10) -> 'Person' on line 3 char 12
+    assert.deepEqual(mapLocalToFilePos(fileSource, extra, 0, 10), { line: 3, character: 12 })
+    // local (1, 2) -> 'age' on line 4 char 4
+    assert.deepEqual(mapLocalToFilePos(fileSource, extra, 1, 2), { line: 4, character: 4 })
+    // reverse
+    assert.deepEqual(mapFilePosToLocal(fileSource, extra, 3, 12), { line: 0, character: 10 })
+    assert.deepEqual(mapFilePosToLocal(fileSource, extra, 4, 4), { line: 1, character: 2 })
+    // range mapping for `Nat` on line 4 chars 10..13
+    const r = mapFileRangeToLocal(fileSource, extra, localText, {
+      start: { line: 4, character: 10 },
+      end: { line: 4, character: 13 },
+    })
+    assert.ok(r)
+    assert.equal(localText.slice(r!.from, r!.to), 'Nat')
+  })
+
+  it('関係証明（rel_proof）のローカル位置とファイル位置を往復変換する（ADR 0131）', () => {
+    const fileSource = ['sentence s_p - s_c := by', '  intro h', '  exact h'].join('\n')
+    const extra = {
+      id: 's_p',
+      kind: 'rel_proof' as const,
+      relKind: '-',
+      child: 's_c',
+      range: { start: { line: 0, character: 0 }, end: { line: 2, character: 9 } },
+    }
+    assert.deepEqual(mapLocalToFilePos(fileSource, extra, 0, 0), { line: 0, character: 22 })
+    assert.deepEqual(mapLocalToFilePos(fileSource, extra, 1, 2), { line: 1, character: 4 })
+    assert.deepEqual(mapFilePosToLocal(fileSource, extra, 0, 22), { line: 0, character: 0 })
+    assert.deepEqual(mapFilePosToLocal(fileSource, extra, 2, 4), { line: 2, character: 2 })
+  })
 })

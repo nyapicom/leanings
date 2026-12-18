@@ -239,12 +239,24 @@ export function matchUnicodePrefix(prefix: string): { abbr: string; symbol: stri
   return out
 }
 
+/** 宣言ブロックが複数行形（1行目が `sentence s_x ⦃` で終わり、中身が次行から始まる）か（ADR 0130） */
+function isMultilineBlock(lines: string[], extra: ExtraJson): boolean {
+  if (!extra.block) return false
+  const first = lines[extra.range.start.line] ?? ''
+  return first.trimEnd().endsWith('⦃') && extra.range.start.line < extra.range.end.line
+}
+
 /** 正本ファイルの 1 行目におけるローカル入力欄の開始列（プレフィックス長）を返す */
 function firstLineOffset(first: string, extra: ExtraJson): number | null {
   const from = extra.range.start.character
-  if (extra.kind === 'proof') {
+  if (extra.kind === 'proof' || extra.kind === 'rel_proof') {
     const idx = first.indexOf(':= ', from)
     return idx < 0 ? null : idx + 3
+  }
+  if (extra.block) {
+    const idx = first.indexOf('⦃', from)
+    if (idx < 0) return null
+    return first[idx + 1] === ' ' ? idx + 2 : idx + 1
   }
   // formal: `sentence <ID> ∷ <type>` は UI 側が `∷ <type>` で始まる。`≝` は `≝ ` の直後から
   const colIdx = first.indexOf(' ∷ ', from)
@@ -265,6 +277,13 @@ export function mapLocalToFilePos(
 ): { line: number; character: number } | null {
   const lines = fileSource.split('\n')
   const startLine = extra.range.start.line
+  if (isMultilineBlock(lines, extra)) {
+    const targetLine = startLine + 1 + localLine
+    if (targetLine < 0 || targetLine >= lines.length) return null
+    const lineText = lines[targetLine]
+    const addedIndent = lineText.startsWith('  ') ? 2 : 0
+    return { line: targetLine, character: Math.min(lineText.length, addedIndent + localChar) }
+  }
   const targetLine = startLine + localLine
   if (targetLine < 0 || targetLine >= lines.length) return null
 
@@ -281,7 +300,7 @@ export function mapLocalToFilePos(
 }
 
 /**
- * 正本 `.lean` ファイル内の LSP Position を、右パネル入力欄のローカル位置（0 始まりの line / character）に逆変換する（ADR 0129）。
+ * 正本 `.lean` ファイル内の LSP Position を、右パネル入力欄のローカル位置（0 始まりの line / character）に逆変換する（ADR 0129・0130）。
  */
 export function mapFilePosToLocal(
   fileSource: string,
@@ -293,6 +312,19 @@ export function mapFilePosToLocal(
   const startLine = extra.range.start.line
   const endLine = extra.range.end.line
   if (fileLine < startLine || fileLine > endLine || fileLine >= lines.length) return null
+
+  if (isMultilineBlock(lines, extra)) {
+    if (fileLine === startLine) return { line: 0, character: 0 }
+    if (fileLine === endLine && lines[fileLine].trim() === '⦄') {
+      const lastContent = Math.max(startLine + 1, endLine - 1)
+      const lineText = lines[lastContent] ?? ''
+      const addedIndent = lineText.startsWith('  ') ? 2 : 0
+      return { line: lastContent - startLine - 1, character: Math.max(0, lineText.length - addedIndent) }
+    }
+    const lineText = lines[fileLine]
+    const addedIndent = lineText.startsWith('  ') ? 2 : 0
+    return { line: fileLine - startLine - 1, character: Math.max(0, fileChar - addedIndent) }
+  }
 
   const localLine = fileLine - startLine
   if (localLine === 0) {

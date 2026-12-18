@@ -282,3 +282,132 @@ test('名前を置く文（∷。ADR 0081）は形式化として頭に書く', 
   assert.ok(src.indexOf('sentence s_l ∷ Nat → Prop') < src.indexOf('sentence s_p ≝ ∀ n, s_l n'), src)
   assert.ok(!src.includes('sentence s_l "L"\nsentence s_l ∷'))
 })
+
+test('宣言ブロック形式化（ADR 0130）：自動判別・依存順・往復変換', async () => {
+  const { isDeclFormal, declaredNamesOf, formalCommand } = await import('./model.ts')
+  assert.equal(isDeclFormal('structure Person where\n  name : String'), true)
+  assert.equal(isDeclFormal('@[simp]\ndef f (n : Nat) : Nat := n + 1'), true)
+  assert.equal(isDeclFormal('-- comment\nnoncomputable abbrev X := Nat'), true)
+  assert.equal(isDeclFormal('∀ x, Bird x → Flies x'), false)
+  assert.equal(isDeclFormal('∷ Type'), false)
+
+  assert.deepEqual(
+    declaredNamesOf('structure Person where\n  age : Nat\n\ninstance instP : Inhabited Person := ⟨⟨0⟩⟩'),
+    ['Person', 'instP'],
+  )
+  assert.deepEqual(
+    declaredNamesOf('namespace M\ninductive Color | red | blue\nend M'),
+    ['M.Color', 'Color'],
+  )
+
+  const src = `import Leanings
+
+sentence s_person ⦃
+  structure Person where
+    name : String
+    age : Nat
+  deriving DecidableEq
+⦄
+sentence s_prop ≝ ∀ p : Person, p.age = p.age
+
+sentence s_prop "年齢は等しい"
+sentence s_person "人"
+`
+  const r = rangeIn(src)
+  const d: DocJson = {
+    sentences: [
+      sj(
+        's_prop',
+        '年齢は等しい',
+        { formal: '∀ p : Person, p.age = p.age' },
+        r('sentence s_prop "'),
+      ),
+      sj(
+        's_person',
+        '人',
+        { formal: '  structure Person where\n    name : String\n    age : Nat\n  deriving DecidableEq', definition: true, decls: ['Person'] },
+        r('sentence s_person "'),
+      ),
+    ],
+    arrows: [],
+    problems: [],
+    extra: [
+      { id: 's_person', kind: 'formal', block: true, range: r('sentence s_person ⦃', 6) },
+      { id: 's_prop', kind: 'formal', block: false, range: r('sentence s_prop ≝') },
+    ],
+  }
+  const o = outlineFromLean(src, d)
+  const person = o.sentences.find((s) => s.id === 's_person')!
+  assert.equal(person.formal, 'structure Person where\n  name : String\n  age : Nat\nderiving DecidableEq')
+  assert.equal(formalCommand('s_person', person.formal!), 'sentence s_person ⦃\n  structure Person where\n    name : String\n    age : Nat\n  deriving DecidableEq\n⦄')
+  // 別名 Person 経由の依存でも s_person が s_prop より先に出る
+  assert.equal(outlineToLean(o), src)
+})
+
+test('関係の律・Lean 意味述語・反証証明・カスタム関係証明を往復変換する（ADR 0131）', async () => {
+  const { relProofKey } = await import('./model.ts')
+  const src = `import Leanings
+
+sentence ⟨sub⟩ "下位概念" "⊂" tree [acyclic, irreflexive] := fun p c => ∀ x, c x → p x
+
+sentence s_p ≝ fun n : Nat => n > 0
+sentence s_c ≝ fun n : Nat => n > 5
+
+sentence s_p "正の数" ⟨sub⟩ s_c - s_c
+sentence s_c "5より大きい"
+
+sentence s_p ⟨sub⟩ s_c := by
+  intro n hn
+  omega
+sentence s_p - s_c := by
+  sorry
+`
+  const r = rangeIn(src)
+  const d: DocJson = {
+    sentences: [
+      sj(
+        's_p',
+        '正の数',
+        {
+          formal: 'fun n : Nat => n > 0',
+          items: [
+            { kind: '⟨sub⟩', id: 's_c' },
+            { kind: '-', id: 's_c' },
+          ],
+          relProofs: [
+            { kind: '⟨sub⟩', child: 's_c', text: 'by\n  intro n hn\n  omega', done: true },
+            { kind: '-', child: 's_c', text: 'by\n  sorry', done: false },
+          ],
+        },
+        r('sentence s_p "'),
+      ),
+      sj('s_c', '5より大きい', { formal: 'fun n : Nat => n > 5' }, r('sentence s_c "')),
+    ],
+    arrows: [],
+    problems: [],
+    extra: [
+      { id: 's_p', kind: 'formal', range: r('sentence s_p ≝') },
+      { id: 's_c', kind: 'formal', range: r('sentence s_c ≝') },
+      { id: 's_p', kind: 'rel_proof', relKind: '⟨sub⟩', child: 's_c', range: r('sentence s_p ⟨sub⟩', 3) },
+      { id: 's_p', kind: 'rel_proof', relKind: '-', child: 's_c', range: r('sentence s_p -', 2) },
+    ],
+    relations: [
+      {
+        name: 'sub',
+        label: '下位概念',
+        symbol: '⊂',
+        style: 'tree',
+        laws: ['acyclic', 'irreflexive'],
+        meaning: 'fun p c => ∀ x, c x → p x',
+        range: r('sentence ⟨sub⟩'),
+      },
+    ],
+  }
+  const o = outlineFromLean(src, d)
+  assert.deepEqual(o.relations, [
+    { name: 'sub', label: '下位概念', symbol: '⊂', style: 'tree', laws: ['acyclic', 'irreflexive'], meaning: 'fun p c => ∀ x, c x → p x' },
+  ])
+  assert.equal(o.sentences[0].relProofs?.[relProofKey('⟨sub⟩', 's_c')], 'by\nintro n hn\nomega')
+  assert.equal(o.sentences[0].relProofs?.[relProofKey('-', 's_c')], 'by\nsorry')
+  assert.equal(outlineToLean(o), src)
+})

@@ -15,12 +15,18 @@ export const itemKindNames: Record<BuiltinKind, string> = T.rel
 export type RelationStyle = 'tree' | 'order' | 'aside'
 export const relationStyles: RelationStyle[] = ['tree', 'order', 'aside']
 
-/** 書き手が宣言した関係（`sentence ⟨name⟩ "label" "symbol" style`。ADR 0077） */
+/** 書き手が宣言した関係に付けられる構造的な律（ADR 0131） */
+export type RelationLaw = 'acyclic' | 'irreflexive' | 'unique_parent'
+export const relationLaws: RelationLaw[] = ['acyclic', 'irreflexive', 'unique_parent']
+
+/** 書き手が宣言した関係（`sentence ⟨name⟩ "label" "symbol" style [laws] := meaning`。ADR 0077・0131） */
 export interface Relation {
   name: string
   label: string
   symbol: string
   style: RelationStyle
+  laws?: RelationLaw[]
+  meaning?: string
 }
 
 export const relationKind = (name: string): ItemKind => `⟨${name}⟩`
@@ -49,7 +55,22 @@ export function kindLabel(o: { relations?: Relation[] }, kind: ItemKind): { symb
 }
 
 export function relationCommand(r: Relation): string {
-  return `sentence ⟨${r.name}⟩ ${leanString(r.label)} ${leanString(r.symbol)} ${r.style}`
+  let line = `sentence ⟨${r.name}⟩ ${leanString(r.label)} ${leanString(r.symbol)} ${r.style}`
+  if (r.laws?.length) line += ` [${r.laws.join(', ')}]`
+  if (r.meaning?.trim()) line += ` := ${r.meaning.trim()}`
+  return line
+}
+
+/** 関係の証明のキー（`kind|child`。ADR 0131） */
+export function relProofKey(kind: string, child: string): string {
+  return `${kind}|${child}`
+}
+
+export interface RelProofJson {
+  kind: string
+  child: string
+  text: string
+  done: boolean
 }
 
 export interface Item {
@@ -68,8 +89,12 @@ export interface SentenceJson {
   proofs: { premises: string[]; text: string; done: boolean; used?: string[] }[]
   /** 形式化と証明が、前提の仮定を通さずに使った文（定義・名前・定理。ADR 0081） */
   refs?: string[]
-  /** 形式化の型が Prop でない：述語・名前など、真偽を持たない文（ADR 0105） */
+  /** 形式化の型が Prop でない：述語・名前・宣言ブロックなど、真偽を持たない文（ADR 0105・0130） */
   definition?: boolean
+  /** 宣言ブロック（`sentence s_x ⦃ ... ⦄`）が導入したトップレベル定数名（ADR 0130） */
+  decls?: string[]
+  /** 関係の証明（反証 `-`・意味付きカスタム関係 `⟨rel⟩`。ADR 0131） */
+  relProofs?: RelProofJson[]
   range: { start: { line: number; character: number }; end: { line: number; character: number } }
 }
 
@@ -83,8 +108,14 @@ export interface ArrowJson {
 
 export interface ExtraJson {
   id: string
-  kind: 'formal' | 'proof'
+  kind: 'formal' | 'proof' | 'rel_proof'
   premises?: string[]
+  /** 宣言ブロック（`sentence s_x ⦃ ... ⦄`。ADR 0130）か */
+  block?: boolean
+  /** 関係証明（`rel_proof`）の関係種類（`-` または `⟨name⟩`。ADR 0131） */
+  relKind?: string | null
+  /** 関係証明（`rel_proof`）の子の文 ID（ADR 0131） */
+  child?: string | null
   range: SentenceJson['range']
 }
 
@@ -113,6 +144,8 @@ export interface Sentence {
   proofs: Record<string, string>
   /** 前提 0 個の証明（無条件の定理。ADR 0115）。なければ null */
   proof: string | null
+  /** 関係の証明（反証 `-`・意味付きカスタム関係 `⟨rel⟩`。キーは `relProofKey(kind, child)`。ADR 0131） */
+  relProofs?: Record<string, string>
 }
 
 /**
@@ -196,11 +229,202 @@ export function dedent(text: string): string {
   return [lines[0], ...lines.slice(1).map((l) => l.slice(Math.min(n, l.length - l.trimStart().length)))].join('\n')
 }
 
+/** 全行の共通の字下げを外す（宣言ブロック `⦃ ... ⦄` の往復用。ADR 0130） */
+export function dedentBlock(text: string): string {
+  const lines = text.split('\n')
+  const nonEmpty = lines.filter((l) => l.trim())
+  const n = nonEmpty.length ? Math.min(...nonEmpty.map((l) => l.length - l.trimStart().length)) : 0
+  return lines.map((l) => (l.trim() ? l.slice(Math.min(n, l.length - l.trimStart().length)) : '')).join('\n')
+}
+
 function indent(text: string): string {
   return text
     .split('\n')
     .map((l, i) => (i && l.trim() ? '  ' + l : l))
     .join('\n')
+}
+
+function indentBlock(text: string): string {
+  return text
+    .split('\n')
+    .map((l) => (l.trim() ? '  ' + l : ''))
+    .join('\n')
+}
+
+const DECL_MODIFIERS = new Set(['private', 'protected', 'noncomputable', 'partial', 'unsafe', 'local', 'scoped', 'nonrec', 'mutual'])
+const DECL_KEYWORDS = new Set([
+  'structure',
+  'inductive',
+  'class',
+  'instance',
+  'abbrev',
+  'def',
+  'theorem',
+  'lemma',
+  'opaque',
+  'notation',
+  'prefix',
+  'infix',
+  'infixl',
+  'infixr',
+  'postfix',
+  'syntax',
+  'macro',
+  'macro_rules',
+  'elab',
+  'elab_rules',
+  'attribute',
+  'open',
+  'namespace',
+  'section',
+  'universe',
+  'variable',
+  'set_option',
+  'declare_syntax_cat',
+  'deriving',
+])
+const NAMED_DECL_KEYWORDS = new Set(['structure', 'inductive', 'class', 'abbrev', 'def', 'theorem', 'lemma', 'opaque'])
+
+/** 先頭の空白・コメント（`--`, `/- ... -/`）を読み飛ばした位置 */
+function skipTrivia(src: string, pos: number): number {
+  let i = pos
+  while (i < src.length) {
+    if (/\s/.test(src[i])) {
+      i++
+      continue
+    }
+    if (src[i] === '-' && src[i + 1] === '-') {
+      i += 2
+      while (i < src.length && src[i] !== '\n') i++
+      continue
+    }
+    if (src[i] === '/' && src[i + 1] === '-') {
+      i += 2
+      let depth = 1
+      while (i < src.length && depth > 0) {
+        if (src[i] === '/' && src[i + 1] === '-') {
+          depth++
+          i += 2
+        } else if (src[i] === '-' && src[i + 1] === '/') {
+          depth--
+          i += 2
+        } else i++
+      }
+      continue
+    }
+    break
+  }
+  return i
+}
+
+/** 形式化テキストが Lean の宣言コマンド（`structure` / `inductive` / `class` / `def` 等）で始まるか（ADR 0130） */
+export function isDeclFormal(formal: string): boolean {
+  let i = skipTrivia(formal, 0)
+  while (i < formal.length) {
+    // `@[...]` 属性を飛ばす
+    if (formal[i] === '@' && formal[i + 1] === '[') {
+      i += 2
+      let depth = 1
+      while (i < formal.length && depth > 0) {
+        if (formal[i] === '[') depth++
+        else if (formal[i] === ']') depth--
+        i++
+      }
+      i = skipTrivia(formal, i)
+      continue
+    }
+    const m = /^[A-Za-z_][A-Za-z0-9_']*/.exec(formal.slice(i))
+    if (!m) return false
+    const word = m[0]
+    if (DECL_MODIFIERS.has(word)) {
+      i = skipTrivia(formal, i + word.length)
+      continue
+    }
+    return DECL_KEYWORDS.has(word)
+  }
+  return false
+}
+
+/**
+ * 宣言ブロック形式化が導入するトップレベル宣言名を軽量に抽出する（`formalOrder`・`scopeNeeds` 用。ADR 0130）。
+ * コメント・文字列内は無視する
+ */
+export function declaredNamesOf(formal: string | null | undefined): string[] {
+  if (!formal?.trim() || !isDeclFormal(formal)) return []
+  const out: string[] = []
+  const ns: string[] = []
+  const add = (raw: string) => {
+    const full = ns.length ? `${ns.join('.')}.${raw}` : raw
+    if (!out.includes(full)) out.push(full)
+    if (ns.length && !out.includes(raw)) out.push(raw)
+  }
+  let i = 0
+  while (i < formal.length) {
+    i = skipTrivia(formal, i)
+    if (i >= formal.length) break
+    if (formal[i] === '"') {
+      i++
+      while (i < formal.length) {
+        if (formal[i] === '\\') i += 2
+        else if (formal[i] === '"') {
+          i++
+          break
+        } else i++
+      }
+      continue
+    }
+    if (/[A-Za-z_]/.test(formal[i])) {
+      const start = i
+      while (i < formal.length && /[A-Za-z0-9_']/.test(formal[i])) i++
+      const word = formal.slice(start, i)
+      // 行頭（インデント・修飾子・属性の直後）に近いトップレベル宣言だけ拾う
+      const before = start > 0 ? formal[start - 1] : ''
+      if (before === '.') continue
+      if (word === 'namespace') {
+        const j = skipTrivia(formal, i)
+        const nm = /^[A-Za-z_][A-Za-z0-9_.']*/.exec(formal.slice(j))
+        if (nm) {
+          ns.push(nm[0])
+          i = j + nm[0].length
+        }
+        continue
+      }
+      if (word === 'end') {
+        const j = skipTrivia(formal, i)
+        const nm = /^[A-Za-z_][A-Za-z0-9_.']*/.exec(formal.slice(j))
+        if (nm && ns.length && ns[ns.length - 1] === nm[0]) {
+          ns.pop()
+          i = j + nm[0].length
+        }
+        continue
+      }
+      if (NAMED_DECL_KEYWORDS.has(word)) {
+        const j = skipTrivia(formal, i)
+        const nm = /^[A-Za-z_][A-Za-z0-9_.']*/.exec(formal.slice(j))
+        if (nm && !DECL_KEYWORDS.has(nm[0]) && !DECL_MODIFIERS.has(nm[0])) {
+          add(nm[0])
+          i = j + nm[0].length
+        }
+        continue
+      }
+      if (word === 'instance') {
+        const j = skipTrivia(formal, i)
+        const nm = /^[A-Za-z_][A-Za-z0-9_.']*/.exec(formal.slice(j))
+        if (nm) {
+          const k = skipTrivia(formal, j + nm[0].length)
+          // `instance instName : ...` や `instance instName (...) : ...` のように名前付きの場合のみ
+          if (k < formal.length && /[:({[]/.test(formal[k])) {
+            add(nm[0])
+            i = j + nm[0].length
+          }
+        }
+        continue
+      }
+      continue
+    }
+    i++
+  }
+  return out
 }
 
 export function newId(): string {
@@ -235,29 +459,46 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
     if (last) rawAfter[last] = rawAfter[last] ? rawAfter[last] + '\n\n' + raw : raw
     else header = header.trimEnd() + '\n\n' + raw + '\n'
   })
+  const blockIds = new Set((doc.extra ?? []).filter((e) => e.kind === 'formal' && e.block).map((e) => e.id))
   const sentences = cmds
     .filter((c) => c.sentence)
     .map((c) => doc.sentences.find((s) => s.id === c.id)!)
     .map(
-      (s): Sentence => ({
-        id: s.id,
-        text: s.text,
-        claimed: s.claimed,
-        froms: s.froms,
-        items: (s.items ?? [])
-          .filter((i) => (itemKinds as string[]).includes(i.kind) || isRelationKind(i.kind))
-          .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
-        formal: s.formal == null ? null : dedent(s.formal),
-        proofs: Object.fromEntries((s.proofs ?? []).filter((p) => p.premises.length > 0).map((p) => [proofKey(p.premises), dedent(p.text)])),
-        proof: (() => {
-          const p = (s.proofs ?? []).find((p) => p.premises.length === 0)
-          return p ? dedent(p.text) : null
-        })(),
-      }),
+      (s): Sentence => {
+        const relProofEntries = (s.relProofs ?? []).map((rp) => [relProofKey(rp.kind, rp.child), dedent(rp.text)] as const)
+        const base: Sentence = {
+          id: s.id,
+          text: s.text,
+          claimed: s.claimed,
+          froms: s.froms,
+          items: (s.items ?? [])
+            .filter((i) => (itemKinds as string[]).includes(i.kind) || isRelationKind(i.kind))
+            .map((i) => ({ kind: i.kind as ItemKind, id: i.id })),
+          formal: s.formal == null ? null : blockIds.has(s.id) ? dedentBlock(s.formal) : dedent(s.formal),
+          proofs: Object.fromEntries((s.proofs ?? []).filter((p) => p.premises.length > 0).map((p) => [proofKey(p.premises), dedent(p.text)])),
+          proof: (() => {
+            const p = (s.proofs ?? []).find((p) => p.premises.length === 0)
+            return p ? dedent(p.text) : null
+          })(),
+        }
+        if (relProofEntries.length) base.relProofs = Object.fromEntries(relProofEntries)
+        return base
+      },
     )
   const relations = new Map<string, Relation>()
-  for (const r of doc.relations ?? [])
-    relations.set(r.name, { name: r.name, label: r.label, symbol: r.symbol, style: (relationStyles as string[]).includes(r.style) ? (r.style as RelationStyle) : 'tree' })
+  for (const r of doc.relations ?? []) {
+    const laws = (r.laws ?? []).filter((l): l is RelationLaw => (relationLaws as string[]).includes(l))
+    const meaning = r.meaning?.trim() || undefined
+    const rel: Relation = {
+      name: r.name,
+      label: r.label,
+      symbol: r.symbol,
+      style: (relationStyles as string[]).includes(r.style) ? (r.style as RelationStyle) : 'tree',
+    }
+    if (laws.length) rel.laws = laws
+    if (meaning) rel.meaning = meaning
+    relations.set(r.name, rel)
+  }
   return relations.size ? { header, sentences, rawAfter, relations: [...relations.values()] } : { header, sentences, rawAfter }
 }
 
@@ -273,10 +514,12 @@ export function sentenceCommand(s: Sentence): string {
   return line
 }
 
-/** 形式化のコマンド。`∷ 型` で始まれば名前を置く文（ADR 0081） */
+/** 形式化のコマンド。`∷ 型` は名前を置く文（ADR 0081）、宣言キーワードで始まれば宣言ブロック `⦃ ... ⦄`（ADR 0130） */
 export function formalCommand(id: string, formal: string): string {
   const f = formal.trim()
-  return f.startsWith('∷') ? `sentence ${id} ∷ ${indent(f.slice(1).trim())}` : `sentence ${id} ≝ ${indent(f)}`
+  if (f.startsWith('∷')) return `sentence ${id} ∷ ${indent(f.slice(1).trim())}`
+  if (isDeclFormal(f)) return `sentence ${id} ⦃\n${indentBlock(f)}\n⦄`
+  return `sentence ${id} ≝ ${indent(f)}`
 }
 
 /** 文書を正本の Lean ソースにする。同じ文書からは常に同じソースになる */
@@ -314,8 +557,47 @@ export function outlineToLean(o: Outline): string {
       .map((g) => `sentence ${s.id} ⇐ ${g.join(' ')} := ${indent(s.proofs[proofKey(g)].trim())}`),
   )
   for (const s of o.sentences) if (s.proof?.trim()) proofs.push(`sentence ${s.id} := ${indent(s.proof.trim())}`)
+  for (const s of o.sentences) {
+    if (!s.relProofs) continue
+    const emitted = new Set<string>()
+    for (const it of s.items) {
+      if (it.kind !== '-' && !isRelationKind(it.kind)) continue
+      const k = relProofKey(it.kind, it.id)
+      if (emitted.has(k)) continue
+      const body = s.relProofs[k]?.trim()
+      if (!body) continue
+      emitted.add(k)
+      proofs.push(`sentence ${s.id} ${it.kind} ${it.id} := ${indent(body)}`)
+    }
+  }
   if (proofs.length) out.push('', ...proofs)
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n'
+}
+
+/** 文の ID と宣言ブロックが導入するトップレベル名 → 所有する文の ID（ADR 0130） */
+export function nameOwnersOf(sentences: readonly Sentence[]): Map<string, string> {
+  const owners = new Map<string, string>()
+  for (const s of sentences) owners.set(s.id, s.id)
+  for (const s of sentences) {
+    for (const name of declaredNamesOf(s.formal)) {
+      if (!owners.has(name)) owners.set(name, s.id)
+    }
+  }
+  return owners
+}
+
+/** 項・宣言ブロックが参照する文の ID（文 ID と宣言名の両方を所有する文 ID に解決する） */
+export function termOwnerRefs(term: string, owners: ReadonlyMap<string, string>, skipException = false): string[] {
+  const found: string[] = []
+  for (const m of term.matchAll(/[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*/g)) {
+    const before = m.index! > 0 ? term[m.index! - 1] : ''
+    if (before === '.' || /[A-Za-z0-9_']/.test(before)) continue
+    if (skipException && /(?:例外|abnormal%)\s+$/.test(term.slice(0, m.index))) continue
+    const token = m[0]
+    const owner = owners.get(token) ?? owners.get(token.split('.')[0])
+    if (owner && !found.includes(owner)) found.push(owner)
+  }
+  return found
 }
 
 /** 形式化の項が参照する文の ID（Lean の構文は解析せず、文の ID と同じ語を拾う） */
@@ -330,14 +612,14 @@ export function formalRefs(term: string, ids: Set<string>): string[] {
 }
 
 /**
- * ファイルの頭に書くコマンドの順（ADR 0017）。形式化は、項が参照する文の定数の後に置く。
+ * ファイルの頭に書くコマンドの順（ADR 0017・0130）。形式化は、項・宣言が参照する文の定数・宣言名の後に置く。
  * 参照される未形式化の文は、本文の `sentence`（`Stmt` の定数を作る）ごと頭に移す。
  * 依存のない形式化どうしは文の並びの順。循環していれば残りは文の並びの順に出す（Lean がエラーにする）
  */
 export function formalOrder(sentences: Sentence[]): { kind: 'formal' | 'sentence'; s: Sentence }[] {
-  const ids = new Set(sentences.map((s) => s.id))
+  const owners = nameOwnersOf(sentences)
   const formal = new Map(sentences.filter((s) => s.formal?.trim()).map((s) => [s.id, s]))
-  const refs = new Map([...formal.values()].map((s) => [s.id, formalRefs(s.formal!, ids).filter((r) => r !== s.id)]))
+  const refs = new Map([...formal.values()].map((s) => [s.id, termOwnerRefs(s.formal!, owners).filter((r) => r !== s.id)]))
   // 頭に出すもの：形式化と、形式化から参照される未形式化の文
   const nodes = sentences.filter((s) => formal.has(s.id) || [...refs.values()].some((r) => r.includes(s.id)))
   const deps = (s: Sentence) => (formal.has(s.id) ? refs.get(s.id)! : [])

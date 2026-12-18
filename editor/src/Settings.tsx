@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, type AiSettings } from './ai.ts'
 import { groupCommands, targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
-import { presetRelations, relationStyles, type Relation, type RelationStyle } from './model.ts'
+import { presetRelations, relationLaws, relationStyles, type Relation, type RelationLaw, type RelationStyle } from './model.ts'
 import { isIme } from './util.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
@@ -503,15 +503,35 @@ function RelationsSection(props: RelationsSectionProps) {
   const [label, setLabel] = useState('')
   const [symbol, setSymbol] = useState('')
   const [style, setStyle] = useState<RelationStyle>('tree')
+  const [laws, setLaws] = useState<RelationLaw[]>([])
+  const [meaning, setMeaning] = useState('')
   const okName = /^[A-Za-z][A-Za-z0-9_]*$/.test(name) && !rs.some((r) => r.name === name) && !presetRelations.some((p) => p.name === name)
+  const toggleLaw = (cur: RelationLaw[] | undefined, law: RelationLaw): RelationLaw[] => {
+    const list = cur ?? []
+    return list.includes(law) ? list.filter((x) => x !== law) : [...list, law]
+  }
   const add = () => {
     if (!okName || !label.trim() || !symbol.trim()) return
-    onChange([...rs, { name, label: label.trim(), symbol: symbol.trim(), style }])
+    const next: Relation = { name, label: label.trim(), symbol: symbol.trim(), style }
+    if (laws.length) next.laws = laws
+    if (meaning.trim()) next.meaning = meaning.trim()
+    onChange([...rs, next])
     setName('')
     setLabel('')
     setSymbol('')
+    setLaws([])
+    setMeaning('')
   }
-  const set = (i: number, r: Partial<Relation>) => onChange(rs.map((x, j) => (j === i ? { ...x, ...r } : x)))
+  const set = (i: number, patch: Partial<Relation>) =>
+    onChange(
+      rs.map((x, j) => {
+        if (j !== i) return x
+        const merged: Relation = { ...x, ...patch }
+        if (!merged.laws?.length) delete merged.laws
+        if (!merged.meaning?.trim()) delete merged.meaning
+        return merged
+      }),
+    )
   const styleSelect = (v: RelationStyle, f: (s: RelationStyle) => void) => (
     <select value={v} onChange={(e) => f(e.target.value as RelationStyle)}>
       {relationStyles.map((s) => (
@@ -530,14 +550,38 @@ function RelationsSection(props: RelationsSectionProps) {
         {rs.length > 0 && (
           <div className="rel-list">
             {rs.map((r, i) => (
-              <div key={r.name} className="rel-grid rel-row">
-                <input className="rel-symbol" value={r.symbol} title={T.settings.relSymbol} onChange={(e) => e.target.value.trim() && set(i, { symbol: e.target.value.trim() })} />
-                <input value={r.label} title={T.settings.relLabel} onChange={(e) => e.target.value.trim() && set(i, { label: e.target.value })} />
-                <code className="rel-name" title={r.name}>{r.name}</code>
-                {styleSelect(r.style, (s) => set(i, { style: s }))}
-                <button className="btn-ghost rel-remove" onClick={() => onChange(rs.filter((_, j) => j !== i))}>
-                  {T.settings.remove}
-                </button>
+              <div key={r.name} className="rel-card">
+                <div className="rel-grid rel-row">
+                  <input className="rel-symbol" value={r.symbol} title={T.settings.relSymbol} onChange={(e) => e.target.value.trim() && set(i, { symbol: e.target.value.trim() })} />
+                  <input value={r.label} title={T.settings.relLabel} onChange={(e) => e.target.value.trim() && set(i, { label: e.target.value })} />
+                  <code className="rel-name" title={r.name}>{r.name}</code>
+                  {styleSelect(r.style, (s) => set(i, { style: s }))}
+                  <button className="btn-ghost rel-remove" onClick={() => onChange(rs.filter((_, j) => j !== i))}>
+                    {T.settings.remove}
+                  </button>
+                </div>
+                <div className="rel-extra">
+                  <div className="rel-laws">
+                    <span className="muted">{T.settings.relLaws}:</span>
+                    {relationLaws.map((law) => (
+                      <label key={law} className="rel-law-chip">
+                        <input
+                          type="checkbox"
+                          checked={!!r.laws?.includes(law)}
+                          onChange={() => set(i, { laws: toggleLaw(r.laws, law) })}
+                        />
+                        {T.settings.relLawLabels[law]}
+                      </label>
+                    ))}
+                  </div>
+                  <input
+                    className="rel-meaning"
+                    placeholder={T.settings.relMeaning}
+                    title={T.settings.relMeaningLabel}
+                    value={r.meaning ?? ''}
+                    onChange={(e) => set(i, { meaning: e.target.value })}
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -558,6 +602,24 @@ function RelationsSection(props: RelationsSectionProps) {
           <button onClick={add} disabled={!okName || !label.trim() || !symbol.trim()}>
             {T.settings.add}
           </button>
+        </div>
+        <div className="rel-extra rel-extra-add">
+          <div className="rel-laws">
+            <span className="muted">{T.settings.relLaws}:</span>
+            {relationLaws.map((law) => (
+              <label key={law} className="rel-law-chip">
+                <input type="checkbox" checked={laws.includes(law)} onChange={() => setLaws((cur) => toggleLaw(cur, law))} />
+                {T.settings.relLawLabels[law]}
+              </label>
+            ))}
+          </div>
+          <input
+            className="rel-meaning"
+            placeholder={T.settings.relMeaning}
+            value={meaning}
+            onChange={(e) => setMeaning(e.target.value)}
+            onKeyDown={(e) => !isIme(e) && e.key === 'Enter' && add()}
+          />
         </div>
         {name && !okName && <div className="settings-note error-text">{T.settings.relBadName}</div>}
       </section>

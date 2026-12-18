@@ -24,6 +24,12 @@ export interface DocErrors {
   extra: Record<string, string>
 }
 
+function extraKeyOf(e: ExtraJson): string {
+  if (e.kind === 'formal') return `formal:${e.id}`
+  if (e.kind === 'rel_proof') return `rel:${e.id}|${e.relKind ?? ''}|${e.child ?? ''}`
+  return `proof:${e.id}|${proofKey(e.premises ?? [])}`
+}
+
 /** エラー（severity 1）を、その行を含む文と、形式化・証明のコマンドに結びつける */
 export function errorsOf(doc: DocJson, diags: DiagnosticLike[]): DocErrors {
   const sentences: Record<string, string> = {}
@@ -37,16 +43,16 @@ export function errorsOf(doc: DocJson, diags: DiagnosticLike[]): DocErrors {
     if (s) add(sentences, s.id, d.message)
     const e = (doc.extra ?? []).find((e) => within(e.range, line))
     if (!e) continue
-    // 形式化のエラーは文にも出す。証明のエラーは右の欄にだけ出す
+    // 形式化のエラーは文にも出す。証明・関係証明のエラーは右の欄にだけ出す
     if (e.kind === 'formal') add(sentences, e.id, d.message)
-    add(extra, e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
+    add(extra, extraKeyOf(e), d.message)
   }
   return { sentences, extra }
 }
 
 /**
- * 形式化・証明のコマンドに含まれる全診断（エラー・警告・情報）をキーごとに集める（ADR 0129）。
- * `formal:<ID>` / `proof:<ID>|<proofKey>` をキーにする
+ * 形式化・証明・関係証明のコマンドに含まれる全診断（エラー・警告・情報）をキーごとに集める（ADR 0129・0131）。
+ * `formal:<ID>` / `proof:<ID>|<proofKey>` / `rel:<ID>|<relKind>|<child>` をキーにする
  */
 export function extraDiagnosticsOf(doc: DocJson, diags: DiagnosticLike[]): Record<string, ExtraDiagEntry[]> {
   const out: Record<string, ExtraDiagEntry[]> = {}
@@ -57,7 +63,7 @@ export function extraDiagnosticsOf(doc: DocJson, diags: DiagnosticLike[]): Recor
     const line = d.range.start.line
     const e = (doc.extra ?? []).find((x) => within(x.range, line))
     if (!e) continue
-    const key = e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`
+    const key = extraKeyOf(e)
     const startChar = d.range.start.character ?? 0
     const endLine = d.range.end?.line ?? line
     const endChar = d.range.end?.character ?? startChar

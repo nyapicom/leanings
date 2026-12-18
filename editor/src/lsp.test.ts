@@ -36,7 +36,14 @@ function createMockLsp(options?: { failSend?: boolean }) {
           queueMicrotask(() =>
             emit(
               'lsp-message',
-              JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { sentences: [], relations: [], problems: [] } }),
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: m.id,
+                result:
+                  m.params?.method === 'Leanings.evalSnippet'
+                    ? { messages: [{ severity: 'info', text: `eval:${m.params?.params?.code ?? ''}` }] }
+                    : { sentences: [], relations: [], problems: [] },
+              }),
             ),
           )
         } else if (m.method === 'textDocument/completion') {
@@ -206,5 +213,15 @@ test('completion・definition・uriToPath が LSP 応答を正規化して返す
   assert.equal(locs.length, 1)
   assert.equal(locs[0].path, '/ws/foo bar.lean')
   assert.deepEqual(locs[0].range.start, { line: 4, character: 2 })
+  client.closeAll()
+})
+
+test('evalSnippet RPC が現在のファイルの環境上でコマンドを評価してメッセージを返す（ADR 0131）', async () => {
+  const mock = createMockLsp()
+  const client = new LeanClient({ transport: mock.transport })
+  await client.start('/ws/a.lean')
+  client.open('/ws/a.lean', 'a', 1)
+  const res = await client.evalSnippet('/ws/a.lean', '#check Nat')
+  assert.deepEqual(res, { messages: [{ severity: 'info', text: 'eval:#check Nat' }] })
   client.closeAll()
 })
