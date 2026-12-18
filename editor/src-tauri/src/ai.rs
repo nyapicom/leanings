@@ -287,6 +287,22 @@ pub async fn ai_run(provider: Provider, prompt: String, path: String, job_id: Op
         .map_err(|e| e.to_string())?
 }
 
+/// 子プロセスを確実に止める（Windows では cmd.exe や .cmd ラッパー配下の孫プロセスごと終了させる）
+fn kill_tree(child: &mut Child) {
+    #[cfg(windows)]
+    {
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::env::no_window(&mut tk);
+        let _ = tk.status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// 子プロセスの stdout/stderr を別スレッドで読みつつ、キャンセルとタイムアウトを見張りながら完了を待つ
 fn wait_child(mut child: Child, cancel: &AtomicBool, timeout: Duration) -> Result<(std::process::ExitStatus, String, String), String> {
     let stdout = child.stdout.take();
@@ -308,15 +324,13 @@ fn wait_child(mut child: Child, cancel: &AtomicBool, timeout: Duration) -> Resul
     let started = Instant::now();
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_tree(&mut child);
             let _ = out_t.join();
             let _ = err_t.join();
             return Err(tr("中断した", "Cancelled"));
         }
         if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_tree(&mut child);
             let _ = out_t.join();
             let _ = err_t.join();
             return Err(tr("時間切れで中断した", "Timed out"));
@@ -325,8 +339,7 @@ fn wait_child(mut child: Child, cancel: &AtomicBool, timeout: Duration) -> Resul
             Ok(Some(st)) => break st,
             Ok(None) => std::thread::sleep(POLL_INTERVAL),
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_tree(&mut child);
                 return Err(e.to_string());
             }
         }

@@ -396,14 +396,14 @@ mod workspace_tests {
         // 新しいワークスペースは空から始まる（説明の文書を混ぜない）
         assert!(list_docs(dir.clone()).unwrap().is_empty());
         assert_eq!(create_workspace_with(&lib, &dir).is_err(), true, "空でないフォルダには作らない");
-        let first = d.join("Notes/f_i.lean").to_string_lossy().into_owned();
+        let first = d.join("Notes").join("f_i.lean").to_string_lossy().into_owned();
         assert_eq!(new_doc_path(dir.clone()), first);
         // ガイド用ワークスペースは独立して作られ、開くたびに最新へ初期化し余計なファイルや添付も掃除する（ADR 0127）
         let g = std::env::temp_dir().join(format!("leanings-guide-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&g);
         let gp = guide_workspace_with(&lib, &g, false).unwrap();
         assert_eq!(gp, g.to_string_lossy());
-        let gdoc = g.join("Notes/f_i.lean");
+        let gdoc = g.join("Notes").join("f_i.lean");
         assert!(std::fs::read_to_string(&gdoc).unwrap().contains("sentence s_w0000 "));
         std::fs::write(&gdoc, "import Leanings\n-- edited\n").unwrap();
         let extra = g.join("Notes/f_j.lean");
