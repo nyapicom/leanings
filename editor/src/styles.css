@@ -1826,6 +1826,154 @@ header .status.loading::before {
 }
 .lean-infoview-goal:first-of-type { border-top: none; padding-top: 0; }
 
+/* インライン診断波線・ホバーツールチップ・Try this クイックフィックス・定義元表示（ADR 0129） */
+.lean-diag-error {
+  text-decoration: underline wavy var(--error);
+  text-underline-offset: 2px;
+}
+.lean-diag-warning {
+  text-decoration: underline wavy var(--derives);
+  text-underline-offset: 2px;
+}
+.lean-diag-info {
+  text-decoration: underline dotted var(--follows);
+  text-underline-offset: 2px;
+}
+.lean-cm .cm-matchingBracket {
+  background: color-mix(in srgb, var(--follows) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--follows) 45%, transparent);
+  border-radius: 2px;
+}
+.cm-tooltip.cm-tooltip-hover {
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  z-index: 65;
+  max-width: 420px;
+}
+.lean-tooltip {
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lean-tooltip-item {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg);
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.lean-tooltip-item:first-child { border-top: none; padding-top: 0; }
+.lean-tooltip-item.sev-1 { color: var(--error); }
+.lean-tooltip-item.sev-2 { color: var(--derives); }
+.lean-tooltip-item.sev-3 { color: var(--follows); }
+
+.lean-trythis-box,
+.lean-def-box {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 6px 8px;
+  font-size: 11.5px;
+}
+.lean-trythis-box {
+  border-color: color-mix(in srgb, var(--follows) 35%, var(--line));
+}
+.lean-trythis-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 4px;
+}
+.lean-trythis-btn {
+  flex: none;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--follows) 45%, transparent);
+  background: color-mix(in srgb, var(--follows) 12%, transparent);
+  color: var(--follows);
+  cursor: pointer;
+}
+.lean-trythis-btn:hover {
+  background: color-mix(in srgb, var(--follows) 22%, transparent);
+}
+.lean-trythis-code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+  word-break: break-word;
+}
+.lean-diag-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.lean-diag-note.sev-2 {
+  border-color: color-mix(in srgb, var(--derives) 40%, var(--line));
+}
+.lean-diag-note.sev-3 {
+  border-color: color-mix(in srgb, var(--follows) 35%, var(--line));
+}
+.lean-diag-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.lean-diag-note.sev-2 .lean-diag-badge {
+  background: color-mix(in srgb, var(--derives) 16%, transparent);
+  color: var(--derives);
+}
+.lean-diag-note.sev-3 .lean-diag-badge {
+  background: color-mix(in srgb, var(--follows) 14%, transparent);
+  color: var(--follows);
+}
+.lean-diag-msg {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg-secondary);
+}
+.lean-def-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.lean-def-head code {
+  color: var(--fg);
+  font-family: var(--font-mono);
+}
+.lean-def-head button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+}
+.lean-def-head button:hover { color: var(--fg); }
+
 /* 証明カード内のコンパクトな前提チップ行（ADR 0123） */
 .premise-pills {
   display: flex;

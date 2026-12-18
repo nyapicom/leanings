@@ -3,13 +3,18 @@ import assert from 'node:assert/strict'
 import {
   applyEmptyProofEdit,
   applyGroupProofEdit,
+  applyTryThisSuggestion,
   buildLabelMap,
   chipDisplayText,
   exactUnicode,
   extractHypPremises,
   hypNameFor,
+  lspCompletionKindToType,
+  mapFilePosToLocal,
+  mapFileRangeToLocal,
   mapLocalToFilePos,
   matchUnicodePrefix,
+  parseTryThis,
   resolveLeanIdent,
   tokenizeLeanRefs,
 } from './leanDisplay.ts'
@@ -158,5 +163,74 @@ describe('leanDisplay', () => {
     assert.equal(target2.proof, null)
     assert.deepEqual(target2.froms, [['s_222222']])
     assert.equal(target2.proofs['s_222222'], 'fun h_222222 => h_222222')
+  })
+
+  it('mapFilePosToLocal・mapFileRangeToLocal がファイル範囲をローカルオフセットへ逆変換する（ADR 0129）', () => {
+    const src = [
+      'import Leanings',
+      '',
+      'sentence s_123456 ≝ ∀ x : Nat, x = x',
+      'sentence s_abcdef ∷ Type',
+      '',
+      'sentence s_abcdef ⇐ s_123456 := by',
+      '  intro h_123456',
+      '  exact? ',
+    ].join('\n')
+
+    const formalEx: ExtraJson = {
+      id: 's_123456',
+      kind: 'formal',
+      range: { start: { line: 2, character: 0 }, end: { line: 2, character: 36 } },
+    }
+    const localFormal = '∀ x : Nat, x = x'
+    // `Nat`（ファイル col 26..29）→ ローカル offset 6..9
+    const r1 = mapFileRangeToLocal(src, formalEx, localFormal, {
+      start: { line: 2, character: 26 },
+      end: { line: 2, character: 29 },
+    })
+    assert.deepEqual(r1, { from: 6, to: 9 })
+    assert.equal(localFormal.slice(r1!.from, r1!.to), 'Nat')
+
+    const proofEx: ExtraJson = {
+      id: 's_abcdef',
+      kind: 'proof',
+      premises: ['s_123456'],
+      range: { start: { line: 5, character: 0 }, end: { line: 7, character: 9 } },
+    }
+    const localProof = 'by\nintro h_123456\nexact? '
+    // 2 行目（ファイル 7 行目）`exact?`（col 2..8）
+    const p = mapFilePosToLocal(src, proofEx, 7, 2)
+    assert.deepEqual(p, { line: 2, character: 0 })
+    const r2 = mapFileRangeToLocal(src, proofEx, localProof, {
+      start: { line: 7, character: 2 },
+      end: { line: 7, character: 8 },
+    })
+    assert.ok(r2)
+    assert.equal(localProof.slice(r2!.from, r2!.to), 'exact?')
+  })
+
+  it('parseTryThis と applyTryThisSuggestion が Lean 4 の提案を解析・適用する（ADR 0129）', () => {
+    // 1 行形式と [apply] 付き
+    assert.deepEqual(parseTryThis('Try this: exact h_123456'), [
+      { replacement: 'exact h_123456', label: 'exact h_123456' },
+    ])
+    assert.deepEqual(parseTryThis('Try this:\n  [apply] simp only [Nat.add_zero]'), [
+      { replacement: 'simp only [Nat.add_zero]', label: 'simp only [Nat.add_zero]' },
+    ])
+    // 複数行形式
+    const multi = parseTryThis('Try this:\n  intro x\n  exact x\n')
+    assert.deepEqual(multi, [{ replacement: 'intro x\nexact x', label: 'intro x …' }])
+    // 無関係なメッセージ
+    assert.deepEqual(parseTryThis('unsolved goals'), [])
+
+    // 適用時に行インデントを保つ
+    const proof = 'by\n  have h := by\n    exact?\n  exact h'
+    const from = proof.indexOf('exact?')
+    const next = applyTryThisSuggestion(proof, { from, to: from + 'exact?'.length }, 'intro x\nexact x')
+    assert.equal(next, 'by\n  have h := by\n    intro x\n    exact x\n  exact h')
+
+    assert.equal(lspCompletionKindToType(3), 'function')
+    assert.equal(lspCompletionKindToType(2), 'method')
+    assert.equal(lspCompletionKindToType(6), 'variable')
   })
 })

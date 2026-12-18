@@ -10,8 +10,18 @@ import { definedUsers, dependents, foundation } from './foundation.ts'
 import { provedEquiv } from './layout.ts'
 import { provedGroups, usedForGroup, usedOf } from './leanResult.ts'
 import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current } from './editor/index.ts'
-import { applyEmptyProofEdit, applyGroupProofEdit, buildLabelMap, extractHypPremises } from './leanDisplay.ts'
+import {
+  applyEmptyProofEdit,
+  applyGroupProofEdit,
+  buildLabelMap,
+  extractHypPremises,
+  mapFileRangeToLocal,
+  parseTryThis,
+  type LocalDiagnostic,
+} from './leanDisplay.ts'
 import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEditor.tsx'
+import type { LspCompletionItem } from './lsp.ts'
+import type { ExtraDiagWithSource, LeanDefinitionResult, LeanPosRequest } from './hooks/useWorkspace.ts'
 import { recall, remember } from './util.ts'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -26,6 +36,8 @@ export function SentencePanel(props: {
   doc: DocJson | null
   /** 形式化・証明のエラー（leanResult.ts の DocErrors.extra） */
   extraErrors: Record<string, string>
+  /** 形式化・証明の全診断（エラー・警告・情報。ADR 0129） */
+  extraDiags?: Record<string, ExtraDiagWithSource[]>
   /** 形式化後に本文や限定が変わった情報（ADR 0111） */
   stale?: StaleInfo
   /** 「誤訳を直す」をこの文に実行する */
@@ -37,17 +49,35 @@ export function SentencePanel(props: {
   /** Lean のチェック完了連番（ゴール再取得のトリガ） */
   checkSeq?: number
   /** Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
-  queryLeanInfo?: (req: {
-    id: string
-    kind: 'formal' | 'proof'
-    premises?: string[]
-    localLine: number
-    localChar: number
-  }) => Promise<LeanInfoResult>
+  queryLeanInfo?: (req: LeanPosRequest) => Promise<LeanInfoResult>
+  /** マウスホバー位置の型情報を問い合わせる（ADR 0129） */
+  queryLeanHover?: (req: LeanPosRequest) => Promise<string | null>
+  /** カーソル位置の LSP 補完候補を問い合わせる（ADR 0129） */
+  queryLeanCompletion?: (req: LeanPosRequest) => Promise<LspCompletionItem[]>
+  /** カーソル位置の定義先を問い合わせる（ADR 0129） */
+  queryLeanDefinition?: (req: LeanPosRequest) => Promise<LeanDefinitionResult | null>
   /** 右の欄で操作した後、編集中の文へフォーカスを戻す */
   backToEditor: (el?: EventTarget | null) => void
 }) {
-  const { editor, cur, sel, outline: o, doc, extraErrors, stale, onFixFormal, onKeepFormal, onAddPremise, checkSeq, queryLeanInfo, backToEditor } = props
+  const {
+    editor,
+    cur,
+    sel,
+    outline: o,
+    doc,
+    extraErrors,
+    extraDiags,
+    stale,
+    onFixFormal,
+    onKeepFormal,
+    onAddPremise,
+    checkSeq,
+    queryLeanInfo,
+    queryLeanHover,
+    queryLeanCompletion,
+    queryLeanDefinition,
+    backToEditor,
+  } = props
   /** 「証明を追加」で開いた空の証明枠（前提なし証明がまだない文用） */
   const [showEmptyFor, setShowEmptyFor] = useState<string | null>(null)
   /** 前提なし証明が既にある文で「証明を追加」を押したときの下書き枠（ADR 0123） */
@@ -75,6 +105,37 @@ export function SentencePanel(props: {
     store.jump({ id, end: true })
     editor.commands.focus()
   }
+  const localDiagsFor = (key: string, localText: string): LocalDiagnostic[] => {
+    const entries = extraDiags?.[key]
+    if (!entries?.length) return []
+    const out: LocalDiagnostic[] = []
+    for (const e of entries) {
+      const r = mapFileRangeToLocal(e.fileSource, e.extra, localText, e.range)
+      if (!r) continue
+      out.push({
+        from: r.from,
+        to: r.to,
+        severity: e.severity,
+        message: e.message,
+        suggestions: parseTryThis(e.message),
+      })
+    }
+    return out
+  }
+  const lspPropsFor = (kind: 'formal' | 'proof', premises?: string[]) => ({
+    queryInfo: queryLeanInfo
+      ? (localLine: number, localChar: number) => queryLeanInfo({ id: sel.id, kind, premises, localLine, localChar })
+      : undefined,
+    queryHover: queryLeanHover
+      ? (localLine: number, localChar: number) => queryLeanHover({ id: sel.id, kind, premises, localLine, localChar })
+      : undefined,
+    queryCompletion: queryLeanCompletion
+      ? (localLine: number, localChar: number) => queryLeanCompletion({ id: sel.id, kind, premises, localLine, localChar })
+      : undefined,
+    queryDefinition: queryLeanDefinition
+      ? (localLine: number, localChar: number) => queryLeanDefinition({ id: sel.id, kind, premises, localLine, localChar })
+      : undefined,
+  })
   const label = (id: string) => labelOf(o, id) || id
   const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
   const established = doc ? establishedOf(doc) : new Set<string>()
@@ -170,11 +231,8 @@ export function SentencePanel(props: {
             labelMap={labelMap}
             readable={readable}
             checkSeq={checkSeq}
-            queryInfo={
-              queryLeanInfo
-                ? (localLine, localChar) => queryLeanInfo({ id: sel.id, kind: 'formal', localLine, localChar })
-                : undefined
-            }
+            diagnostics={localDiagsFor(`formal:${sel.id}`, sel.formal ?? '')}
+            {...lspPropsFor('formal')}
             onJump={jumpTo}
             onChange={(next) => {
               const had = !!sel.formal?.trim()
@@ -379,12 +437,8 @@ export function SentencePanel(props: {
                       isProof
                       autoFocusOffset={autoFocusOffset}
                       checkSeq={checkSeq}
-                      queryInfo={
-                        queryLeanInfo
-                          ? (localLine, localChar) =>
-                              queryLeanInfo({ id: sel.id, kind: 'proof', premises: g, localLine, localChar })
-                          : undefined
-                      }
+                      diagnostics={localDiagsFor(`proof:${sel.id}|${key}`, proofText)}
+                      {...lspPropsFor('proof', g)}
                       onJump={jumpTo}
                       onChange={(next) => {
                         let added = false
@@ -449,12 +503,8 @@ export function SentencePanel(props: {
                     isProof
                     autoFocusOffset={showEmptyFor === sel.id && !hasEmptyProof ? 0 : null}
                     checkSeq={checkSeq}
-                    queryInfo={
-                      queryLeanInfo
-                        ? (localLine, localChar) =>
-                            queryLeanInfo({ id: sel.id, kind: 'proof', premises: [], localLine, localChar })
-                        : undefined
-                    }
+                    diagnostics={localDiagsFor(`proof:${sel.id}|`, sel.proof ?? '')}
+                    {...lspPropsFor('proof', [])}
                     onJump={jumpTo}
                     onChange={(next, head) => {
                       let promoted: number | null = null

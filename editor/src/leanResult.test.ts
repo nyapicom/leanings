@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { errorsOf, provedGroups, usedForGroup, usedOf } from './leanResult.ts'
+import { errorsOf, extraDiagnosticsOf, provedGroups, usedForGroup, usedOf } from './leanResult.ts'
 import type { DocJson, SentenceJson } from './model.ts'
 
 const range = (a: number, b: number): SentenceJson['range'] => ({ start: { line: a, character: 0 }, end: { line: b, character: 0 } })
@@ -31,6 +31,23 @@ test('エラーを文と形式化・証明に結びつける', () => {
   const r = errorsOf(doc, [d(1, '形式化'), d(3, '本文'), d(6, '組'), d(7, '証明'), d(3, '警告', 2)])
   assert.deepEqual(r.sentences, { a: '形式化', b: '本文' })
   assert.deepEqual(r.extra, { 'formal:a': '形式化', 'proof:b|a': '組', 'proof:a|': '証明' })
+
+  const all = extraDiagnosticsOf(doc, [
+    { severity: 1, message: 'err', range: { start: { line: 1, character: 2 }, end: { line: 1, character: 5 } } },
+    { severity: 2, message: 'warn', range: { start: { line: 5, character: 0 }, end: { line: 5, character: 4 } } },
+    { severity: 3, message: 'Try this: exact h_a', range: { start: { line: 6, character: 2 }, end: { line: 6, character: 8 } } },
+    { severity: 2, message: '文の警告（extra外）', range: { start: { line: 3, character: 0 }, end: { line: 3, character: 4 } } },
+  ])
+  assert.equal(all['formal:a']?.length, 1)
+  assert.equal(all['formal:a'][0].severity, 1)
+  assert.equal(all['proof:b|a']?.length, 2)
+  assert.deepEqual(
+    all['proof:b|a'].map((x) => [x.severity, x.message]),
+    [
+      [2, 'warn'],
+      [3, 'Try this: exact h_a'],
+    ],
+  )
 })
 
 test('証明済みの組：書いた前提をすべて使った組と前提 0 個の証明だけ証明済み', () => {

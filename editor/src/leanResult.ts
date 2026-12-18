@@ -1,11 +1,20 @@
 // Lean の結果（Leanings.getDoc の DocJson と診断）を、画面に出す形にする。どれも純粋な関数。
-import { proofKey, sameGroup, type DocJson, type SentenceJson } from './model.ts'
+import { proofKey, sameGroup, type DocJson, type ExtraJson, type SentenceJson } from './model.ts'
+import type { LspRange } from './lsp.ts'
 
 /** 診断のうち、ここで使うもの（LSP の Diagnostic の一部） */
 export interface DiagnosticLike {
   severity?: number
   message: string
-  range: { start: { line: number } }
+  range: { start: { line: number; character?: number }; end?: { line: number; character?: number } }
+}
+
+/** 形式化・証明コマンドに紐づく診断（エラー・警告・情報。ADR 0129） */
+export interface ExtraDiagEntry {
+  extra: ExtraJson
+  severity: 1 | 2 | 3 | 4
+  message: string
+  range: LspRange
 }
 
 export interface DocErrors {
@@ -33,6 +42,34 @@ export function errorsOf(doc: DocJson, diags: DiagnosticLike[]): DocErrors {
     add(extra, e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`, d.message)
   }
   return { sentences, extra }
+}
+
+/**
+ * 形式化・証明のコマンドに含まれる全診断（エラー・警告・情報）をキーごとに集める（ADR 0129）。
+ * `formal:<ID>` / `proof:<ID>|<proofKey>` をキーにする
+ */
+export function extraDiagnosticsOf(doc: DocJson, diags: DiagnosticLike[]): Record<string, ExtraDiagEntry[]> {
+  const out: Record<string, ExtraDiagEntry[]> = {}
+  const within = (r: SentenceJson['range'], line: number) => r.start.line <= line && line <= r.end.line
+  for (const d of diags) {
+    const sev = d.severity
+    if (sev !== 1 && sev !== 2 && sev !== 3 && sev !== 4) continue
+    const line = d.range.start.line
+    const e = (doc.extra ?? []).find((x) => within(x.range, line))
+    if (!e) continue
+    const key = e.kind === 'formal' ? `formal:${e.id}` : `proof:${e.id}|${proofKey(e.premises ?? [])}`
+    const startChar = d.range.start.character ?? 0
+    const endLine = d.range.end?.line ?? line
+    const endChar = d.range.end?.character ?? startChar
+    const entry: ExtraDiagEntry = {
+      extra: e,
+      severity: sev,
+      message: d.message,
+      range: { start: { line, character: startChar }, end: { line: endLine, character: endChar } },
+    }
+    ;(out[key] ??= []).push(entry)
+  }
+  return out
 }
 
 /**

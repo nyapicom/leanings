@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fileUri, LeanClient, type LspTransport } from './lsp.ts'
+import { fileUri, LeanClient, uriToPath, type LspTransport } from './lsp.ts'
 
 function createMockLsp(options?: { failSend?: boolean }) {
   const listeners = new Map<string, ((payload: any) => void)[]>()
@@ -37,6 +37,43 @@ function createMockLsp(options?: { failSend?: boolean }) {
             emit(
               'lsp-message',
               JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { sentences: [], relations: [], problems: [] } }),
+            ),
+          )
+        } else if (m.method === 'textDocument/completion') {
+          queueMicrotask(() =>
+            emit(
+              'lsp-message',
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: m.id,
+                result: {
+                  items: [
+                    {
+                      label: 'add_comm',
+                      kind: 3,
+                      detail: '∀ (n m : Nat), n + m = m + n',
+                      documentation: { kind: 'markdown', value: 'Commutativity of addition' },
+                    },
+                  ],
+                },
+              }),
+            ),
+          )
+        } else if (m.method === 'textDocument/definition') {
+          queueMicrotask(() =>
+            emit(
+              'lsp-message',
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: m.id,
+                result: [
+                  {
+                    targetUri: fileUri('/ws/foo bar.lean'),
+                    targetSelectionRange: { start: { line: 4, character: 2 }, end: { line: 4, character: 8 } },
+                    targetRange: { start: { line: 4, character: 0 }, end: { line: 4, character: 20 } },
+                  },
+                ],
+              }),
             ),
           )
         }
@@ -148,4 +185,26 @@ test('close で該当ファイルの waitDone が解放される', async () => {
   const p = client.waitDone('/ws/a.lean', 1)
   client.close('/ws/a.lean')
   await assert.rejects(p)
+})
+
+test('completion・definition・uriToPath が LSP 応答を正規化して返す（ADR 0129）', async () => {
+  assert.equal(uriToPath(fileUri('/ws/foo bar.lean')), '/ws/foo bar.lean')
+  assert.equal(uriToPath('https://example.com/a'), null)
+
+  const mock = createMockLsp()
+  const client = new LeanClient({ transport: mock.transport })
+  await client.start('/ws/a.lean')
+  client.open('/ws/a.lean', 'a', 1)
+
+  const items = await client.completion('/ws/a.lean', 0, 4)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].label, 'add_comm')
+  assert.equal(items[0].kind, 3)
+  assert.equal(items[0].documentation, 'Commutativity of addition')
+
+  const locs = await client.definition('/ws/a.lean', 0, 4)
+  assert.equal(locs.length, 1)
+  assert.equal(locs[0].path, '/ws/foo bar.lean')
+  assert.deepEqual(locs[0].range.start, { line: 4, character: 2 })
+  client.closeAll()
 })

@@ -1,5 +1,6 @@
 // Lean の式・証明・エラー・ゴールを自然言語の文で読みやすく表示し、Unicode 入力・位置対応を支える純粋ロジック（ADR 0122）。
-import { parsePieces, proofKey, type ExtraJson, type Outline, type Sentence } from './model.ts'
+import { dedent, parsePieces, proofKey, type ExtraJson, type Outline, type Sentence } from './model.ts'
+import type { LspRange } from './lsp.ts'
 
 export interface ResolvedRef {
   raw: string
@@ -238,9 +239,23 @@ export function matchUnicodePrefix(prefix: string): { abbr: string; symbol: stri
   return out
 }
 
+/** 正本ファイルの 1 行目におけるローカル入力欄の開始列（プレフィックス長）を返す */
+function firstLineOffset(first: string, extra: ExtraJson): number | null {
+  const from = extra.range.start.character
+  if (extra.kind === 'proof') {
+    const idx = first.indexOf(':= ', from)
+    return idx < 0 ? null : idx + 3
+  }
+  // formal: `sentence <ID> ∷ <type>` は UI 側が `∷ <type>` で始まる。`≝` は `≝ ` の直後から
+  const colIdx = first.indexOf(' ∷ ', from)
+  if (colIdx >= 0) return colIdx + 1
+  const defIdx = first.indexOf(' ≝ ', from)
+  return defIdx < 0 ? null : defIdx + 3
+}
+
 /**
  * 右パネルの入力欄のローカル位置（0 始まりの line / character）を、
- * 正本 `.lean` ファイル内の LSP Position に変換する（`$/lean/plainGoal`・`hover` 用）。
+ * 正本 `.lean` ファイル内の LSP Position に変換する（`$/lean/plainGoal`・`hover`・`completion`・`definition` 用）。
  */
 export function mapLocalToFilePos(
   fileSource: string,
@@ -255,25 +270,185 @@ export function mapLocalToFilePos(
 
   if (localLine === 0) {
     const first = lines[startLine]
-    const from = extra.range.start.character
-    if (extra.kind === 'proof') {
-      const idx = first.indexOf(':= ', from)
-      if (idx < 0) return null
-      return { line: startLine, character: Math.min(first.length, idx + 3 + localChar) }
-    }
-    // formal: `sentence <ID> ∷ <type>` は UI 側が `∷ <type>` で始まる。`≝` は `≝ ` の直後から
-    const colIdx = first.indexOf(' ∷ ', from)
-    if (colIdx >= 0) {
-      return { line: startLine, character: Math.min(first.length, colIdx + 1 + localChar) }
-    }
-    const defIdx = first.indexOf(' ≝ ', from)
-    if (defIdx < 0) return null
-    return { line: startLine, character: Math.min(first.length, defIdx + 3 + localChar) }
+    const off = firstLineOffset(first, extra)
+    if (off === null) return null
+    return { line: startLine, character: Math.min(first.length, off + localChar) }
   }
 
   const lineText = lines[targetLine]
   const addedIndent = lineText.startsWith('  ') ? 2 : 0
   return { line: targetLine, character: Math.min(lineText.length, addedIndent + localChar) }
+}
+
+/**
+ * 正本 `.lean` ファイル内の LSP Position を、右パネル入力欄のローカル位置（0 始まりの line / character）に逆変換する（ADR 0129）。
+ */
+export function mapFilePosToLocal(
+  fileSource: string,
+  extra: ExtraJson,
+  fileLine: number,
+  fileChar: number,
+): { line: number; character: number } | null {
+  const lines = fileSource.split('\n')
+  const startLine = extra.range.start.line
+  const endLine = extra.range.end.line
+  if (fileLine < startLine || fileLine > endLine || fileLine >= lines.length) return null
+
+  const localLine = fileLine - startLine
+  if (localLine === 0) {
+    const off = firstLineOffset(lines[startLine], extra)
+    if (off === null) return null
+    return { line: 0, character: Math.max(0, fileChar - off) }
+  }
+  const lineText = lines[fileLine]
+  const addedIndent = lineText.startsWith('  ') ? 2 : 0
+  return { line: localLine, character: Math.max(0, fileChar - addedIndent) }
+}
+
+/** ローカルの (line, character) をテキストの文字オフセットに変換する */
+export function localPosToOffset(localText: string, line: number, character: number): number {
+  const lines = localText.split('\n')
+  const clampedLine = Math.max(0, Math.min(line, lines.length - 1))
+  let offset = 0
+  for (let i = 0; i < clampedLine; i++) offset += lines[i].length + 1
+  return offset + Math.max(0, Math.min(character, lines[clampedLine].length))
+}
+
+/**
+ * 正本 `.lean` ファイル内の LSP Range を、右パネル入力欄のローカルオフセット範囲 `{ from, to }` に変換する（ADR 0129）。
+ */
+export function mapFileRangeToLocal(
+  fileSource: string,
+  extra: ExtraJson,
+  localText: string,
+  range: LspRange,
+): { from: number; to: number } | null {
+  const s = mapFilePosToLocal(fileSource, extra, range.start.line, range.start.character)
+  if (!s) return null
+  const e =
+    mapFilePosToLocal(fileSource, extra, range.end.line, range.end.character) ??
+    (range.end.line > extra.range.end.line
+      ? { line: localText.split('\n').length - 1, character: localText.split('\n').at(-1)?.length ?? 0 }
+      : s)
+  const from = localPosToOffset(localText, s.line, s.character)
+  const to = Math.max(from, localPosToOffset(localText, e.line, e.character))
+  return { from, to }
+}
+
+export interface TryThisSuggestion {
+  replacement: string
+  label: string
+}
+
+export interface LocalDiagnostic {
+  from: number
+  to: number
+  severity: 1 | 2 | 3 | 4
+  message: string
+  suggestions: TryThisSuggestion[]
+}
+
+/**
+ * Lean 4 の Info 診断メッセージ（`exact?`, `apply?`, `simp?`, `rw?` 等）から `Try this:` 提案を抽出する（ADR 0129）。
+ */
+export function parseTryThis(message: string): TryThisSuggestion[] {
+  if (!message.includes('Try this:')) return []
+  const lines = message.replace(/\r\n/g, '\n').split('\n')
+  const out: TryThisSuggestion[] = []
+  const seen = new Set<string>()
+  const pushSuggestion = (raw: string) => {
+    const cleaned = dedent(raw.replace(/^\s*\[[^\]]+\]\s*/, '')).trim()
+    if (!cleaned || seen.has(cleaned)) return
+    seen.add(cleaned)
+    const first = cleaned.split('\n')[0]
+    const label = cleaned.includes('\n') ? `${first} …` : first
+    out.push({ replacement: cleaned, label })
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*Try this:(.*)$/)
+    if (!m) continue
+    const inline = m[1].trim()
+    if (inline) {
+      // 1 行形式（ただし後続にインデントされた続き行があれば結合）
+      const block = [inline]
+      while (i + 1 < lines.length && /^[ \t]+\S/.test(lines[i + 1]) && !/^\s*Try this:/.test(lines[i + 1])) {
+        i++
+        block.push(lines[i])
+      }
+      pushSuggestion(block.join('\n'))
+      continue
+    }
+    // 複数行形式：`Try this:` の直後からインデントされた行を集める
+    const block: string[] = []
+    let baseIndent: number | null = null
+    while (i + 1 < lines.length) {
+      const next = lines[i + 1]
+      if (/^\s*Try this:/.test(next)) break
+      if (!next.trim()) {
+        if (block.length) block.push('')
+        i++
+        continue
+      }
+      const indent = next.length - next.trimStart().length
+      if (indent === 0) break
+      if (baseIndent === null) baseIndent = indent
+      block.push(next.slice(Math.min(baseIndent, indent)))
+      i++
+    }
+    while (block.length && !block[block.length - 1].trim()) block.pop()
+    if (block.length) pushSuggestion(block.join('\n'))
+  }
+  return out
+}
+
+/**
+ * `Try this:` 提案をローカルテキストの指定範囲へ適用する。複数行の提案は対象行のインデントに揃える（ADR 0129）。
+ */
+export function applyTryThisSuggestion(
+  localText: string,
+  range: { from: number; to: number },
+  replacement: string,
+): string {
+  const from = Math.max(0, Math.min(range.from, localText.length))
+  const to = Math.max(from, Math.min(range.to, localText.length))
+  const lineStart = localText.lastIndexOf('\n', from - 1) + 1
+  const linePrefix = localText.slice(lineStart, from)
+  const indentMatch = linePrefix.match(/^[ \t]*/)
+  const indent = indentMatch ? indentMatch[0] : ''
+  const indented = replacement
+    .split('\n')
+    .map((l, idx) => (idx === 0 || !l.trim() ? l : indent + l))
+    .join('\n')
+  return localText.slice(0, from) + indented + localText.slice(to)
+}
+
+/** LSP の CompletionItemKind を CodeMirror のアイコン種別文字列に変換する */
+export function lspCompletionKindToType(kind?: number): string | undefined {
+  switch (kind) {
+    case 2:
+      return 'method'
+    case 3:
+    case 4:
+      return 'function'
+    case 5:
+    case 10:
+      return 'property'
+    case 6:
+      return 'variable'
+    case 7:
+    case 8:
+    case 22:
+    case 25:
+      return 'type'
+    case 9:
+      return 'namespace'
+    case 14:
+      return 'keyword'
+    case 21:
+      return 'constant'
+    default:
+      return 'text'
+  }
 }
 
 /**

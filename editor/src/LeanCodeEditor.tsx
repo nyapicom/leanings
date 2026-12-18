@@ -1,23 +1,46 @@
-// 右パネル用の CodeMirror 6 ベース Lean エディタ（ADR 0122）。
-// - Lean 4 シンタックスハイライト
+// 右パネル用の CodeMirror 6 ベース Lean エディタ（ADR 0122・0129）。
+// - Lean 4 シンタックスハイライト、括弧対応、自動閉じ括弧、コメントトグル（⌘/）、インデント引き継ぎ
 // - `s_...` / `h_...` の自然言語本文チップ表示（カーソルを載せると展開、⌘クリックで文へ移動）
 // - バックスラッシュ Unicode 入力（`\forall` → `∀` 等：補完＋空白で自動変換）
-// - `@` / `s_` / `h_` からの文テキスト検索補完
-// - カーソル連動の Tactic ゴール（Infoview）とホバー型表示、およびエラー・ゴール内の ID チップ化
+// - `@` / `s_` / `h_` からの文テキスト検索補完 ＋ Lean LSP 補完（`textDocument/completion`）
+// - インライン診断波線（エラー・警告・情報）、ホバーツールチップ、`Try this:` ワンクリック適用
+// - カーソル連動の Tactic ゴール（Infoview）・ホバー型表示・定義ジャンプ（⌘クリック / F12）
 import { useEffect, useRef, useState } from 'react'
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, keymap, placeholder as cmPlaceholder, type DecorationSet } from '@codemirror/view'
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, type ChangeSpec } from '@codemirror/state'
+import {
+  Decoration,
+  EditorView,
+  hoverTooltip,
+  keymap,
+  placeholder as cmPlaceholder,
+  WidgetType,
+  type DecorationSet,
+  type Tooltip,
+} from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
-import { autocompletion, completionKeymap, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
+import { bracketMatching, HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language'
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+  type Completion,
+  type CompletionContext,
+  type CompletionResult,
+} from '@codemirror/autocomplete'
 import { tags } from '@lezer/highlight'
 import { T } from './i18n/index.ts'
+import type { LspCompletionItem } from './lsp.ts'
+import type { LeanDefinitionResult } from './hooks/useWorkspace.ts'
 import {
+  applyTryThisSuggestion,
   chipDisplayText,
   exactUnicode,
   hypNameFor,
+  lspCompletionKindToType,
   matchUnicodePrefix,
   tokenizeLeanRefs,
+  type LocalDiagnostic,
   type ResolvedRef,
 } from './leanDisplay.ts'
 import { fuzzyScore } from './fuzzy.ts'
@@ -202,6 +225,191 @@ function createChipExtension(initial: ChipConfig) {
 
 const setFocusEffect = StateEffect.define<boolean>()
 
+// ---- インライン診断（波線）とホバーツールチップ（ADR 0129） ----
+
+const setDiagnosticsEffect = StateEffect.define<readonly LocalDiagnostic[]>()
+
+function diagRangeInDoc(doc: EditorState['doc'], d: LocalDiagnostic): { from: number; to: number } | null {
+  const len = doc.length
+  if (len === 0) return null
+  let from = Math.max(0, Math.min(d.from, len))
+  let to = Math.max(from, Math.min(d.to, len))
+  if (from === to) {
+    const line = doc.lineAt(from)
+    if (from < line.to) to = from + 1
+    else if (from > line.from) from = from - 1
+    else return null
+  }
+  return { from, to }
+}
+
+function buildDiagDecorations(state: EditorState, diags: readonly LocalDiagnostic[]): DecorationSet {
+  const items: { from: number; to: number; cls: string }[] = []
+  for (const d of diags) {
+    const r = diagRangeInDoc(state.doc, d)
+    if (!r) continue
+    const cls = d.severity === 1 ? 'lean-diag-error' : d.severity === 2 ? 'lean-diag-warning' : 'lean-diag-info'
+    items.push({ from: r.from, to: r.to, cls })
+  }
+  items.sort((a, b) => a.from - b.from || a.to - b.to)
+  const b = new RangeSetBuilder<Decoration>()
+  for (const it of items) b.add(it.from, it.to, Decoration.mark({ class: it.cls }))
+  return b.finish()
+}
+
+function createDiagExtension(initial: readonly LocalDiagnostic[]) {
+  const listField = StateField.define<readonly LocalDiagnostic[]>({
+    create: () => initial,
+    update: (v, tr) => {
+      for (const e of tr.effects) if (e.is(setDiagnosticsEffect)) return e.value
+      // ドキュメント編集中は古い波線の位置を安全に追従
+      if (tr.docChanged && v.length) {
+        return v.map((d) => ({
+          ...d,
+          from: tr.changes.mapPos(d.from, 1),
+          to: tr.changes.mapPos(d.to, -1),
+        }))
+      }
+      return v
+    },
+  })
+  const decoField = StateField.define<DecorationSet>({
+    create: (s) => buildDiagDecorations(s, initial),
+    update: (prev, tr) => {
+      if (tr.docChanged || tr.effects.some((e) => e.is(setDiagnosticsEffect))) {
+        return buildDiagDecorations(tr.state, tr.state.field(listField))
+      }
+      return prev
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  return { listField, extensions: [listField, decoField] }
+}
+
+function appendChipFormattedText(
+  parent: HTMLElement,
+  text: string,
+  labelMap: ReadonlyMap<string, string>,
+  readable: boolean,
+  onJump?: (id: string) => void,
+) {
+  if (!readable || !labelMap.size) {
+    parent.textContent = text
+    return
+  }
+  for (const seg of tokenizeLeanRefs(text, labelMap)) {
+    if (seg.kind === 'text') {
+      parent.appendChild(document.createTextNode(seg.text))
+    } else {
+      const chip = document.createElement('span')
+      chip.className = seg.isHyp ? 'lean-chip hyp clickable' : 'lean-chip clickable'
+      chip.textContent = chipDisplayText(seg)
+      chip.title = T.leanEditor.chipJumpTitle(seg.full, seg.raw)
+      if (onJump) {
+        chip.onmousedown = (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          onJump(seg.id)
+        }
+      }
+      parent.appendChild(chip)
+    }
+  }
+}
+
+function createHoverExtension(
+  diagField: StateField<readonly LocalDiagnostic[]>,
+  labelMapRef: { current: ReadonlyMap<string, string> },
+  readableRef: { current: boolean },
+  onJumpRef: { current: ((id: string) => void) | undefined },
+  queryHoverRef: { current: ((localLine: number, localChar: number) => Promise<string | null>) | undefined },
+) {
+  return hoverTooltip(
+    async (view, pos): Promise<Tooltip | null> => {
+      const diags = view.state.field(diagField)
+      const hitDiags = diags.filter((d) => {
+        const r = diagRangeInDoc(view.state.doc, d)
+        return r !== null && pos >= r.from && pos <= r.to
+      })
+      const ln = view.state.doc.lineAt(pos)
+      const hoverText = queryHoverRef.current ? await queryHoverRef.current(ln.number - 1, pos - ln.from) : null
+      if (!hitDiags.length && !hoverText) return null
+      return {
+        pos,
+        above: true,
+        create() {
+          const dom = document.createElement('div')
+          dom.className = 'lean-tooltip'
+          for (const d of hitDiags) {
+            const row = document.createElement('pre')
+            row.className = `lean-tooltip-item sev-${d.severity}`
+            appendChipFormattedText(row, d.message, labelMapRef.current, readableRef.current, onJumpRef.current)
+            dom.appendChild(row)
+          }
+          if (hoverText) {
+            const row = document.createElement('pre')
+            row.className = 'lean-tooltip-item hover'
+            appendChipFormattedText(row, hoverText, labelMapRef.current, readableRef.current, onJumpRef.current)
+            dom.appendChild(row)
+          }
+          return { dom }
+        },
+      }
+    },
+    { hoverTime: 280 },
+  )
+}
+
+// ---- Lean 向けコメントトグル（⌘/）とインデント付き改行 ----
+
+function toggleLeanComment(view: EditorView): boolean {
+  const { state } = view
+  const lineNums = new Set<number>()
+  for (const r of state.selection.ranges) {
+    const start = state.doc.lineAt(r.from).number
+    const endPos = r.to > r.from && state.doc.lineAt(r.to).from === r.to ? r.to - 1 : r.to
+    const end = state.doc.lineAt(endPos).number
+    for (let n = start; n <= end; n++) lineNums.add(n)
+  }
+  const lines = [...lineNums].sort((a, b) => a - b).map((n) => state.doc.line(n))
+  const nonEmpty = lines.filter((l) => l.text.trim().length > 0)
+  const target = nonEmpty.length ? nonEmpty : lines
+  const allCommented = target.every((l) => /^\s*--/.test(l.text))
+  const changes: ChangeSpec[] = []
+  if (allCommented) {
+    for (const l of target) {
+      const m = l.text.match(/^(\s*)-- ?/)
+      if (m) changes.push({ from: l.from + m[1].length, to: l.from + m[0].length, insert: '' })
+    }
+  } else {
+    const minIndent = Math.min(...target.map((l) => l.text.length - l.text.trimStart().length))
+    for (const l of target) {
+      const pos = l.from + Math.min(minIndent, l.text.length)
+      changes.push({ from: pos, to: pos, insert: '-- ' })
+    }
+  }
+  if (!changes.length) return false
+  view.dispatch({ changes })
+  return true
+}
+
+function insertLeanNewline(view: EditorView): boolean {
+  const { state } = view
+  const sel = state.selection.main
+  const line = state.doc.lineAt(sel.from)
+  const before = line.text.slice(0, sel.from - line.from)
+  const indentMatch = line.text.match(/^[ \t]*/)
+  let indent = indentMatch ? indentMatch[0] : ''
+  if (/(?:\b(?:by|where|do|with)|:=|=>)\s*$/.test(before)) indent += '  '
+  const insert = '\n' + indent
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    selection: { anchor: sel.from + insert.length },
+    scrollIntoView: true,
+  })
+  return true
+}
+
 // ---- Unicode 記号自動展開（空白・区切り文字で即変換） ----
 
 const UNICODE_TRIGGER_CHARS = new Set([' ', '(', ')', ',', ':', ';', '[', ']', '{', '}'])
@@ -326,6 +534,56 @@ function makeCompletionSource(
   }
 }
 
+// ---- LSP 補完（textDocument/completion。ADR 0129） ----
+
+function makeLspCompletionSource(
+  queryCompletionRef: { current: ((localLine: number, localChar: number) => Promise<LspCompletionItem[]>) | undefined },
+  labelMapRef: { current: ReadonlyMap<string, string> },
+) {
+  return async (ctx: CompletionContext): Promise<CompletionResult | null> => {
+    const query = queryCompletionRef.current
+    if (!query) return null
+    // Unicode（`\`）や文テキスト検索（`@`）の入力中はローカル補完に任せる
+    if (ctx.matchBefore(/\\[A-Za-z0-9_<>:=|.-]*$/) || ctx.matchBefore(/@[^\s()[\]{},:;]*$/)) return null
+
+    const dotMatch = ctx.matchBefore(/\.[A-Za-z0-9_']*$/)
+    const wordMatch = ctx.matchBefore(/[A-Za-z_][A-Za-z0-9_']*$/)
+    if (!ctx.explicit) {
+      if (!dotMatch && (!wordMatch || wordMatch.text.length < 2)) return null
+      // `s_` / `h_` はローカルの文補完が高速に出るので、タイプ中は LSP を待たない（Ctrl+Space なら呼ぶ）
+      if (!dotMatch && wordMatch && /^(?:s_|h_)/.test(wordMatch.text)) return null
+      // 連続入力中の無駄な LSP リクエストを抑える
+      await new Promise<void>((r) => window.setTimeout(r, 180))
+      if (ctx.aborted) return null
+    }
+
+    const ln = ctx.state.doc.lineAt(ctx.pos)
+    const items = await query(ln.number - 1, ctx.pos - ln.from)
+    if (ctx.aborted || !items.length) return null
+
+    const from = dotMatch ? dotMatch.from + 1 : wordMatch ? wordMatch.from : ctx.pos
+    const map = labelMapRef.current
+    const options: Completion[] = items.slice(0, 50).map((it) => {
+      const sentLabel = map.get(it.label)
+      const detailParts: string[] = []
+      if (sentLabel) detailParts.push(`[${sentLabel}]`)
+      if (it.detail) {
+        const clean = it.detail.replace(/\s+/g, ' ').trim()
+        detailParts.push(clean.length > 56 ? clean.slice(0, 56) + '…' : clean)
+      }
+      const applyText = it.textEdit?.newText ?? it.insertText ?? it.label
+      return {
+        label: it.label,
+        detail: detailParts.join(' ') || undefined,
+        info: it.documentation?.trim() || undefined,
+        type: lspCompletionKindToType(it.kind),
+        apply: applyText,
+      }
+    })
+    return { from, options }
+  }
+}
+
 // ---- React コンポーネント：LeanRichText（エラー・ゴール・型内の ID をチップ表示） ----
 
 export function LeanRichText(props: {
@@ -385,8 +643,16 @@ export function LeanCodeEditor(props: {
   autoFocusOffset?: number | null
   /** Lean のチェック完了のたびに増える連番（ゴールを再取得する） */
   checkSeq?: number
+  /** この欄に紐づくローカル診断（エラー・警告・情報・Try this 提案。ADR 0129） */
+  diagnostics?: readonly LocalDiagnostic[]
   /** カーソル位置のゴール・ホバー情報を問い合わせる */
   queryInfo?: (localLine: number, localChar: number) => Promise<LeanInfoResult>
+  /** マウスホバー位置の型情報を問い合わせる（ADR 0129） */
+  queryHover?: (localLine: number, localChar: number) => Promise<string | null>
+  /** カーソル位置の LSP 補完候補を問い合わせる（ADR 0129） */
+  queryCompletion?: (localLine: number, localChar: number) => Promise<LspCompletionItem[]>
+  /** カーソル位置の定義先を問い合わせる（ADR 0129） */
+  queryDefinition?: (localLine: number, localChar: number) => Promise<LeanDefinitionResult | null>
   /** チップをクリック・⌘クリックして対応する文へ移動 */
   onJump?: (id: string) => void
 }) {
@@ -401,7 +667,11 @@ export function LeanCodeEditor(props: {
     isProof = false,
     autoFocusOffset,
     checkSeq,
+    diagnostics = [],
     queryInfo,
+    queryHover,
+    queryCompletion,
+    queryDefinition,
     onJump,
   } = props
   const hostRef = useRef<HTMLDivElement>(null)
@@ -410,6 +680,8 @@ export function LeanCodeEditor(props: {
   onChangeRef.current = onChange
   const labelMapRef = useRef(labelMap)
   labelMapRef.current = labelMap
+  const readableRef = useRef(readable)
+  readableRef.current = readable
   const premisesRef = useRef(premises)
   premisesRef.current = premises
   const formalPropIdsRef = useRef(formalPropIds)
@@ -420,13 +692,35 @@ export function LeanCodeEditor(props: {
   onJumpRef.current = onJump
   const queryInfoRef = useRef(queryInfo)
   queryInfoRef.current = queryInfo
+  const queryHoverRef = useRef(queryHover)
+  queryHoverRef.current = queryHover
+  const queryCompletionRef = useRef(queryCompletion)
+  queryCompletionRef.current = queryCompletion
+  const queryDefinitionRef = useRef(queryDefinition)
+  queryDefinitionRef.current = queryDefinition
   const placeholderComp = useRef(new Compartment())
 
   const [focused, setFocused] = useState(false)
   const [info, setInfo] = useState<LeanInfoResult>({ goals: null, hover: null })
+  const [externalDef, setExternalDef] = useState<Extract<LeanDefinitionResult, { kind: 'external' }> | null>(null)
   const cursorPosRef = useRef<{ line: number; char: number }>({ line: 0, char: 0 })
   const queryTimerRef = useRef<number | undefined>(undefined)
   const reqSeqRef = useRef(0)
+
+  const triggerDefinition = (view: EditorView, pos: number) => {
+    const q = queryDefinitionRef.current
+    if (!q) return
+    const ln = view.state.doc.lineAt(pos)
+    void q(ln.number - 1, pos - ln.from).then((res) => {
+      if (!res) return
+      if (res.kind === 'sentence') {
+        setExternalDef(null)
+        onJumpRef.current?.(res.id)
+      } else {
+        setExternalDef(res)
+      }
+    })
+  }
 
   const scheduleInfo = (line: number, char: number) => {
     cursorPosRef.current = { line, char }
@@ -444,24 +738,59 @@ export function LeanCodeEditor(props: {
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
+    const diagExt = createDiagExtension(diagnostics)
     const view = new EditorView({
       parent: host,
       state: EditorState.create({
         doc: value,
         extensions: [
           history(),
-          keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+          // Lean は識別子に `'` をよく使うため、シングルクォートは自動閉じから外す
+          EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['(', '[', '{', '"'] } }]),
+          closeBrackets(),
+          bracketMatching(),
+          keymap.of([
+            ...completionKeymap,
+            ...closeBracketsKeymap,
+            { key: 'Mod-/', run: toggleLeanComment },
+            {
+              key: 'F12',
+              run: (v) => {
+                triggerDefinition(v, v.state.selection.main.head)
+                return true
+              },
+            },
+            { key: 'Enter', run: insertLeanNewline },
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+          ]),
           leanLanguage,
           syntaxHighlighting(leanHighlight),
           EditorView.lineWrapping,
           placeholderComp.current.of(placeholder ? cmPlaceholder(placeholder) : []),
           unicodeAutoExpand,
           autocompletion({
-            override: [makeCompletionSource(labelMapRef, premisesRef, formalPropIdsRef, isProofRef)],
+            override: [
+              makeCompletionSource(labelMapRef, premisesRef, formalPropIdsRef, isProofRef),
+              makeLspCompletionSource(queryCompletionRef, labelMapRef),
+            ],
             activateOnTyping: true,
-            maxRenderedOptions: 20,
+            maxRenderedOptions: 25,
           }),
           createChipExtension({ labelMap, readable, onJump: (id) => onJumpRef.current?.(id) }),
+          ...diagExt.extensions,
+          createHoverExtension(diagExt.listField, labelMapRef, readableRef, onJumpRef, queryHoverRef),
+          EditorView.domEventHandlers({
+            mousedown: (e, v) => {
+              if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false
+              const pos = v.posAtCoords({ x: e.clientX, y: e.clientY })
+              if (pos === null) return false
+              e.preventDefault()
+              triggerDefinition(v, pos)
+              return true
+            },
+          }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) onChangeRef.current(u.state.doc.toString(), u.state.selection.main.head)
             if (u.focusChanged) {
@@ -501,6 +830,7 @@ export function LeanCodeEditor(props: {
     const cur = view.state.doc.toString()
     if (cur !== value) {
       view.dispatch({ changes: { from: 0, to: cur.length, insert: value } })
+      setExternalDef(null)
     }
   }, [value])
 
@@ -520,6 +850,13 @@ export function LeanCodeEditor(props: {
     })
   }, [labelMap, readable])
 
+  // 診断波線更新（ADR 0129）
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    view.dispatch({ effects: setDiagnosticsEffect.of(diagnostics) })
+  }, [diagnostics])
+
   // Lean の検証が終わったらカーソル位置のゴールを再取得
   useEffect(() => {
     if (!focused || !queryInfo) return
@@ -527,12 +864,70 @@ export function LeanCodeEditor(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkSeq])
 
+  const applySuggestion = (d: LocalDiagnostic, replacement: string) => {
+    const view = viewRef.current
+    const cur = view ? view.state.doc.toString() : value
+    const next = applyTryThisSuggestion(cur, { from: d.from, to: d.to }, replacement)
+    if (view) {
+      view.dispatch({ changes: { from: 0, to: cur.length, insert: next } })
+      view.focus()
+    } else {
+      onChange(next, next.length)
+    }
+  }
+
+  const tryThisItems = diagnostics.flatMap((d) => d.suggestions.map((s) => ({ diag: d, sug: s })))
+  const nonErrorDiags = diagnostics.filter((d) => d.severity === 2 || (d.severity === 3 && d.suggestions.length === 0))
   const showGoals = isProof && focused && info.goals !== null
   const showHover = focused && !!info.hover && (!showGoals || !info.goals?.length)
 
   return (
     <div className={`lean-cm-wrap${isProof ? ' proof' : ''}`}>
       <div className="lean-cm" ref={hostRef} />
+      {tryThisItems.length > 0 && (
+        <div className="lean-trythis-box">
+          <div className="lean-infoview-head">{T.leanEditor.tryThis}</div>
+          {tryThisItems.map(({ diag, sug }, i) => (
+            <div key={i} className="lean-trythis-row">
+              <button
+                className="lean-trythis-btn"
+                title={T.leanEditor.applySuggestionTitle(sug.replacement)}
+                onClick={() => applySuggestion(diag, sug.replacement)}
+              >
+                {T.leanEditor.applySuggestion}
+              </button>
+              <code className="lean-trythis-code">
+                <LeanRichText text={sug.label} labelMap={labelMap} readable={readable} onJump={onJump} />
+              </code>
+            </div>
+          ))}
+        </div>
+      )}
+      {nonErrorDiags.map((d, i) => (
+        <div key={i} className={`lean-diag-note sev-${d.severity}`}>
+          <span className="lean-diag-badge">{d.severity === 2 ? T.leanEditor.warning : T.leanEditor.info}</span>
+          <span className="lean-diag-msg">
+            <LeanRichText text={d.message} labelMap={labelMap} readable={readable} onJump={onJump} />
+          </span>
+        </div>
+      ))}
+      {externalDef && (
+        <div className="lean-def-box">
+          <div className="lean-def-head">
+            <span>
+              {T.leanEditor.definition}: <code title={externalDef.path}>{externalDef.label}</code>
+            </span>
+            <button onClick={() => setExternalDef(null)} title={T.leanEditor.closeDef}>
+              ×
+            </button>
+          </div>
+          {externalDef.hover && (
+            <pre className="lean-infoview-goal">
+              <LeanRichText text={externalDef.hover} labelMap={labelMap} readable={readable} onJump={onJump} />
+            </pre>
+          )}
+        </div>
+      )}
       {showGoals && (
         <div className="lean-infoview" aria-live="polite">
           <div className="lean-infoview-head">{T.leanEditor.goals}</div>

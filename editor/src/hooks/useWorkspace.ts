@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { ask, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { T } from '../i18n/index.ts'
-import { LeanClient, type Diagnostic } from '../lsp.ts'
+import { LeanClient, type Diagnostic, type LspCompletionItem } from '../lsp.ts'
 import { establishedOf, outlineToLean, proofKey, type DocJson, type Outline } from '../model.ts'
 import { mapLocalToFilePos } from '../leanDisplay.ts'
 import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, optimizeScopes, outlineFromFiles, type ScopeNeed } from '../workspace.ts'
@@ -13,10 +13,10 @@ import { store } from '../store.ts'
 import { BACKUP_MODES, type BackupMode } from '../Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
 import type { PaletteItem } from '../Palette.tsx'
-import { definitionsOf, errorsOf, provedGroups, refsOf, usedOf } from '../leanResult.ts'
+import { definitionsOf, errorsOf, extraDiagnosticsOf, provedGroups, refsOf, usedOf, type ExtraDiagEntry } from '../leanResult.ts'
 import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
 import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
-import { recall, remember } from '../util.ts'
+import { baseName, recall, remember } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
 import { dropUnshown, hintHere, provedKey, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
 
@@ -55,6 +55,20 @@ export interface ExternalPending {
   auxChanged: string[]
   reason: 'conflict' | 'ai'
 }
+
+export type ExtraDiagWithSource = ExtraDiagEntry & { fileSource: string }
+
+export interface LeanPosRequest {
+  id: string
+  kind: 'formal' | 'proof'
+  premises?: string[]
+  localLine: number
+  localChar: number
+}
+
+export type LeanDefinitionResult =
+  | { kind: 'sentence'; id: string }
+  | { kind: 'external'; label: string; path: string; line: number; hover: string | null }
 
 export interface UseWorkspaceDeps {
   editor: Editor | null
@@ -101,8 +115,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const [problems, setProblems] = useState<string[]>([])
   const [diags, setDiags] = useState<{ path: string; d: Diagnostic }[]>([])
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
+  const [extraDiags, setExtraDiags] = useState<Record<string, ExtraDiagWithSource[]>>({})
   const [checkSeq, setCheckSeq] = useState(0)
   const lastDoc = useRef<DocJson | null>(null)
+  const syncPromiseRef = useRef<Promise<void> | null>(null)
 
   /** 形式化後に本文・限定が変わった文の検知（ADR 0111）。基準はワークスペースごとに localStorage へ保存 */
   const baselinesRef = useRef<FormalBaselines>({})
@@ -188,7 +204,16 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       sentences: Object.assign({}, ...each.map((e) => e.sentences)) as Record<string, string>,
       extra: Object.assign({}, ...each.map((e) => e.extra)) as Record<string, string>,
     }
+    const allExtraDiags: Record<string, ExtraDiagWithSource[]> = {}
+    for (const [p, d] of files) {
+      const fileSource = lastTexts.current.get(p) ?? ''
+      const grouped = extraDiagnosticsOf(d, fileDiags.current.get(p) ?? [])
+      for (const [k, list] of Object.entries(grouped)) {
+        ;(allExtraDiags[k] ??= []).push(...list.map((entry) => ({ ...entry, fileSource })))
+      }
+    }
     setExtraErrors(errors.extra)
+    setExtraDiags(allExtraDiags)
     setCheckSeq((n) => n + 1)
     whenNotComposing(editor, () => {
       store.setLeanMeta(refsOf(doc), definitionsOf(doc))
@@ -222,66 +247,76 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
    * import はエディタが形式化・証明の参照から決める。書き換えたファイルを import しているファイルは、その後で開き直す（ADR 0064）
    */
   const sync = useCallback(async () => {
-    if (!workspaceRef.current) return
-    // 外部変更と競合中は、書き手が選ぶまでローカル内容で上書きしない（ADR 0125）
-    if (externalPendingRef.current?.reason === 'conflict') return
-    store.settleHomes()
-    // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
-    const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
-    const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, mathlibRef.current ?? [])
-    setCycles(cycles)
-    const changed = new Map<string, string>()
-    for (const [p, part] of files) {
-      const text = outlineToLean(part)
-      const prev = lastTexts.current.get(p)
-      if (text === prev) continue
-      if (prev === undefined && !part.sentences.length) continue
-      changed.set(p, text)
-    }
-    if (o.files?.length)
-      for (const p of lastTexts.current.keys())
-        if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
-    if (!changed.size) {
-      cleanOutlineRef.current = store.outline
-      return
-    }
-    const reopen = new Set<string>()
-    for (const c of changed.keys()) for (const d of dependentsOf(imports, [c])) reopen.add(d)
-    const t0 = performance.now()
-    syncingRef.current = true
-    setStatus(T.app.checking)
-    try {
-      for (const [p, text] of changed) {
-        lastTexts.current.set(p, text)
-        // ガイド表示中の一時編集はディスクへ保存せず、LSP 上のメモリ変更だけで確かめる（ADR 0127）
-        if (!isGuideRef.current) {
-          await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
+    clearTimeout(timer.current)
+    timer.current = undefined
+    const run = (async () => {
+      if (!workspaceRef.current) return
+      // 外部変更と競合中は、書き手が選ぶまでローカル内容で上書きしない（ADR 0125）
+      if (externalPendingRef.current?.reason === 'conflict') return
+      store.settleHomes()
+      // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
+      const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
+      const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
+      const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, mathlibRef.current ?? [])
+      setCycles(cycles)
+      const changed = new Map<string, string>()
+      for (const [p, part] of files) {
+        const text = outlineToLean(part)
+        const prev = lastTexts.current.get(p)
+        if (text === prev) continue
+        if (prev === undefined && !part.sentences.length) continue
+        changed.set(p, text)
+      }
+      if (o.files?.length)
+        for (const p of lastTexts.current.keys())
+          if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
+      if (!changed.size) {
+        cleanOutlineRef.current = store.outline
+        return
+      }
+      const reopen = new Set<string>()
+      for (const c of changed.keys()) for (const d of dependentsOf(imports, [c])) reopen.add(d)
+      const t0 = performance.now()
+      syncingRef.current = true
+      setStatus(T.app.checking)
+      try {
+        for (const [p, text] of changed) {
+          lastTexts.current.set(p, text)
+          // ガイド表示中の一時編集はディスクへ保存せず、LSP 上のメモリ変更だけで確かめる（ADR 0127）
+          if (!isGuideRef.current) {
+            await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
+          }
+        }
+        await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
+        const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
+        for (const p of order) await check(p, lastTexts.current.get(p) ?? '', true)
+        cleanOutlineRef.current = store.outline
+      } catch (e) {
+        return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+      } finally {
+        syncingRef.current = false
+        if (checkQueuedRef.current) {
+          const queued = checkQueuedRef.current
+          checkQueuedRef.current = null
+          void checkExternalRef.current(queued)
         }
       }
-      await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
-      const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
-      for (const p of order) await check(p, lastTexts.current.get(p) ?? '', true)
-      cleanOutlineRef.current = store.outline
-    } catch (e) {
-      return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
-    } finally {
-      syncingRef.current = false
-      if (checkQueuedRef.current) {
-        const queued = checkQueuedRef.current
-        checkQueuedRef.current = null
-        void checkExternalRef.current(queued)
+      applyAll()
+      setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
+      if (!isGuideRef.current && backupRef.current === 'git-auto') {
+        clearTimeout(commitTimer.current)
+        const dir = workspaceRef.current
+        commitTimer.current = window.setTimeout(
+          () => void invoke('git_autocommit', { dir }).catch((e) => setStatus(T.app.autoCommitFailed(String(e)))),
+          AUTOCOMMIT_MS,
+        )
       }
-    }
-    applyAll()
-    setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
-    if (!isGuideRef.current && backupRef.current === 'git-auto') {
-      clearTimeout(commitTimer.current)
-      const dir = workspaceRef.current
-      commitTimer.current = window.setTimeout(
-        () => void invoke('git_autocommit', { dir }).catch((e) => setStatus(T.app.autoCommitFailed(String(e)))),
-        AUTOCOMMIT_MS,
-      )
+    })()
+    syncPromiseRef.current = run
+    try {
+      await run
+    } finally {
+      if (syncPromiseRef.current === run) syncPromiseRef.current = null
     }
   }, [applyAll, check, setStatus])
 
@@ -341,6 +376,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       setDiags([])
       setProblems([])
       setExtraErrors({})
+      setExtraDiags({})
       setCycles([])
       baselinesRef.current = {}
       pushStale({})
@@ -799,37 +835,102 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     if (store.commit(fix.outline, { render: false })) setStatus(T.app.cycleFixed(fix.moved.length))
   }
 
+  /** 未同期の変更があれば先に Lean へ反映する（補完・定義ジャンプの直前用。ADR 0129） */
+  const flushSync = useCallback(async () => {
+    if (timer.current !== undefined) {
+      await sync()
+    } else if (syncPromiseRef.current) {
+      await syncPromiseRef.current
+    }
+  }, [sync])
+
+  /** 右パネルのローカル位置に対応する正本ファイルと LSP Position を探す */
+  const locateExtraPos = useCallback((req: LeanPosRequest) => {
+    const wantKey = proofKey(req.premises ?? [])
+    for (const [path, doc] of fileDocs.current.entries()) {
+      const extra = (doc.extra ?? []).find(
+        (e) =>
+          e.id === req.id &&
+          e.kind === req.kind &&
+          (req.kind === 'formal' || proofKey(e.premises ?? []) === wantKey),
+      )
+      if (!extra) continue
+      const src = lastTexts.current.get(path)
+      if (!src || !lean.current.isOpen(path)) return null
+      const pos = mapLocalToFilePos(src, extra, req.localLine, req.localChar)
+      if (!pos) return null
+      return { path, pos }
+    }
+    return null
+  }, [])
+
   /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
   const queryLeanInfo = useCallback(
-    async (req: {
-      id: string
-      kind: 'formal' | 'proof'
-      premises?: string[]
-      localLine: number
-      localChar: number
-    }): Promise<{ goals: string[] | null; hover: string | null }> => {
-      const wantKey = proofKey(req.premises ?? [])
-      for (const [path, doc] of fileDocs.current.entries()) {
-        const extra = (doc.extra ?? []).find(
-          (e) =>
-            e.id === req.id &&
-            e.kind === req.kind &&
-            (req.kind === 'formal' || proofKey(e.premises ?? []) === wantKey),
-        )
-        if (!extra) continue
-        const src = lastTexts.current.get(path)
-        if (!src || !lean.current.isOpen(path)) return { goals: null, hover: null }
-        const pos = mapLocalToFilePos(src, extra, req.localLine, req.localChar)
-        if (!pos) return { goals: null, hover: null }
-        const [goals, hover] = await Promise.all([
-          req.kind === 'proof' ? lean.current.plainGoal(path, pos.line, pos.character) : Promise.resolve(null),
-          lean.current.hover(path, pos.line, pos.character),
-        ])
-        return { goals, hover }
-      }
-      return { goals: null, hover: null }
+    async (req: LeanPosRequest): Promise<{ goals: string[] | null; hover: string | null }> => {
+      const hit = locateExtraPos(req)
+      if (!hit) return { goals: null, hover: null }
+      const [goals, hover] = await Promise.all([
+        req.kind === 'proof' ? lean.current.plainGoal(hit.path, hit.pos.line, hit.pos.character) : Promise.resolve(null),
+        lean.current.hover(hit.path, hit.pos.line, hit.pos.character),
+      ])
+      return { goals, hover }
     },
-    [],
+    [locateExtraPos],
+  )
+
+  /** マウスホバー位置の型情報を問い合わせる（ADR 0129） */
+  const queryLeanHover = useCallback(
+    async (req: LeanPosRequest): Promise<string | null> => {
+      const hit = locateExtraPos(req)
+      if (!hit) return null
+      return lean.current.hover(hit.path, hit.pos.line, hit.pos.character)
+    },
+    [locateExtraPos],
+  )
+
+  /** カーソル位置の LSP 補完候補を問い合わせる（未同期の変更を先に反映する。ADR 0129） */
+  const queryLeanCompletion = useCallback(
+    async (req: LeanPosRequest): Promise<LspCompletionItem[]> => {
+      await flushSync()
+      const hit = locateExtraPos(req)
+      if (!hit) return []
+      return lean.current.completion(hit.path, hit.pos.line, hit.pos.character)
+    },
+    [flushSync, locateExtraPos],
+  )
+
+  /** カーソル位置の定義先を問い合わせる（ワークスペース内の文なら ID、外部ならパスと型を返す。ADR 0129） */
+  const queryLeanDefinition = useCallback(
+    async (req: LeanPosRequest): Promise<LeanDefinitionResult | null> => {
+      await flushSync()
+      const hit = locateExtraPos(req)
+      if (!hit) return null
+      const locs = await lean.current.definition(hit.path, hit.pos.line, hit.pos.character)
+      const loc = locs[0]
+      if (!loc) return null
+      if (loc.path) {
+        const doc = fileDocs.current.get(loc.path)
+        if (doc) {
+          const line = loc.range.start.line
+          const within = (r: { start: { line: number }; end: { line: number } }) => r.start.line <= line && line <= r.end.line
+          const ex = (doc.extra ?? []).find((e) => within(e.range))
+          if (ex) return { kind: 'sentence', id: ex.id }
+          const sent = doc.sentences.find((s) => within(s.range))
+          if (sent) return { kind: 'sentence', id: sent.id }
+        }
+      }
+      const hover = await lean.current.hover(hit.path, hit.pos.line, hit.pos.character)
+      const targetPath = loc.path ?? loc.uri
+      const lineNum = loc.range.start.line + 1
+      return {
+        kind: 'external',
+        label: `${baseName(targetPath)}:${lineNum}`,
+        path: targetPath,
+        line: lineNum,
+        hover,
+      }
+    },
+    [flushSync, locateExtraPos],
   )
 
   return {
@@ -850,6 +951,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     problems,
     diags,
     extraErrors,
+    extraDiags,
     checkSeq,
     staleMap,
     needLean,
@@ -874,6 +976,9 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     confirmFormal,
     fixCycle,
     queryLeanInfo,
+    queryLeanHover,
+    queryLeanCompletion,
+    queryLeanDefinition,
     externalPending,
     checkExternalChanges,
     applyExternalReload,

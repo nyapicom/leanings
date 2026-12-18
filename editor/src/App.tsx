@@ -1070,6 +1070,7 @@ export default function App() {
                   outline={o}
                   doc={ws.lastDoc.current}
                   extraErrors={ws.extraErrors}
+                  extraDiags={ws.extraDiags}
                   stale={ws.staleMap[sel.id]}
                   onFixFormal={() => {
                     const fix = ai.aiCommands.find((c) => c.id === 'builtin:fix-formal')
@@ -1079,6 +1080,9 @@ export default function App() {
                   onAddPremise={(id, group) => pickPremiseFor(id, group)}
                   checkSeq={ws.checkSeq}
                   queryLeanInfo={ws.queryLeanInfo}
+                  queryLeanHover={ws.queryLeanHover}
+                  queryLeanCompletion={ws.queryLeanCompletion}
+                  queryLeanDefinition={ws.queryLeanDefinition}
                   backToEditor={backToEditor}
                 />
               ) : (

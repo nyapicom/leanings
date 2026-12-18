@@ -4,16 +4,50 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { DocJson } from './model.ts'
 
+export interface LspRange {
+  start: { line: number; character: number }
+  end: { line: number; character: number }
+}
+
 export interface Diagnostic {
-  range: { start: { line: number; character: number }; end: { line: number; character: number } }
-  severity?: number // 1: エラー, 2: 警告, 3: 情報
+  range: LspRange
+  severity?: number // 1: エラー, 2: 警告, 3: 情報, 4: ヒント
   message: string
+}
+
+export interface LspCompletionItem {
+  label: string
+  kind?: number
+  detail?: string
+  documentation?: string
+  insertText?: string
+  textEdit?: { range: LspRange; newText: string }
+  sortText?: string
+}
+
+export interface LspLocation {
+  uri: string
+  path: string | null
+  range: LspRange
 }
 
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: any }
 
 export function fileUri(path: string): string {
   return 'file://' + path.split('/').map(encodeURIComponent).join('/')
+}
+
+export function uriToPath(uri: string): string | null {
+  if (!uri.startsWith('file://')) return null
+  try {
+    return uri
+      .slice('file://'.length)
+      .split('/')
+      .map(decodeURIComponent)
+      .join('/')
+  } catch {
+    return null
+  }
 }
 
 /** 言語サーバーに同時に開いておくファイルの上限（LRU で古いアイドルなファイルから閉じる） */
@@ -81,7 +115,15 @@ export class LeanClient {
     if (root === this.root) return
     this.resetState(T.lsp.closed)
     this.root = await this.transport.invoke<string>('lsp_start', { docPath: path })
-    await this.request('initialize', { processId: null, rootUri: fileUri(this.root), capabilities: {} })
+    await this.request('initialize', {
+      processId: null,
+      rootUri: fileUri(this.root),
+      capabilities: {
+        textDocument: {
+          completion: { completionItem: { snippetSupport: false } },
+        },
+      },
+    })
     this.notify('initialized', {})
   }
 
@@ -318,6 +360,82 @@ export class LeanClient {
       return raw.replace(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g, (_m: string, body: string) => body.trim()).trim() || null
     } catch {
       return null
+    } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
+  /** カーソル位置の LSP 補完候補（`textDocument/completion`。ADR 0129） */
+  async completion(path: string, line: number, character: number): Promise<LspCompletionItem[]> {
+    const f = this.touch(path)
+    if (!f) return []
+    f.busy++
+    try {
+      const r = await this.request('textDocument/completion', {
+        textDocument: { uri: fileUri(path) },
+        position: { line, character },
+      })
+      const raw: any[] = Array.isArray(r) ? r : Array.isArray(r?.items) ? r.items : []
+      return raw
+        .filter((it) => it && typeof it.label === 'string')
+        .map((it): LspCompletionItem => {
+          const doc =
+            typeof it.documentation === 'string'
+              ? it.documentation
+              : typeof it.documentation?.value === 'string'
+                ? it.documentation.value
+                : undefined
+          const textEdit =
+            it.textEdit && typeof it.textEdit.newText === 'string' && it.textEdit.range
+              ? { range: it.textEdit.range as LspRange, newText: it.textEdit.newText as string }
+              : undefined
+          return {
+            label: it.label,
+            kind: typeof it.kind === 'number' ? it.kind : undefined,
+            detail: typeof it.detail === 'string' ? it.detail : undefined,
+            documentation: doc,
+            insertText: typeof it.insertText === 'string' ? it.insertText : undefined,
+            textEdit,
+            sortText: typeof it.sortText === 'string' ? it.sortText : undefined,
+          }
+        })
+    } catch {
+      return []
+    } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
+  /** カーソル位置の定義先（`textDocument/definition`。ADR 0129） */
+  async definition(path: string, line: number, character: number): Promise<LspLocation[]> {
+    const f = this.touch(path)
+    if (!f) return []
+    f.busy++
+    try {
+      const r = await this.request('textDocument/definition', {
+        textDocument: { uri: fileUri(path) },
+        position: { line, character },
+      })
+      if (!r) return []
+      const arr: any[] = Array.isArray(r) ? r : [r]
+      const out: LspLocation[] = []
+      for (const item of arr) {
+        if (!item) continue
+        if (typeof item.uri === 'string' && item.range) {
+          out.push({ uri: item.uri, path: uriToPath(item.uri), range: item.range as LspRange })
+        } else if (typeof item.targetUri === 'string' && (item.targetSelectionRange || item.targetRange)) {
+          out.push({
+            uri: item.targetUri,
+            path: uriToPath(item.targetUri),
+            range: (item.targetSelectionRange ?? item.targetRange) as LspRange,
+          })
+        }
+      }
+      return out
+    } catch {
+      return []
     } finally {
       f.busy--
       this.evictIfNeeded(path)
