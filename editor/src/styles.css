@@ -499,6 +499,7 @@ main { flex: 1; display: flex; min-height: 0; }
   border: 1px dashed color-mix(in srgb, var(--muted) 55%, transparent);
   border-radius: var(--radius-sm);
   vertical-align: 0.12em;
+  white-space: nowrap;
   user-select: none;
 }
 
@@ -514,6 +515,7 @@ main { flex: 1; display: flex; min-height: 0; }
   border: 1px solid color-mix(in srgb, var(--refutes) 40%, transparent);
   border-radius: var(--radius-sm);
   vertical-align: 0.12em;
+  white-space: nowrap;
   user-select: none;
 }
 
@@ -551,6 +553,7 @@ main { flex: 1; display: flex; min-height: 0; }
   border: 1px solid color-mix(in srgb, var(--qualifies) 35%, transparent);
   border-radius: var(--radius-sm);
   vertical-align: 0.12em;
+  white-space: nowrap;
   user-select: none;
 }
 
