@@ -105,7 +105,13 @@ export function mergeDocs(docs: DocJson[]): DocJson {
 
 /** パスのモジュール名（Lake プロジェクトの根からの相対パス。`Docs/A.lean` → `Docs.A`） */
 export function moduleOf(path: string, root: string): string {
-  const rel = path.startsWith(root + '/') ? path.slice(root.length + 1) : path
+  const np = path.replace(/\\/g, '/')
+  const nr = root.replace(/\\/g, '/').replace(/\/+$/, '')
+  const rel =
+    np.startsWith(nr + '/') ||
+    (/^[A-Za-z]:\//.test(nr) && /^[A-Za-z]:\//.test(np) && nr[0].toLowerCase() === np[0].toLowerCase() && np.slice(1).startsWith(nr.slice(1) + '/'))
+      ? np.slice(nr.length + 1)
+      : np
   // 識別子にならない名前（`concept-v2` など）は «» で囲む
   return rel
     .replace(/\.lean$/, '')
@@ -321,8 +327,13 @@ export function cycleFix(
 
 /** 循環の自動解消（ADR 0075・0110）で新しいファイルを置くパス（パスの順で base の直後） */
 function nextSplitPath(o: Outline, base: string): string | null {
+  const sep = base.includes('\\') && !base.includes('/') ? '\\' : '/'
   const dir = base.replace(/\.lean$/, '')
-  const entries = (o.files ?? []).filter((f) => f.path.startsWith(dir + '/')).map((f) => f.path.slice(dir.length + 1).split('/')[0])
+  const ndir = dir.replace(/\\/g, '/')
+  const entries = (o.files ?? [])
+    .map((f) => f.path.replace(/\\/g, '/'))
+    .filter((p) => p.startsWith(ndir + '/'))
+    .map((p) => p.slice(ndir.length + 1).split('/')[0])
   const keys: string[] = []
   for (const e of entries) {
     const m = /^f_([0-9a-z]+)(\.lean)?$/.exec(e)
@@ -330,7 +341,7 @@ function nextSplitPath(o: Outline, base: string): string | null {
     keys.push(m[1])
   }
   const hi = keys.length ? keys.reduce((a, b) => (a < b ? a : b)) : null
-  return `${dir}/f_${keyBetween('', hi)}.lean`
+  return `${dir}${sep}f_${keyBetween('', hi)}.lean`
 }
 
 const resolvedTried = new WeakSet<Outline>()
@@ -544,8 +555,13 @@ export function splitFile(o: Outline, path: string, chunk = CHUNK): Outline | nu
   if (tops.length) tries.push([tops, ...pack(units.filter((u) => !u.head).map((u) => u.ids))])
   tries.push(pack(units.map((u) => u.ids)))
   // 新しいファイルは元のファイルと同じ名前のフォルダの、今ある中身より前（パスの順で元のファイルの直後）
+  const sep = path.includes('\\') && !path.includes('/') ? '\\' : '/'
   const dir = path.replace(/\.lean$/, '')
-  const entries = (o.files ?? []).filter((f) => f.path.startsWith(dir + '/')).map((f) => f.path.slice(dir.length + 1).split('/')[0])
+  const ndir = dir.replace(/\\/g, '/')
+  const entries = (o.files ?? [])
+    .map((f) => f.path.replace(/\\/g, '/'))
+    .filter((p) => p.startsWith(ndir + '/'))
+    .map((p) => p.slice(ndir.length + 1).split('/')[0])
   const keys: string[] = []
   for (const e of entries) {
     const m = /^f_([0-9a-z]+)(\.lean)?$/.exec(e)
@@ -562,7 +578,7 @@ export function splitFile(o: Outline, path: string, chunk = CHUNK): Outline | nu
     let key = ''
     for (const c of chunks.slice(1)) {
       key = keyBetween(key, hi)
-      const p = `${dir}/f_${key}.lean`
+      const p = `${dir}${sep}f_${key}.lean`
       created.push({ path: p, header: 'import Leanings' })
       for (const id of c) moved[id] = p
     }

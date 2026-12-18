@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
+import { baseName, dirName, joinPath, relativeTo, samePath } from './util.ts'
 import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, optimizeScopes, resolveCycles, scopeGraph, scopeNeeds, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
@@ -364,4 +365,15 @@ test('関係の証明は子のあるファイルと関係宣言元の最初の�
     },
   ])
   assert.deepEqual(scopeGraph(ws).imports.get('/w/B.lean'), ['/w/A.lean', '/w/C.lean'])
+})
+
+test('Windows パスでのモジュール名・パス操作（ADR 0132）', () => {
+  assert.equal(moduleOf('C:\\Users\\a\\ws\\Notes\\f_i.lean', 'C:\\Users\\a\\ws'), 'Notes.f_i')
+  assert.equal(moduleOf('c:\\Users\\a\\ws\\Notes\\concept-v2.lean', 'C:\\Users\\a\\ws'), 'Notes.«concept-v2»')
+  assert.equal(baseName('C:\\Users\\a\\ws\\Notes\\f_i.lean'), 'f_i.lean')
+  assert.equal(dirName('C:\\Users\\a\\ws\\Notes\\f_i.lean'), 'C:\\Users\\a\\ws\\Notes')
+  assert.equal(joinPath('C:\\Users\\a\\ws', '.leanings', 'commands'), 'C:\\Users\\a\\ws\\.leanings\\commands')
+  assert.equal(joinPath('/Users/a/ws', '.leanings', 'commands'), '/Users/a/ws/.leanings/commands')
+  assert.equal(relativeTo('C:\\Users\\a\\ws', 'C:\\Users\\a\\ws\\Notes\\f_i.lean'), 'Notes/f_i.lean')
+  assert.equal(samePath('C:\\Users\\a\\f_i.lean', 'c:/Users/a/f_i.lean'), true)
 })

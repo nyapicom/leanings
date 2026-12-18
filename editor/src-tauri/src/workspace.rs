@@ -13,7 +13,8 @@ pub fn default_doc_path() -> Option<String> {
         return None;
     }
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean/Docs/concept-v2.lean");
-    Some(p.canonicalize().unwrap_or(p).to_string_lossy().into_owned())
+    let p = crate::env::strip_unc(p.canonicalize().unwrap_or(p));
+    Some(p.to_string_lossy().into_owned())
 }
 
 /// ワークスペース（フォルダ）の中の Leanings の文書（`import Leanings` を含む .lean ファイル）。
@@ -353,12 +354,29 @@ pub fn write_view(dir: String, id: String, html: String) -> Result<(), String> {
     std::fs::write(&p, html).map_err(|e| e.to_string())
 }
 
-/// ファイルを既定のアプリで開く（macOS の open）
+/// ファイルを既定のアプリで開く
 #[tauri::command]
 pub fn open_path(path: String) -> Result<(), String> {
-    Command::new("open")
-        .arg(&path)
-        .status()
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", &path]);
+        crate::env::no_window(&mut c);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    cmd.status()
         .map_err(|e| e.to_string())
         .and_then(|s| if s.success() { Ok(()) } else { Err(tr(&format!("開けない：{path}"), &format!("Cannot open: {path}"))) })
 }

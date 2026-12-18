@@ -16,7 +16,7 @@ import type { PaletteItem } from '../Palette.tsx'
 import { definitionsOf, errorsOf, extraDiagnosticsOf, provedGroups, refsOf, usedOf, type ExtraDiagEntry } from '../leanResult.ts'
 import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
 import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
-import { baseName, recall, remember } from '../util.ts'
+import { baseName, dirName, joinPath, recall, remember, samePath } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
 import { dropUnshown, hintHere, provedKey, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
 
@@ -501,7 +501,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         if (workspaceRef.current !== dir) return
         const changedSet = new Set(docChanged)
         const needRecheckAll = auxChanged.length > 0 || sources.some((s) => !fileDocs.current.has(s.path))
-        const changedStems = [...changedSet].map((p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.lean$/, ''))
+        const changedStems = [...changedSet].map((p) => baseName(p).replace(/\.lean$/, ''))
         await lean.current.start(list[0])
         const loaded = await mapLimit(sources, LOAD_CONCURRENCY, async ({ path: p, source }) => {
           const prev = lastTexts.current.get(p)
@@ -638,7 +638,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     started.current = true
     ;(async () => {
       const def: string | null = await invoke('default_doc_path')
-      const ws = recall('workspace') ?? (def ? def.slice(0, def.lastIndexOf('/')) : null)
+      const ws = recall('workspace') ?? (def ? dirName(def) : null)
       if (ws) await openWorkspace(ws)
       else setStatus(T.app.chooseOrCreate)
     })()
@@ -703,8 +703,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
 
   /** 新しいワークスペース（ADR 0065）：Leanings を使う Lake プロジェクトを作り、説明の文書を入れて開く */
   const newWorkspace = async () => {
-    const parent = workspace ? workspace.slice(0, workspace.lastIndexOf('/')) : undefined
-    const dir = await saveDialog({ title: T.app.newWorkspace, defaultPath: parent ? `${parent}/${T.app.newWorkspaceName}` : T.app.newWorkspaceName })
+    const parent = workspace ? dirName(workspace) : undefined
+    const dir = await saveDialog({ title: T.app.newWorkspace, defaultPath: parent ? joinPath(parent, T.app.newWorkspaceName) : T.app.newWorkspaceName })
     if (!dir) return
     try {
       await invoke('create_workspace', { dir })
@@ -827,10 +827,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   /** 循環になる参照を、文の置き場を移して直す（ADR 0075） */
   const fixCycle = (c: ScopeNeed) => {
     const o = store.outline
-    const dir = c.to.slice(0, c.to.lastIndexOf('/'))
+    const dir = dirName(c.to)
     const taken = new Set((o.files ?? []).map((f) => f.path))
     let path = ''
-    do path = `${dir}/f_${Math.random().toString(16).slice(2, 8)}.lean`
+    do path = joinPath(dir, `f_${Math.random().toString(16).slice(2, 8)}.lean`)
     while (taken.has(path) || lastTexts.current.has(path))
     const fix = cycleFix(o, c, path)
     if (!fix) return setStatus(T.app.noCycleFix)
@@ -916,7 +916,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       const loc = locs[0]
       if (!loc) return null
       if (loc.path) {
-        const doc = fileDocs.current.get(loc.path)
+        const doc = fileDocs.current.get(loc.path) ?? [...fileDocs.current.entries()].find(([k]) => samePath(k, loc.path!))?.[1]
         if (doc) {
           const line = loc.range.start.line
           const within = (r: { start: { line: number }; end: { line: number } }) => r.start.line <= line && line <= r.end.line

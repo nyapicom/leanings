@@ -225,3 +225,31 @@ test('evalSnippet RPC が現在のファイルの環境上でコマンドを評�
   assert.deepEqual(res, { messages: [{ severity: 'info', text: 'eval:#check Nat' }] })
   client.closeAll()
 })
+
+test('Windows パスの fileUri・uriToPath・診断 URI 照合（ADR 0132）', async () => {
+  const win = 'C:\\Users\\demo\\my notes\\f_i.lean'
+  assert.equal(fileUri(win), 'file:///C:/Users/demo/my%20notes/f_i.lean')
+  assert.equal(uriToPath('file:///C:/Users/demo/my%20notes/f_i.lean'), win)
+  assert.equal(uriToPath('file:///c%3A/Users/demo/my%20notes/f_i.lean'), 'c:\\Users\\demo\\my notes\\f_i.lean')
+
+  const mock = createMockLsp()
+  const diags: { path: string; n: number }[] = []
+  const client = new LeanClient({ transport: mock.transport })
+  client.onDiagnostics = (path, list) => diags.push({ path, n: list.length })
+  await client.start(win)
+  client.open(win, 'a', 1)
+  // Lean LSP が小文字ドライブ・%3A で返してきても同じファイルに届く
+  mock.emit(
+    'lsp-message',
+    JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'textDocument/publishDiagnostics',
+      params: {
+        uri: 'file:///c%3A/Users/demo/my%20notes/f_i.lean',
+        diagnostics: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }, message: 'err' }],
+      },
+    }),
+  )
+  assert.deepEqual(diags, [{ path: win, n: 1 }])
+  client.closeAll()
+})

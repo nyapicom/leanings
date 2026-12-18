@@ -30,14 +30,21 @@ pub fn run() {
         .manage(watcher::WatcherState::default())
         .register_uri_scheme_protocol("leanings-view", |_ctx, req| views::handle_protocol(req.uri().path()))
         .setup(|app| {
-            // アプリのメニューに「設定…」（⌘,）を足す（ADR 0025）。押されたら画面に知らせる
+            // アプリのメニューに「設定…」（⌘, / Ctrl+,）を足す（ADR 0025）。押されたら画面に知らせる
             let handle = app.handle();
             let menu = tauri::menu::Menu::default(handle)?;
-            #[cfg(target_os = "macos")]
-            if let Some(tauri::menu::MenuItemKind::Submenu(app_menu)) = menu.items()?.into_iter().next() {
+            if let Some(tauri::menu::MenuItemKind::Submenu(first_menu)) = menu.items()?.into_iter().next() {
                 let settings = tauri::menu::MenuItem::with_id(handle, "settings", i18n::settings_label(), true, Some("CmdOrCtrl+,"))?;
-                app_menu.insert(&settings, 2)?;
-                app_menu.insert(&tauri::menu::PredefinedMenuItem::separator(handle)?, 3)?;
+                #[cfg(target_os = "macos")]
+                {
+                    first_menu.insert(&settings, 2)?;
+                    first_menu.insert(&tauri::menu::PredefinedMenuItem::separator(handle)?, 3)?;
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    first_menu.prepend(&tauri::menu::PredefinedMenuItem::separator(handle)?)?;
+                    first_menu.prepend(&settings)?;
+                }
             }
             app.set_menu(menu)?;
             Ok(())

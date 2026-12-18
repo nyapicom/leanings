@@ -107,10 +107,10 @@ fn models_of(id: &str, bin: &Path, env_path: &str) -> (Vec<Model>, Vec<String>) 
             strs(CLAUDE_EFFORTS),
         ),
         "codex" => {
-            let models = Command::new(bin)
-                .args(["debug", "models"])
-                .env("PATH", env_path)
-                .stdin(Stdio::null())
+            let mut cmd = Command::new(bin);
+            cmd.args(["debug", "models"]).env("PATH", env_path).stdin(Stdio::null());
+            crate::env::no_window(&mut cmd);
+            let models = cmd
                 .output()
                 .ok()
                 .and_then(|o| codex_models(&String::from_utf8_lossy(&o.stdout)))
@@ -127,10 +127,10 @@ fn models_of(id: &str, bin: &Path, env_path: &str) -> (Vec<Model>, Vec<String>) 
             (models, efforts)
         }
         "agy" => {
-            let models = Command::new(bin)
-                .arg("models")
-                .env("PATH", env_path)
-                .stdin(Stdio::null())
+            let mut cmd = Command::new(bin);
+            cmd.arg("models").env("PATH", env_path).stdin(Stdio::null());
+            crate::env::no_window(&mut cmd);
+            let models = cmd
                 .output()
                 .ok()
                 .filter(|o| o.status.success())
@@ -190,12 +190,10 @@ fn codex_models(json: &str) -> Option<Vec<Model>> {
 fn detect_one(k: &Known, path: &str) -> Found {
     let p = which(k.bin, path);
     let version = p.as_ref().and_then(|p| {
-        let o = Command::new(p)
-            .arg("--version")
-            .env("PATH", path)
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+        let mut cmd = Command::new(p);
+        cmd.arg("--version").env("PATH", path).stdin(Stdio::null());
+        crate::env::no_window(&mut cmd);
+        let o = cmd.output().ok()?;
         let v = String::from_utf8_lossy(&o.stdout)
             .lines()
             .find(|l| !l.trim().is_empty())?
@@ -367,10 +365,21 @@ fn run_blocking(provider: Provider, prompt: String, path: String, job_id: Option
     let mut stdin_prompt = false;
     let mut cmd = match (provider.id.as_str(), &provider.command) {
         (_, Some(c)) => {
-            // ユーザーが書いたコマンド：ログインシェルで動かし、プロンプトは標準入力に渡す
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-            let mut c2 = Command::new(shell);
-            c2.args(["-lc", c]);
+            // ユーザーが書いたコマンド：シェルで動かし、プロンプトは標準入力に渡す
+            #[cfg(windows)]
+            let c2 = {
+                let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+                let mut cmd = Command::new(shell);
+                cmd.args(["/C", c]);
+                cmd
+            };
+            #[cfg(not(windows))]
+            let c2 = {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+                let mut cmd = Command::new(shell);
+                cmd.args(["-lc", c]);
+                cmd
+            };
             stdin_prompt = true;
             c2
         }
@@ -451,6 +460,7 @@ fn run_blocking(provider: Provider, prompt: String, path: String, job_id: Option
         .env("PATH", &env_path)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    crate::env::no_window(&mut cmd);
     cmd.stdin(if stdin_prompt {
         Stdio::piped()
     } else {

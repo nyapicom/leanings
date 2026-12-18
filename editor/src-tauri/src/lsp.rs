@@ -53,13 +53,16 @@ pub fn lsp_start(app: AppHandle, state: State<AppState>, doc_path: String) -> Re
     let mut lsp = shared.lock().unwrap();
     lsp.stop();
     let gen = lsp.generation;
-    let mut child = Command::new(crate::env::lake_path())
-        .arg("serve")
+    let mut cmd = Command::new(crate::env::lake_path());
+    cmd.arg("serve")
         .current_dir(&root)
+        .env("PATH", crate::env::full_path())
         .env("LEANINGS_LANG", crate::i18n::lang_code())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    crate::env::no_window(&mut cmd);
+    let mut child = cmd
         .spawn()
         .map_err(|e| tr(&format!("lake serve を起動できない：{e}"), &format!("Cannot start lake serve: {e}")))?;
     let stdout = child.stdout.take().unwrap();

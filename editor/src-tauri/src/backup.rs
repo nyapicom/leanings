@@ -52,8 +52,14 @@ pub fn backup_open(dir: String) -> String {
 #[tauri::command]
 pub fn git_ready() -> bool {
     match crate::env::which("git", &crate::env::full_path()) {
-        Some(p) if p != Path::new("/usr/bin/git") => true,
-        Some(_) => Command::new("xcode-select").arg("-p").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()),
+        #[cfg(target_os = "macos")]
+        Some(p) if p == Path::new("/usr/bin/git") => Command::new("xcode-select")
+            .arg("-p")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success()),
+        Some(_) => true,
         None => false,
     }
 }
@@ -62,6 +68,7 @@ fn git(dir: &Path) -> Command {
     let bin = crate::env::which("git", &crate::env::full_path()).unwrap_or_else(|| PathBuf::from("git"));
     let mut c = Command::new(bin);
     c.current_dir(dir).stdin(Stdio::null());
+    crate::env::no_window(&mut c);
     c
 }
 

@@ -5,7 +5,6 @@
   "identifier": "dev.leanings.editor",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "runner": "./dev-runner.sh",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
@@ -13,13 +12,12 @@
   "app": {
     "windows": [{ "title": "Leanings", "width": 1200, "height": 800, "dragDropEnabled": false }],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; frame-src leanings-view: 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; frame-src leanings-view: http://leanings-view.localhost 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

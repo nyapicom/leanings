@@ -6,7 +6,7 @@ import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, typ
 import { groupCommands, targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationLaws, relationStyles, type Relation, type RelationLaw, type RelationStyle } from './model.ts'
-import { isIme } from './util.ts'
+import { isIme, joinPath } from './util.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
 
@@ -386,7 +386,7 @@ export interface CommandsSectionProps {
 }
 
 function CommandsSection(props: CommandsSectionProps) {
-  const dir = props.workspace ? `${props.workspace}/.leanings/commands/` : T.settings.noWorkspace
+  const dir = props.workspace ? joinPath(props.workspace, '.leanings', 'commands') : T.settings.noWorkspace
   /** 中身を開いているコマンド */
   const [open, setOpen] = useState<string | null>(null)
   const rows = useRef<(HTMLDivElement | null)[]>([])

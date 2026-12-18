@@ -1,4 +1,4 @@
-name: Release macOS
+name: Release
 
 on:
   push:
@@ -48,17 +48,17 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          VERSION="${TAG#v}"
-          if printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            VERSION="$VERSION" node -e '
-              const fs = require("fs");
+          node -e '
+            const fs = require("fs");
+            const v = (process.env.TAG || "").replace(/^v/, "");
+            if (/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/.test(v)) {
               for (const p of ["editor/src-tauri/tauri.conf.json", "editor/package.json"]) {
                 const c = JSON.parse(fs.readFileSync(p, "utf8"));
-                c.version = process.env.VERSION;
+                c.version = v;
                 fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");
               }
-            '
-          fi
+            }
+          '
 
       - name: Build universal Leanings.app
         working-directory: editor
@@ -74,23 +74,104 @@ jobs:
           else
             ZIP="Leanings-macOS-universal.zip"
           fi
-          ditto -c -k --keepParent "$APP" "$ZIP"
-          echo "ZIP_NAME=$ZIP" >> "$GITHUB_ENV"
+          mkdir -p release-assets
+          ditto -c -k --keepParent "$APP" "release-assets/$ZIP"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Leanings-macOS-universal
-          path: ${{ env.ZIP_NAME }}
+          path: release-assets/*.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: editor/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: editor
+        run: npm ci
+
+      - name: Run frontend tests
+        working-directory: editor
+        run: npm test
+
+      - name: Run Rust tests
+        run: cargo test --manifest-path editor/src-tauri/Cargo.toml
+
+      - name: Sync app version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const v = (process.env.TAG || "").replace(/^v/, "");
+            if (/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/.test(v)) {
+              for (const p of ["editor/src-tauri/tauri.conf.json", "editor/package.json"]) {
+                const c = JSON.parse(fs.readFileSync(p, "utf8"));
+                c.version = v;
+                fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");
+              }
+            }
+          '
+
+      - name: Build Windows installer (NSIS)
+        working-directory: editor
+        run: npm run app:win
+
+      - name: Stage Windows installer
+        shell: pwsh
+        env:
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: |
+          $exe = Get-ChildItem -Path "editor/src-tauri/target/release/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found" }
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+          $name = if ($env:TAG) { "Leanings-$($env:TAG)-Windows-x64-setup.exe" } else { "Leanings-Windows-x64-setup.exe" }
+          Copy-Item -Path $exe.FullName -Destination "release-assets/$name"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Leanings-Windows-x64
+          path: release-assets/*.exe
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$ZIP_NAME" --clobber
+            gh release upload "$TAG" release-assets/* --clobber
           else
-            gh release create "$TAG" "$ZIP_NAME" --title "Leanings $TAG" --generate-notes
+            gh release create "$TAG" release-assets/* --title "Leanings $TAG" --generate-notes
           fi

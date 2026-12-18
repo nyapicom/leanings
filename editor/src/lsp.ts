@@ -3,6 +3,7 @@ import { lang, T } from './i18n/index.ts'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { DocJson } from './model.ts'
+import { samePath } from './util.ts'
 
 export interface LspRange {
   start: { line: number; character: number }
@@ -43,17 +44,26 @@ export interface LspLocation {
 type Msg = { id?: number | string; method?: string; params?: any; result?: any; error?: any }
 
 export function fileUri(path: string): string {
-  return 'file://' + path.split('/').map(encodeURIComponent).join('/')
+  const norm = path.replace(/\\/g, '/')
+  if (/^[A-Za-z]:\//.test(norm)) {
+    const [drive, ...rest] = norm.split('/')
+    return 'file:///' + drive + '/' + rest.map(encodeURIComponent).join('/')
+  }
+  return 'file://' + norm.split('/').map(encodeURIComponent).join('/')
 }
 
 export function uriToPath(uri: string): string | null {
   if (!uri.startsWith('file://')) return null
   try {
-    return uri
+    const decoded = uri
       .slice('file://'.length)
       .split('/')
       .map(decodeURIComponent)
       .join('/')
+    if (/^\/[A-Za-z]:\//.test(decoded)) {
+      return decoded.slice(1).replace(/\//g, '\\')
+    }
+    return decoded
   } catch {
     return null
   }
@@ -212,6 +222,10 @@ export class LeanClient {
 
   private pathOf(uri: string): string | undefined {
     for (const p of this.files.keys()) if (fileUri(p) === uri) return p
+    const target = uriToPath(uri)
+    if (target) {
+      for (const p of this.files.keys()) if (samePath(p, target)) return p
+    }
     return undefined
   }
 

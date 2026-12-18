@@ -193,15 +193,15 @@ pub(crate) fn parse_progress(line: &str) -> Option<Progress> {
 /// 出力を読みながら進み具合を on に渡す（ADR 0071）
 pub(crate) fn fetch_mathlib(root: &Path, on: impl Fn(Progress)) -> Result<(), String> {
     use std::io::Read;
-    let mut child = Command::new(lake_path())
-        .args(["update", "mathlib"])
+    let mut cmd = Command::new(lake_path());
+    cmd.args(["update", "mathlib"])
         .current_dir(root)
         .env("PATH", crate::env::full_path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::piped());
+    crate::env::no_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // stdout と stderr を行（`\r` でも区切る。cache は `\r` で同じ行を書き直す）に分けて1つの流れにする
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let mut readers = Vec::new();

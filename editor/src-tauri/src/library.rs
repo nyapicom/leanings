@@ -85,7 +85,11 @@ fn write_if_changed(p: &Path, bytes: &[u8]) -> Result<(), String> {
 /// 今のライブラリの場所（Lake プロジェクトの根）
 pub(crate) fn library_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if cfg!(debug_assertions) {
-        return Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean").canonicalize().map_err(|e| e.to_string());
+        return Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../lean")
+            .canonicalize()
+            .map(crate::env::strip_unc)
+            .map_err(|e| e.to_string());
     }
     let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("leanings");
     let dst = app.path().app_data_dir().map_err(|e| e.to_string())?.join("leanings");
@@ -231,13 +235,13 @@ pub async fn prepare_lean(dir: String) -> Result<(), String> {
             return Err("NO_ELAN".to_string());
         }
         let root = crate::lean::lake_root(&Path::new(&dir).join("_")).unwrap_or_else(|| PathBuf::from(&dir));
-        let out = Command::new(&lake)
-            .arg("--version")
+        let mut cmd = Command::new(&lake);
+        cmd.arg("--version")
             .current_dir(&root)
             .env("PATH", crate::env::full_path())
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| e.to_string())?;
+            .stdin(Stdio::null());
+        crate::env::no_window(&mut cmd);
+        let out = cmd.output().map_err(|e| e.to_string())?;
         if out.status.success() {
             // Lean の版が変わっていたら Mathlib も合わせる（ADR 0069）
             crate::mathlib::follow_toolchain(&root)
@@ -252,10 +256,26 @@ pub async fn prepare_lean(dir: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// elan（Lean の版を管理する道具）を入れる。公式の elan-init.sh を取ってきて動かす（~/.elan に入る）
+/// elan（Lean の版を管理する道具）を入れる。公式の elan-init スクリプトを取ってきて動かす（~/.elan に入る）
 #[tauri::command]
 pub async fn install_elan() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        let out = {
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "$ErrorActionPreference = 'Stop'; $p = Join-Path $env:TEMP ('elan-init-' + $PID + '.ps1'); Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1' -OutFile $p; try { & $p -NoPrompt 1 --default-toolchain none } finally { Remove-Item -Force -ErrorAction SilentlyContinue $p }",
+            ])
+            .env("PATH", crate::env::full_path())
+            .stdin(Stdio::null());
+            crate::env::no_window(&mut cmd);
+            cmd.output().map_err(|e| e.to_string())?
+        };
+        #[cfg(not(windows))]
         let out = Command::new("/bin/sh")
             .args([
                 "-c",

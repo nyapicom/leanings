@@ -54,13 +54,15 @@ fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, Strin
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     let env_path = full_path();
     let lake = which("lake", &env_path).ok_or_else(|| tr("lake が見つからない", "lake not found"))?;
-    let out = Command::new(lake)
-        .args(["env", "lean"])
+    let mut cmd = Command::new(lake);
+    cmd.args(["env", "lean"])
         .arg(&tmp)
         .current_dir(&root)
         .env("PATH", &env_path)
         .env("LEANINGS_LANG", crate::i18n::lang_code())
-        .stdin(Stdio::null())
+        .stdin(Stdio::null());
+    crate::env::no_window(&mut cmd);
+    let out = cmd
         .output()
         .map_err(|e| tr(&format!("lake を起動できない：{e}"), &format!("Cannot start lake: {e}")));
     let _ = std::fs::remove_file(&tmp);
@@ -70,11 +72,28 @@ fn lean_check_blocking(path: &str, text: &str) -> Result<Vec<LeanMessage>, Strin
 }
 
 /// `<file>:<行>:<桁>: error: …`（続く行も同じメッセージ）を拾う
+fn strip_file_prefix<'a>(line: &'a str, file: &str) -> Option<&'a str> {
+    if let Some(rest) = line.strip_prefix(file).and_then(|r| r.strip_prefix(':')) {
+        return Some(rest);
+    }
+    // Windows で `\` と `/` やドライブレターの大文字小文字が揺れたときのフォールバック
+    if line.len() > file.len() && line.is_char_boundary(file.len()) && line.as_bytes()[file.len()] == b':' {
+        let head = &line[..file.len()];
+        let eq = head.bytes().zip(file.bytes()).all(|(a, b)| {
+            let norm = |c: u8| if c == b'\\' { b'/' } else { c.to_ascii_lowercase() };
+            norm(a) == norm(b)
+        });
+        if eq {
+            return Some(&line[file.len() + 1..]);
+        }
+    }
+    None
+}
+
 fn parse_lean_output(all: &str, file: &str) -> Vec<LeanMessage> {
     let mut out: Vec<LeanMessage> = Vec::new();
-    let prefix = format!("{file}:");
     for l in all.lines() {
-        if let Some(rest) = l.strip_prefix(&prefix) {
+        if let Some(rest) = strip_file_prefix(l, file) {
             let mut parts = rest.splitn(4, ':');
             let line = parts.next().and_then(|x| x.parse::<usize>().ok());
             let _col = parts.next();
@@ -107,6 +126,16 @@ mod check_tests {
         assert_eq!(m[0].severity, "error");
         assert_eq!(m[0].message, "Type mismatch\n  a\nhas type");
         assert_eq!(m[1].severity, "warning");
+    }
+
+    #[test]
+    fn parses_windows_lean_output() {
+        let all = "c:/Users/a/Temp/x.lean:10:4: error: Type mismatch\r\n";
+        let m = parse_lean_output(all, r"C:\Users\a\Temp\x.lean");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].line, 9);
+        assert_eq!(m[0].severity, "error");
+        assert_eq!(m[0].message, "Type mismatch");
     }
 }
 

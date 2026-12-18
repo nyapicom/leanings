@@ -1,41 +1,175 @@
 //! 外のプログラム（lake・AI の CLI）を探す。GUI から起動すると PATH が短いので、よくある場所も見る。
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+
+/// Windows の `canonicalize()` が付ける `\\?\` 接頭辞を外す（Lake や file:// URI で問題を避ける）
+pub(crate) fn strip_unc(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(s) = p.to_str() {
+            if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+                return PathBuf::from(format!(r"\\{rest}"));
+            }
+            if let Some(rest) = s.strip_prefix(r"\\?\") {
+                return PathBuf::from(rest);
+            }
+        }
+    }
+    p
+}
+
+/// Windows で裏のコマンド実行時に黒いコンソール窓が出ないようにする
+pub(crate) fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
 
 /// `lake` の実行ファイル。GUI から起動すると PATH に elan が入っていないことがあるので、まず ~/.elan/bin を見る。
 pub(crate) fn lake_path() -> PathBuf {
-    let p = Path::new(&home()).join(".elan/bin/lake");
-    if p.exists() {
-        p
-    } else {
-        PathBuf::from("lake")
+    let bin = if cfg!(windows) { "lake.exe" } else { "lake" };
+    let h = home();
+    if !h.is_empty() {
+        let p = Path::new(&h).join(".elan").join("bin").join(bin);
+        if p.is_file() {
+            return p;
+        }
     }
+    PathBuf::from(bin)
 }
 
 fn home() -> String {
-    std::env::var("HOME").unwrap_or_default()
+    #[cfg(windows)]
+    {
+        if let Ok(v) = std::env::var("USERPROFILE") {
+            if !v.is_empty() {
+                return v;
+            }
+        }
+        if let (Ok(d), Ok(p)) = (std::env::var("HOMEDRIVE"), std::env::var("HOMEPATH")) {
+            if !d.is_empty() || !p.is_empty() {
+                return format!("{d}{p}");
+            }
+        }
+        std::env::var("HOME").unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var("HOME").unwrap_or_default()
+    }
 }
 
 /// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す
 pub(crate) fn full_path() -> String {
-    let h = home();
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let login = Command::new(&shell)
-        .args(["-lc", "printf %s \"$PATH\""])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    let base = std::env::var("PATH").unwrap_or_default();
-    format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
+    #[cfg(windows)]
+    {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let h = home();
+        if !h.is_empty() {
+            let hp = Path::new(&h);
+            dirs.push(hp.join(".elan").join("bin"));
+            dirs.push(hp.join(".local").join("bin"));
+            dirs.push(hp.join(".claude").join("local"));
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                dirs.push(Path::new(&appdata).join("npm"));
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.is_empty() {
+                dirs.push(Path::new(&local).join("Programs").join("Git").join("cmd"));
+            }
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            if !pf.is_empty() {
+                dirs.push(Path::new(&pf).join("Git").join("cmd"));
+            }
+        }
+        if let Some(base) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&base));
+        }
+        std::env::join_paths(dirs)
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+    }
+    #[cfg(not(windows))]
+    {
+        use std::process::Stdio;
+        let h = home();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let login = Command::new(&shell)
+            .args(["-lc", "printf %s \"$PATH\""])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let base = std::env::var("PATH").unwrap_or_default();
+        format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
+    }
 }
 
 pub(crate) fn which(bin: &str, path: &str) -> Option<PathBuf> {
-    path.split(':')
-        .filter(|d| !d.is_empty())
-        .map(|d| Path::new(d).join(bin))
-        .find(|p| p.is_file())
+    #[cfg(windows)]
+    {
+        let has_ext = Path::new(bin).extension().is_some();
+        let exts: Vec<String> = if has_ext {
+            vec![String::new()]
+        } else {
+            let mut list = vec![".exe".into(), ".cmd".into(), ".bat".into(), ".com".into()];
+            if let Ok(pathext) = std::env::var("PATHEXT") {
+                for e in pathext.split(';').map(|s| s.trim().to_ascii_lowercase()) {
+                    if !e.is_empty() && !list.contains(&e) {
+                        list.push(e);
+                    }
+                }
+            }
+            list.push(String::new());
+            list
+        };
+        for dir in std::env::split_paths(path) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            for ext in &exts {
+                let cand = dir.join(format!("{bin}{ext}"));
+                if cand.is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::split_paths(path)
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.join(bin))
+            .find(|p| p.is_file())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn which_finds_file_in_path() {
+        let dir = std::env::temp_dir().join(format!("leanings-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = if cfg!(windows) { dir.join("fakebin.exe") } else { dir.join("fakebin") };
+        std::fs::write(&file, b"").unwrap();
+        let joined = std::env::join_paths([&dir]).unwrap().to_string_lossy().into_owned();
+        assert_eq!(which("fakebin", &joined), Some(file));
+        assert_eq!(which("nonexistent-leanings-bin", &joined), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

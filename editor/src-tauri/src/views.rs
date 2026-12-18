@@ -29,7 +29,7 @@ fn store() -> &'static Mutex<Store> {
     STORE.get_or_init(|| Mutex::new(Store::default()))
 }
 
-/// HTML 文書を登録し、`leanings-view://localhost/<key>` の URL を返す
+/// HTML 文書を登録し、カスタムプロトコルの URL を返す（Windows の WebView2 は http://<scheme>.localhost/）
 #[tauri::command]
 pub fn register_view_frame(html: String) -> String {
     let key = format!("v{}", SEQ.fetch_add(1, Ordering::Relaxed));
@@ -41,7 +41,11 @@ pub fn register_view_frame(html: String) -> String {
             s.docs.remove(&old);
         }
     }
-    format!("leanings-view://localhost/{key}")
+    if cfg!(windows) {
+        format!("http://leanings-view.localhost/{key}")
+    } else {
+        format!("leanings-view://localhost/{key}")
+    }
 }
 
 /// `leanings-view://localhost/<key>` へのリクエストに応答する
@@ -71,7 +75,12 @@ mod tests {
     #[test]
     fn registers_and_serves_with_csp_header() {
         let url = register_view_frame("<!doctype html><html><body>hi</body></html>".into());
-        let key = url.strip_prefix("leanings-view://localhost/").unwrap();
+        let prefix = if cfg!(windows) {
+            "http://leanings-view.localhost/"
+        } else {
+            "leanings-view://localhost/"
+        };
+        let key = url.strip_prefix(prefix).unwrap();
         let res = handle_protocol(&format!("/{key}"));
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(), VIEW_CSP);

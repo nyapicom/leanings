@@ -1,13 +1,55 @@
 // 小さな道具。
 
+/** パス区切りを `/` にそろえる（比較・URI 変換用） */
+export function normalizePath(p: string): string {
+  return p.replace(/\\/g, '/')
+}
+
+/** 2 つのファイルパスが同じ場所を指すか（Windows の `\` / `/` やドライブレターの大文字小文字の揺らぎを吸収） */
+export function samePath(a: string, b: string): boolean {
+  if (a === b) return true
+  const na = normalizePath(a)
+  const nb = normalizePath(b)
+  if (na === nb) return true
+  if (/^[A-Za-z]:\//.test(na) && /^[A-Za-z]:\//.test(nb)) {
+    return na[0].toLowerCase() === nb[0].toLowerCase() && na.slice(1) === nb.slice(1)
+  }
+  return false
+}
+
 /** パスの最後の部分（ファイル名） */
 export function baseName(p: string): string {
-  return p.slice(p.lastIndexOf('/') + 1)
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  return p.slice(i + 1)
+}
+
+/** 親フォルダのパス（区切りがなければ空文字） */
+export function dirName(p: string): string {
+  const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+  return i >= 0 ? p.slice(0, i) : ''
+}
+
+/** フォルダと子要素をつなぐ（元のパスの区切り文字を保つ） */
+export function joinPath(dir: string, ...parts: string[]): string {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
+  let out = dir.replace(/[\\/]+$/, '')
+  for (const part of parts) {
+    const clean = part.replace(/^[\\/]+/, '')
+    out = out ? `${out}${sep}${clean}` : clean
+  }
+  return out
 }
 
 /** ワークスペースの中のパスは相対で見せる */
 export function relativeTo(dir: string, p: string): string {
-  return dir && p.startsWith(dir + '/') ? p.slice(dir.length + 1) : p
+  if (!dir) return p
+  const nd = normalizePath(dir).replace(/\/+$/, '')
+  const np = normalizePath(p)
+  if (np.startsWith(nd + '/')) return np.slice(nd.length + 1)
+  if (/^[A-Za-z]:\//.test(nd) && /^[A-Za-z]:\//.test(np) && nd[0].toLowerCase() === np[0].toLowerCase() && np.slice(1).startsWith(nd.slice(1) + '/')) {
+    return np.slice(nd.length + 1)
+  }
+  return p
 }
 
 /** 表示の設定（前に開いていたワークスペースと文書、AI の設定）を覚える。読み書きできなくても動く */

@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
     "app": "tauri build --target universal-apple-darwin",
+    "app:win": "tauri build --bundles nsis",
     "test": "node --experimental-strip-types --test src/*.test.ts"
   },
   "dependencies": {
