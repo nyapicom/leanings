@@ -91,8 +91,8 @@ pub(crate) fn library_dir(app: &AppHandle) -> Result<PathBuf, String> {
             .map(crate::env::strip_unc)
             .map_err(|e| e.to_string());
     }
-    let src = app.path().resource_dir().map_err(|e| e.to_string())?.join("leanings");
-    let dst = app.path().app_data_dir().map_err(|e| e.to_string())?.join("leanings");
+    let src = crate::env::strip_unc(app.path().resource_dir().map_err(|e| e.to_string())?).join("leanings");
+    let dst = crate::env::strip_unc(app.path().app_data_dir().map_err(|e| e.to_string())?).join("leanings");
     install_library(&src, &dst)?;
     Ok(dst)
 }
@@ -225,6 +225,15 @@ pub(crate) fn fix_workspace_with(dir: &Path, lib: &Path) -> Result<FixResult, St
     })
 }
 
+fn command_error(out: &std::process::Output) -> String {
+    let err = crate::env::decode_output(&out.stderr);
+    let err = err.trim();
+    if !err.is_empty() {
+        return err.to_string();
+    }
+    crate::env::decode_output(&out.stdout).trim().to_string()
+}
+
 /// Lean を用意する：elan があるか確かめ、ワークスペースの版の Lean がなければ取ってこさせる（初回は数分）。
 /// elan がなければ `NO_ELAN` を返す
 #[tauri::command]
@@ -246,15 +255,31 @@ pub async fn prepare_lean(dir: String) -> Result<(), String> {
             // Lean の版が変わっていたら Mathlib も合わせる（ADR 0069）
             crate::mathlib::follow_toolchain(&root)
         } else {
+            let detail = command_error(&out);
             Err(tr(
-                &format!("Lean を用意できない：{}", String::from_utf8_lossy(&out.stderr).trim()),
-                &format!("Cannot set up Lean: {}", String::from_utf8_lossy(&out.stderr).trim()),
+                &format!("Lean を用意できない：{detail}"),
+                &format!("Cannot set up Lean: {detail}"),
             ))
         }
     })
     .await
     .map_err(|e| e.to_string())?
 }
+
+/// Windows で `elan-init.ps1` を動かす PowerShell コマンド。
+/// `elan-init.ps1` は PowerShell パラメータ（`-NoPrompt`・`-DefaultToolchain`）を受け取り、
+/// 失敗時に例外でなく `return 1` と Write-Host を返すため、戻り値と標準出力も拾う。
+#[cfg(any(windows, test))]
+const WINDOWS_ELAN_INSTALL_CMD: &str = concat!(
+    "$ErrorActionPreference = 'Stop'; ",
+    "$ProgressPreference = 'SilentlyContinue'; ",
+    "$PSDefaultParameterValues['Invoke-WebRequest:UseBasicParsing'] = $true; ",
+    "[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; ",
+    "$p = Join-Path $env:TEMP ('elan-init-' + $PID + '.ps1'); ",
+    "Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1' -OutFile $p; ",
+    "try { $rc = & $p -NoPrompt $true -DefaultToolchain none; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; if ($null -ne $rc -and ($rc | Select-Object -Last 1) -ne 0) { exit 1 } } ",
+    "finally { Remove-Item -Force -ErrorAction SilentlyContinue $p }",
+);
 
 /// elan（Lean の版を管理する道具）を入れる。公式の elan-init スクリプトを取ってきて動かす（~/.elan に入る）
 #[tauri::command]
@@ -263,15 +288,9 @@ pub async fn install_elan() -> Result<(), String> {
         #[cfg(windows)]
         let out = {
             let mut cmd = Command::new("powershell.exe");
-            cmd.args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                "$ErrorActionPreference = 'Stop'; $p = Join-Path $env:TEMP ('elan-init-' + $PID + '.ps1'); Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/leanprover/elan/master/elan-init.ps1' -OutFile $p; try { & $p -NoPrompt 1 --default-toolchain none } finally { Remove-Item -Force -ErrorAction SilentlyContinue $p }",
-            ])
-            .env("PATH", crate::env::full_path())
-            .stdin(Stdio::null());
+            cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", WINDOWS_ELAN_INSTALL_CMD])
+                .env("PATH", crate::env::full_path())
+                .stdin(Stdio::null());
             crate::env::no_window(&mut cmd);
             cmd.output().map_err(|e| e.to_string())?
         };
@@ -288,9 +307,10 @@ pub async fn install_elan() -> Result<(), String> {
         if out.status.success() {
             Ok(())
         } else {
+            let detail = command_error(&out);
             Err(tr(
-                &format!("elan を入れられない：{}", String::from_utf8_lossy(&out.stderr).trim()),
-                &format!("Cannot install elan: {}", String::from_utf8_lossy(&out.stderr).trim()),
+                &format!("elan を入れられない：{detail}"),
+                &format!("Cannot install elan: {detail}"),
             ))
         }
     })
@@ -378,5 +398,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(ws.join("lean-toolchain")).unwrap(), "leanprover/lean4:v99.0.0\n");
 
         std::fs::remove_dir_all(&ws).unwrap();
+    }
+
+    #[test]
+    fn windows_elan_cmd_uses_ps1_parameters() {
+        assert!(WINDOWS_ELAN_INSTALL_CMD.contains("-NoPrompt $true -DefaultToolchain none"));
+        assert!(!WINDOWS_ELAN_INSTALL_CMD.contains("--default-toolchain"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_binds_elan_init_params_and_propagates_return_code() {
+        let dir = std::env::temp_dir().join(format!("leanings-ps1-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("fake-elan-init.ps1");
+        std::fs::write(
+            &script,
+            "param([bool] $Verbose = 0, [bool] $NoPrompt = 0, [bool] $NoModifyPath = 0, [string] $DefaultToolchain = '')\nif (-not $NoPrompt -or $DefaultToolchain -ne 'none') { Write-Host 'bad args'; return 1 }\nreturn 0\n",
+        )
+        .unwrap();
+        let invoke = format!(
+            "$rc = & '{}' -NoPrompt $true -DefaultToolchain none; if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; if ($null -ne $rc -and ($rc | Select-Object -Last 1) -ne 0) {{ exit 1 }}",
+            script.display()
+        );
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &invoke])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "stderr={} stdout={}", command_error(&out), String::from_utf8_lossy(&out.stdout));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -30,6 +30,50 @@ pub(crate) fn no_window(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
+/// 子プロセスの出力を文字列にする。UTF-8 でないとき（Windows の PowerShell 等の OEM 出力）は OEM コードページで読む
+pub(crate) fn decode_output(bytes: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    #[cfg(windows)]
+    {
+        if let Some(s) = decode_windows_oem(bytes) {
+            return s;
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[cfg(windows)]
+fn decode_windows_oem(bytes: &[u8]) -> Option<String> {
+    const CP_OEMCP: u32 = 1;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(
+            code_page: u32,
+            dw_flags: u32,
+            lp_multi_byte_str: *const u8,
+            cb_multi_byte: i32,
+            lp_wide_char_str: *mut u16,
+            cch_wide_char: i32,
+        ) -> i32;
+    }
+    if bytes.is_empty() {
+        return Some(String::new());
+    }
+    let len = i32::try_from(bytes.len()).ok()?;
+    let needed = unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
+    if needed <= 0 {
+        return None;
+    }
+    let mut wide = vec![0u16; needed as usize];
+    let written = unsafe { MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), len, wide.as_mut_ptr(), needed) };
+    if written <= 0 {
+        return None;
+    }
+    String::from_utf16(&wide[..written as usize]).ok()
+}
+
 /// `lake` の実行ファイル。GUI から起動すると PATH に elan が入っていないことがあるので、まず ~/.elan/bin を見る。
 pub(crate) fn lake_path() -> PathBuf {
     let bin = if cfg!(windows) { "lake.exe" } else { "lake" };
@@ -171,5 +215,14 @@ mod tests {
         assert_eq!(which("fakebin", &joined), Some(file));
         assert_eq!(which("nonexistent-leanings-bin", &joined), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decode_output_preserves_utf8_and_handles_non_utf8() {
+        assert_eq!(decode_output(b""), "");
+        assert_eq!(decode_output("エラー：失敗".as_bytes()), "エラー：失敗");
+        // 非 UTF-8 バイト列でもパニックせず文字列を返す（Windows では OEM コードページとして読む）
+        let decoded = decode_output(&[0x83, 0x70, 0x83, 0x89]);
+        assert!(!decoded.is_empty());
     }
 }
