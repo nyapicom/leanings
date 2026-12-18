@@ -942,7 +942,7 @@ aside textarea:focus {
   border-color: var(--follows);
   box-shadow: 0 0 0 2px var(--ring);
 }
-aside select { width: 100%; margin-top: 0; }
+aside select:not(.lean-decl-select) { width: 100%; margin-top: 0; }
 
 aside .stale-box {
   margin-top: 6px;
@@ -1820,22 +1820,26 @@ header .status.loading::before {
   justify-content: space-between;
   gap: 8px;
 }
+.formal-head .sub { margin-bottom: 0; }
 .formal-head-actions {
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 .lean-decl-select {
-  padding: 1px 4px;
+  width: auto;
+  height: auto;
+  padding: 1px 18px 1px 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
-  background: var(--bg);
+  background: var(--bg) var(--select-chevron) no-repeat right 5px center / 10px 10px;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
   cursor: pointer;
 }
-.lean-decl-select:hover { color: var(--fg); background: var(--surface-hover); }
+.lean-decl-select:hover { color: var(--fg); background-color: var(--surface-hover); }
 .formal-decls {
   display: flex;
   flex-wrap: wrap;
@@ -1860,6 +1864,8 @@ header .status.loading::before {
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .lean-mode-btn:hover { color: var(--fg); background: var(--surface-hover); }
