@@ -1,8 +1,9 @@
 ---
 title: リファクタリングする
+group: 形式化・証明
 output: edits
 edits: text, arrange, formal, proof
-targets: subtree, sentence
+targets: subtree
 ---
 # リファクタリングする
 

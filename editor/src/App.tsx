@@ -25,7 +25,7 @@ import { LeanRichText } from './LeanCodeEditor.tsx'
 import { buildLabelMap } from './leanDisplay.ts'
 import { useSearch } from './SearchBar.tsx'
 import { commandTemplate } from './builtins.ts'
-import { targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
+import { groupCommands, resolveTargets, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
 import { rootsOf } from './runCommand.ts'
 import { usedOf } from './leanResult.ts'
 import { aiLabel } from './ai.ts'
@@ -41,6 +41,7 @@ import {
   placements,
   pullTexts,
   setRelation,
+  targetSentenceIds,
   unplaceable,
   zoomIn,
   zoomOut,
@@ -490,9 +491,9 @@ export default function App() {
     return () => window.removeEventListener('keydown', onEsc)
   }, [])
 
-  // ---- コマンドパレット（ADR 0022） ----
+  // ---- コマンドパレット（ADR 0022・0128） ----
   const commandTitle = (c: AiCommand, t: CommandTarget) => (c.targets.length > 1 ? T.app.commandWithTarget(c.title, targetLabels[t]) : c.title)
-  const commandEntries = ai.aiCommands.flatMap((c) => c.targets.map((t) => ({ c, t })))
+  const groupedAi = groupCommands(ai.aiCommands)
   const pickAi = (c: AiCommand, t: CommandTarget) =>
     showPick(
       T.app.pickAi(commandTitle(c, t)),
@@ -504,245 +505,281 @@ export default function App() {
         run: () => void ai.runCommand(c, t, a),
       })),
     )
+  const launchAiCommand = (c: AiCommand, chooseAi: boolean) => {
+    const go = (t: CommandTarget) => (chooseAi ? setTimeout(() => pickAi(c, t)) : void ai.runCommand(c, t))
+    const cursor = editor ? targetSentenceIds(editor) : []
+    const res = resolveTargets(c, cursor, store.outline)
+    if ('immediate' in res) return go(res.immediate)
+    setTimeout(() =>
+      showPick(
+        T.app.pickTarget(c.title),
+        res.choices.map(({ target, ids }) => ({
+          key: target,
+          title: targetLabels[target],
+          detail: T.app.targetCount(ids.length),
+          run: () => go(target),
+        })),
+      ),
+    )
+  }
   const noDoc = ws.workspace ? undefined : T.common.notOpen
 
   const commands: Command[] = [
-    { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
-    { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void ws.chooseWorkspace() },
-    { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void ws.newWorkspace() },
-    { id: 'workspace.guide', title: T.cmd.openGuide, run: () => void ws.openGuide() },
-    { id: 'workspace.optimizeScopes', title: T.cmd.optimizeScopes, disabled: noDoc, run: () => ws.optimizeScopePlacement() },
-    { id: 'workspace.backup', title: T.cmd.backupMode, disabled: noDoc, run: ws.chooseBackup },
-    ...(ws.backup === 'files' ? [{ id: 'workspace.restore', title: T.cmd.restoreBackup, run: () => void ws.restoreBackup() }] : []),
-    { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void ws.openWorkspace(ws.workspace, { guide: ws.isGuide }) },
-    { id: 'workspace.mathlib', title: ws.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void ws.toggleMathlib() },
-    ...(ws.mathlib
-      ? [
-          { id: 'workspace.mathlib.add', title: T.cmd.addMathlibModule, run: () => void ws.addMathlibModule() },
-          { id: 'workspace.mathlib.remove', title: T.cmd.removeMathlibModule, disabled: ws.mathlib.length ? undefined : T.app.noMathlibModules, run: ws.removeMathlibModule },
-        ]
-      : []),
-    ...commandEntries.map(({ c, t }) => ({
-      id: `ai:${c.id}:${t}`,
-      title: T.cmd.aiSuffix(commandTitle(c, t)),
-      detail: [ai.firstUse && aiLabel(ai.firstUse), c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
-      disabled: c.error ?? noDoc,
-      run: () => void ai.runCommand(c, t),
-    })),
-    {
-      id: 'ai.runWith',
-      title: T.cmd.runWith,
-      disabled: noDoc,
-      run: () =>
-        showPick(
-          T.cmd.pickCommand,
-          commandEntries.map(({ c, t }) => ({
-            key: `${c.id}:${t}`,
-            title: commandTitle(c, t),
-            disabled: c.error,
-            run: () => setTimeout(() => pickAi(c, t)),
-          })),
-        ),
-    },
-    {
-      id: 'ai.cancel',
-      title: T.cmd.cancel,
-      disabled: ai.jobs.some(isJobActive) ? undefined : T.cmd.nothingRunning,
-      run: () =>
-        showPick(
-          T.cmd.pickCancel,
-          ai.jobs
-            .filter(isJobActive)
-            .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}${T.common.dot}${j.where}`, detail: baseName(j.path), run: () => ai.cancelJob(j.id) })),
-        ),
-    },
-    { id: 'ai.commands', title: T.cmd.aiCommands, run: () => openSettings('commands') },
-    {
-      id: 'ai.settings',
-      title: T.cmd.aiSettings,
-      run: () => {
-        setSettings('ai')
-        void ai.detectAi()
+    ...[
+      { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
+      { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void ws.chooseWorkspace() },
+      { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void ws.newWorkspace() },
+      { id: 'workspace.guide', title: T.cmd.openGuide, run: () => void ws.openGuide() },
+      { id: 'workspace.optimizeScopes', title: T.cmd.optimizeScopes, disabled: noDoc, run: () => ws.optimizeScopePlacement() },
+      { id: 'workspace.backup', title: T.cmd.backupMode, disabled: noDoc, run: ws.chooseBackup },
+      ...(ws.backup === 'files' ? [{ id: 'workspace.restore', title: T.cmd.restoreBackup, run: () => void ws.restoreBackup() }] : []),
+      { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void ws.openWorkspace(ws.workspace, { guide: ws.isGuide }) },
+      { id: 'workspace.mathlib', title: ws.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void ws.toggleMathlib() },
+      ...(ws.mathlib
+        ? [
+            { id: 'workspace.mathlib.add', title: T.cmd.addMathlibModule, run: () => void ws.addMathlibModule() },
+            { id: 'workspace.mathlib.remove', title: T.cmd.removeMathlibModule, disabled: ws.mathlib.length ? undefined : T.app.noMathlibModules, run: ws.removeMathlibModule },
+          ]
+        : []),
+    ].map((c) => ({ ...c, group: T.cmdGroups.workspace })),
+    ...groupedAi.flatMap((g) =>
+      g.commands.map((c) => ({
+        id: `ai:${c.id}`,
+        title: T.cmd.aiSuffix(c.title),
+        group: T.cmdGroups.ai(g.group),
+        detail: [ai.firstUse && aiLabel(ai.firstUse), c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
+        disabled: c.error ?? noDoc,
+        run: () => launchAiCommand(c, false),
+      })),
+    ),
+    ...[
+      {
+        id: 'ai.runWith',
+        title: T.cmd.runWith,
+        disabled: noDoc,
+        run: () =>
+          setTimeout(() =>
+            showPick(
+              T.cmd.pickCommand,
+              groupedAi.flatMap((g) =>
+                g.commands.map((c) => ({
+                  key: c.id,
+                  title: c.title,
+                  group: g.group,
+                  detail: c.builtin ? undefined : baseName(c.id),
+                  disabled: c.error,
+                  run: () => launchAiCommand(c, true),
+                })),
+              ),
+            ),
+          ),
       },
-    },
-    { id: 'panel.toggle', title: panelOpen ? T.cmd.hidePanel : T.cmd.showPanel, keys: '⌥⌘B', run: () => setPanelOpen((o) => !o) },
-    { id: 'view.split.toggle', title: splitOpen ? T.cmd.closeSplit : T.cmd.openSplit, keys: '⌘\\', run: () => setSplitOpen((o) => !o) },
-    {
-      id: 'view.split.openHere',
-      title: T.cmd.openInSplit,
-      keys: '⌘⇧\\',
-      disabled: cur ? undefined : T.common.noCursor,
-      run: () => {
-        if (cur) openInSplit(cur.id)
-        backToEditor()
+      {
+        id: 'ai.cancel',
+        title: T.cmd.cancel,
+        disabled: ai.jobs.some(isJobActive) ? undefined : T.cmd.nothingRunning,
+        run: () =>
+          showPick(
+            T.cmd.pickCancel,
+            ai.jobs
+              .filter(isJobActive)
+              .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}${T.common.dot}${j.where}`, detail: baseName(j.path), run: () => ai.cancelJob(j.id) })),
+          ),
       },
-    },
-    { id: 'view.split.pick', title: T.cmd.pickSplitFocus, disabled: noDoc, run: () => setTimeout(pickSplitFocus) },
-    {
-      id: 'view.split.swap',
-      title: T.cmd.swapSplitFocus,
-      disabled: splitOpen ? undefined : noDoc,
-      run: () => {
-        if (!splitOpen) setSplitOpen(() => true)
-        swapSplitFocus()
-      },
-    },
-    { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
-    {
-      id: 'settings.language',
-      title: T.cmd.language,
-      run: () =>
-        showPick(
-          T.cmd.pickLanguage,
-          (['auto', ...Object.keys(langNames)] as LangSetting[]).map((v) => ({
-            key: v,
-            title: v === 'auto' ? T.cmd.langAuto : langNames[v],
-            detail: v === langSetting() ? '✓' : undefined,
-            run: () => setLangSetting(v),
-          })),
-        ),
-    },
-    ...(['move', 'ref'] as const).map((mode) => ({
-      id: `sentence.${mode}To`,
-      title: mode === 'move' ? T.cmd.moveTo : T.cmd.refTo,
-      keys: mode === 'move' ? '⌘⇧M' : '⌘⇧R',
-      disabled: sel ? undefined : T.common.noCursor,
-      run: () => setTimeout(() => pickPlace(mode)),
-    })),
-    {
-      id: 'sentence.addPremise',
-      title: T.cmd.addPremise,
-      disabled: sel ? undefined : T.common.noCursor,
-      run: () => sel && setTimeout(() => pickPremiseFor(sel.id)),
-    },
-    {
-      id: 'sentence.claim',
-      title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
-      keys: '⌘Enter',
-      disabled: sel ? undefined : T.common.noCursor,
-      run: () => {
-        toggleClaim()
-        backToEditor()
-      },
-    },
-    (() => {
-      const used = usedOf(ws.lastDoc.current)
-      const target = [cur?.id, cur?.parent].find((x) => {
-        const s = x ? get(o, x) : undefined
-        const u = s ? unusedPremises(s, used) : []
-        return x === cur?.id ? u.length > 0 : u.includes(cur?.id ?? '')
-      })
-      return {
-        id: 'sentence.dropUnused',
-        title: T.cmd.dropUnused,
-        disabled: target ? undefined : T.cmd.noUnused,
+      { id: 'ai.commands', title: T.cmd.aiCommands, run: () => openSettings('commands') },
+      {
+        id: 'ai.settings',
+        title: T.cmd.aiSettings,
         run: () => {
-          if (!editor || !target) return
-          pullTexts(editor)
-          store.commit(dropUnusedPremises(store.outline, target, used), { hint: hintHere(editor) })
+          setSettings('ai')
+          void ai.detectAi()
+        },
+      },
+    ].map((c) => ({ ...c, group: T.cmdGroups.aiManage })),
+    ...[
+      { id: 'panel.toggle', title: panelOpen ? T.cmd.hidePanel : T.cmd.showPanel, keys: '⌥⌘B', run: () => setPanelOpen((o) => !o) },
+      { id: 'view.split.toggle', title: splitOpen ? T.cmd.closeSplit : T.cmd.openSplit, keys: '⌘\\', run: () => setSplitOpen((o) => !o) },
+      {
+        id: 'view.split.openHere',
+        title: T.cmd.openInSplit,
+        keys: '⌘⇧\\',
+        disabled: cur ? undefined : T.common.noCursor,
+        run: () => {
+          if (cur) openInSplit(cur.id)
           backToEditor()
         },
-      }
-    })(),
-    ...(
-      [
-        ['•', T.relSet['•'], '⌥1'],
-        ['premise', T.relSet.premise, '⌥2'],
-        ['+', T.relSet['+'], '⌥3'],
-        ['∋', T.relSet['∋'], '⌥4'],
-        ['-', T.relSet['-'], '⌥5'],
-        ['∖', T.relSet['∖'], '⌥6'],
-        ['⟨order⟩', T.presetRel.order, '⌥7'],
-      ] as const
-    ).map(([kind, name, keys]) => ({
-      id: `sentence.rel.${kind === '⟨order⟩' ? 'order' : kind}`,
-      title: T.cmd.setRel(name),
-      keys,
-      disabled: editor ? undefined : T.common.noDoc,
-      run: () => {
-        if (editor) setRelation(editor, kind)
-        backToEditor()
       },
-    })),
-    {
-      id: 'search.replace',
-      title: T.cmd.replace,
-      keys: '⌥⌘F',
-      disabled: editor ? undefined : T.common.noDoc,
-      run: () => searchRef.current.open(true),
-    },
-    ...([null, 1, 2, 3] as const).map((level) => ({
-      id: level === null ? 'view.fold.expandAll' : `view.fold.level${level}`,
-      title:
-        level === null
-          ? T.cmd.expandAll
-          : level === 1
-            ? T.cmd.foldLevel1
-            : level === 2
-              ? T.cmd.foldLevel2
-              : T.cmd.foldLevel3,
-      disabled: editor ? undefined : T.common.noDoc,
-      run: () => {
-        if (editor) {
-          pullTexts(editor)
-          store.setFoldDepth(level, hintHere(editor))
+      { id: 'view.split.pick', title: T.cmd.pickSplitFocus, disabled: noDoc, run: () => setTimeout(pickSplitFocus) },
+      {
+        id: 'view.split.swap',
+        title: T.cmd.swapSplitFocus,
+        disabled: splitOpen ? undefined : noDoc,
+        run: () => {
+          if (!splitOpen) setSplitOpen(() => true)
+          swapSplitFocus()
+        },
+      },
+      { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
+      { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
+      {
+        id: 'settings.language',
+        title: T.cmd.language,
+        run: () =>
+          showPick(
+            T.cmd.pickLanguage,
+            (['auto', ...Object.keys(langNames)] as LangSetting[]).map((v) => ({
+              key: v,
+              title: v === 'auto' ? T.cmd.langAuto : langNames[v],
+              detail: v === langSetting() ? '✓' : undefined,
+              run: () => setLangSetting(v),
+            })),
+          ),
+      },
+    ].map((c) => ({ ...c, group: T.cmdGroups.viewSettings })),
+    ...[
+      ...(['move', 'ref'] as const).map((mode) => ({
+        id: `sentence.${mode}To`,
+        title: mode === 'move' ? T.cmd.moveTo : T.cmd.refTo,
+        keys: mode === 'move' ? '⌘⇧M' : '⌘⇧R',
+        disabled: sel ? undefined : T.common.noCursor,
+        run: () => setTimeout(() => pickPlace(mode)),
+      })),
+      {
+        id: 'sentence.addPremise',
+        title: T.cmd.addPremise,
+        disabled: sel ? undefined : T.common.noCursor,
+        run: () => sel && setTimeout(() => pickPremiseFor(sel.id)),
+      },
+      {
+        id: 'sentence.claim',
+        title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
+        keys: '⌘Enter',
+        disabled: sel ? undefined : T.common.noCursor,
+        run: () => {
+          toggleClaim()
+          backToEditor()
+        },
+      },
+      (() => {
+        const used = usedOf(ws.lastDoc.current)
+        const target = [cur?.id, cur?.parent].find((x) => {
+          const s = x ? get(o, x) : undefined
+          const u = s ? unusedPremises(s, used) : []
+          return x === cur?.id ? u.length > 0 : u.includes(cur?.id ?? '')
+        })
+        return {
+          id: 'sentence.dropUnused',
+          title: T.cmd.dropUnused,
+          disabled: target ? undefined : T.cmd.noUnused,
+          run: () => {
+            if (!editor || !target) return
+            pullTexts(editor)
+            store.commit(dropUnusedPremises(store.outline, target, used), { hint: hintHere(editor) })
+            backToEditor()
+          },
         }
-        backToEditor()
+      })(),
+      ...(
+        [
+          ['•', T.relSet['•'], '⌥1'],
+          ['premise', T.relSet.premise, '⌥2'],
+          ['+', T.relSet['+'], '⌥3'],
+          ['∋', T.relSet['∋'], '⌥4'],
+          ['-', T.relSet['-'], '⌥5'],
+          ['∖', T.relSet['∖'], '⌥6'],
+          ['⟨order⟩', T.presetRel.order, '⌥7'],
+        ] as const
+      ).map(([kind, name, keys]) => ({
+        id: `sentence.rel.${kind === '⟨order⟩' ? 'order' : kind}`,
+        title: T.cmd.setRel(name),
+        keys,
+        disabled: editor ? undefined : T.common.noDoc,
+        run: () => {
+          if (editor) setRelation(editor, kind)
+          backToEditor()
+        },
+      })),
+    ].map((c) => ({ ...c, group: T.cmdGroups.sentence })),
+    ...[
+      {
+        id: 'search.replace',
+        title: T.cmd.replace,
+        keys: '⌥⌘F',
+        disabled: editor ? undefined : T.common.noDoc,
+        run: () => searchRef.current.open(true),
       },
-    })),
-    ...([true, false] as const).map((show) => ({
-      id: `view.supports.${show ? 'show' : 'fold'}`,
-      title: show ? T.cmd.showSupports : T.cmd.foldSupports,
-      disabled: editor ? undefined : T.common.noDoc,
-      run: () => {
-        if (editor) {
-          pullTexts(editor)
-          store.setAllSupports(show, hintHere(editor))
-        }
-        backToEditor()
+      ...([null, 1, 2, 3] as const).map((level) => ({
+        id: level === null ? 'view.fold.expandAll' : `view.fold.level${level}`,
+        title:
+          level === null
+            ? T.cmd.expandAll
+            : level === 1
+              ? T.cmd.foldLevel1
+              : level === 2
+                ? T.cmd.foldLevel2
+                : T.cmd.foldLevel3,
+        disabled: editor ? undefined : T.common.noDoc,
+        run: () => {
+          if (editor) {
+            pullTexts(editor)
+            store.setFoldDepth(level, hintHere(editor))
+          }
+          backToEditor()
+        },
+      })),
+      ...([true, false] as const).map((show) => ({
+        id: `view.supports.${show ? 'show' : 'fold'}`,
+        title: show ? T.cmd.showSupports : T.cmd.foldSupports,
+        disabled: editor ? undefined : T.common.noDoc,
+        run: () => {
+          if (editor) {
+            pullTexts(editor)
+            store.setAllSupports(show, hintHere(editor))
+          }
+          backToEditor()
+        },
+      })),
+      {
+        id: 'view.zoomIn',
+        title: T.cmd.zoomIn,
+        keys: '⌘.',
+        disabled: cur ? undefined : T.common.noCursor,
+        run: () => {
+          if (editor) zoomIn(editor)
+          backToEditor()
+        },
       },
-    })),
-    {
-      id: 'view.zoomIn',
-      title: T.cmd.zoomIn,
-      keys: '⌘.',
-      disabled: cur ? undefined : T.common.noCursor,
-      run: () => {
-        if (editor) zoomIn(editor)
-        backToEditor()
+      {
+        id: 'view.zoomOut',
+        title: T.cmd.zoomOut,
+        keys: '⌘⇧.',
+        disabled: store.focus ? undefined : T.cmd.notZoomed,
+        run: () => {
+          zoomOut(editor ?? undefined)
+          backToEditor()
+        },
       },
-    },
-    {
-      id: 'view.zoomOut',
-      title: T.cmd.zoomOut,
-      keys: '⌘⇧.',
-      disabled: store.focus ? undefined : T.cmd.notZoomed,
-      run: () => {
-        zoomOut(editor ?? undefined)
-        backToEditor()
+      ...([-1, 1] as const).map((dir) => ({
+        id: dir < 0 ? 'nav.back' : 'nav.forward',
+        title: dir < 0 ? T.cmd.historyBack : T.cmd.historyForward,
+        keys: dir < 0 ? '⌃-' : '⌃⇧-',
+        disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : T.cmd.noHistory,
+        run: () => {
+          if (editor) pullTexts(editor)
+          store.travel(dir)
+          backToEditor()
+        },
+      })),
+      {
+        id: 'view.zoomTop',
+        title: T.cmd.zoomReset,
+        disabled: store.focus ? undefined : T.cmd.notZoomed,
+        run: () => {
+          zoomTo(null)
+          backToEditor()
+        },
       },
-    },
-    ...([-1, 1] as const).map((dir) => ({
-      id: dir < 0 ? 'nav.back' : 'nav.forward',
-      title: dir < 0 ? T.cmd.historyBack : T.cmd.historyForward,
-      keys: dir < 0 ? '⌃-' : '⌃⇧-',
-      disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : T.cmd.noHistory,
-      run: () => {
-        if (editor) pullTexts(editor)
-        store.travel(dir)
-        backToEditor()
-      },
-    })),
-    {
-      id: 'view.zoomTop',
-      title: T.cmd.zoomReset,
-      disabled: store.focus ? undefined : T.cmd.notZoomed,
-      run: () => {
-        zoomTo(null)
-        backToEditor()
-      },
-    },
-    { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
+    ].map((c) => ({ ...c, group: T.cmdGroups.navigate })),
   ]
   const docItems: PaletteItem[] = palette === 'docs' ? sentenceItems() : []
 

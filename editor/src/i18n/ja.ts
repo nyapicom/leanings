@@ -101,6 +101,8 @@ export const ja = {
     lockedEdit: (name: string) => `「${name}」の実行中の範囲なので入れない`,
     staleSkipped: (n: number) => `頼んだ後に変わった文への案 ${n} 件は入れなかった`,
     commandWithTarget: (cmd: string, target: string) => `${cmd}（${target}）`,
+    pickTarget: (cmd: string) => `対象を選ぶ：${cmd}`,
+    targetCount: (n: number) => `${n} 文`,
     pickAi: (cmd: string) => `どの AI で：${cmd}`,
     notFound: '見つからない',
     workspaceTitle: (ws: string) => `ワークスペース：${ws}（押すと切り替える）`,
@@ -209,6 +211,14 @@ export const ja = {
     openInSplit: 'カーソルの文を参照ペインで開く',
     pickSplitFocus: '参照ペインで開く文を選ぶ…',
     swapSplitFocus: 'メインと参照ペインのズーム先を入れ替える',
+  },
+  cmdGroups: {
+    workspace: 'ワークスペース',
+    ai: (group: string) => `AI：${group}`,
+    aiManage: 'AI の管理',
+    viewSettings: '表示・設定',
+    sentence: '文・関係',
+    navigate: '検索・折りたたみ・移動',
   },
   split: {
     paneLabel: '参照ペイン',
@@ -542,8 +552,11 @@ export const ja = {
     badEdits: (xs: string, all: string) => `知らない edits：${xs}（${all}）`,
     emptyBody: '手順（本文）が空',
     errSep: '。',
+    customGroup: '自作',
+    otherGroup: 'その他',
     template: `---
 title: 新しいコマンド
+# group: 形式化・証明         # パレットや設定のグループ名（省くと「自作」に入る。好きな名前も書ける）
 output: report                # report（報告を出す）・edits（書き換え案。エディタが Lean で確かめ、差分を見せる）・place（対象の文を移す先の候補）・html（カーソルの文の行に付ける HTML。図やデモ）
 targets: sentence, subtree    # sentence（カーソルの文。行を選んでいればその文たち）・subtree（カーソルの文とその下）
 # edits: formal, proof        # output が edits のとき、書き換えてよいもの：text（本文）・children（子の文を足す）・arrange（子の並びを置き換える。今ある文の本文は変えない）・formal（形式化）・proof（証明）。既定は formal, proof

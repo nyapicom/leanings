@@ -1,7 +1,8 @@
 ---
 title: 論証を点検する
+group: 点検
 output: report
-targets: subtree, sentence
+targets: subtree
 ---
 # 論証を点検する
 

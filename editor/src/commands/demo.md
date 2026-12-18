@@ -1,5 +1,6 @@
 ---
 title: 図・デモを作る
+group: 執筆・構成
 output: html
 targets: sentence
 ---

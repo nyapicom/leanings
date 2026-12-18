@@ -1,5 +1,6 @@
 ---
 title: Build descendants (draft)
+group: Write & organize
 output: edits
 edits: text, children
 targets: sentence, subtree

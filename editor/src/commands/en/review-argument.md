@@ -1,7 +1,8 @@
 ---
 title: Review the argument
+group: Review
 output: report
-targets: subtree, sentence
+targets: subtree
 ---
 # Review the argument
 

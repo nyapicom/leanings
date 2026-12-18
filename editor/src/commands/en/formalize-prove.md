@@ -1,5 +1,6 @@
 ---
 title: Formalize and prove
+group: Formalize & prove
 output: edits
 targets: subtree, sentence
 ---

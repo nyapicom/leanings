@@ -1,5 +1,6 @@
 ---
 title: Lean のエラーを直す
+group: 形式化・証明
 output: edits
 targets: subtree, sentence
 ---

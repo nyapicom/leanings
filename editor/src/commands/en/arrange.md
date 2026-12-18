@@ -1,5 +1,6 @@
 ---
 title: Organize what is below (KJ method)
+group: Write & organize
 output: edits
 edits: arrange
 targets: subtree

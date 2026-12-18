@@ -34,6 +34,8 @@ export interface AiCommand {
   /** ファイル名（拡張子なし）。ワークスペースに同じ名前があれば組み込みのものを置き換える */
   name: string
   title: string
+  /** パレット・設定のグループ名（省略可。ワークスペースの自作コマンドで省略すると「自作」に入る） */
+  group?: string
   output: CommandOutput
   targets: CommandTarget[]
   /** output が edits のとき、書き換えてよいもの（既定は形式化と証明） */
@@ -73,6 +75,7 @@ export function parseCommand(id: string, name: string, text: string, builtin = f
     id,
     name,
     title: meta.title || name,
+    group: meta.group?.trim() || undefined,
     output,
     targets: targets.filter((t) => allTargets.includes(t)),
     edits: scopes.filter((t) => allScopes.includes(t)),
@@ -88,10 +91,55 @@ export function hasProof(s: Sentence): boolean {
   return !!s.proof?.trim() || s.froms.some((g) => s.proofs[proofKey(g)]?.trim())
 }
 
-/** 組み込みとワークスペースのコマンド。ワークスペースに同じ名前があれば、組み込みのものは出さない */
+/** 組み込みとワークスペースのコマンド。同じ名前があればその位置で置き換え、新しい自作は後ろへ足す */
 export function mergeCommands(builtin: AiCommand[], ws: AiCommand[]): AiCommand[] {
-  const names = new Set(ws.map((c) => c.name))
-  return [...builtin.filter((c) => !names.has(c.name)), ...ws]
+  const byName = new Map(ws.map((c) => [c.name, c]))
+  const used = new Set<string>()
+  const out = builtin.map((c) => {
+    const over = byName.get(c.name)
+    if (!over) return c
+    used.add(c.name)
+    return over
+  })
+  for (const c of ws) if (!used.has(c.name)) out.push(c)
+  return out
+}
+
+/** コマンドの表示グループ名（未指定なら自作は「自作」、組み込みは「その他」） */
+export function commandGroup(cmd: Pick<AiCommand, 'group' | 'builtin'>): string {
+  return cmd.group || (cmd.builtin ? T.commands.otherGroup : T.commands.customGroup)
+}
+
+/** コマンドをグループごとにまとめる（グループの順・グループ内の順は初出の順を保つ） */
+export function groupCommands(commands: AiCommand[]): { group: string; commands: AiCommand[] }[] {
+  const map = new Map<string, AiCommand[]>()
+  for (const c of commands) {
+    const g = commandGroup(c)
+    const list = map.get(g)
+    if (list) list.push(c)
+    else map.set(g, [c])
+  }
+  return [...map.entries()].map(([group, list]) => ({ group, commands: list }))
+}
+
+/**
+ * コマンドの実行対象を確定できるか判定する。
+ * targets が 1 つだけ、または現在のカーソルで全ターゲットの対象 ID が一致する（例：子がない文）ときは即実行できる。
+ * 異なるときだけユーザーに選ばせる候補を返す。
+ */
+export function resolveTargets(
+  cmd: Pick<AiCommand, 'targets'>,
+  cursor: string[],
+  o: Outline,
+): { immediate: CommandTarget } | { choices: { target: CommandTarget; ids: string[] }[] } {
+  const unique = [...new Set(cmd.targets)]
+  if (unique.length <= 1) return { immediate: unique[0] ?? 'sentence' }
+  const evaluated = unique.map((target) => ({ target, ids: targetIds(target, cursor, o) }))
+  const firstKey = evaluated[0].ids.join('\0')
+  if (evaluated.every((e) => e.ids.join('\0') === firstKey)) {
+    return { immediate: evaluated.find((e) => e.target === 'sentence')?.target ?? evaluated[0].target }
+  }
+  return { choices: evaluated }
 }
 
 /** 文たちとその子孫（配置の木の子）。文書の順 */

@@ -3,7 +3,7 @@
 import { langNames, langSetting, setLangSetting, T, type Lang, type LangSetting } from './i18n/index.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, type AiSettings } from './ai.ts'
-import { targetLabels, type AiCommand } from './commands.ts'
+import { groupCommands, targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationStyles, type Relation, type RelationStyle } from './model.ts'
 import { isIme } from './util.ts'
@@ -407,67 +407,78 @@ function CommandsSection(props: CommandsSectionProps) {
           {T.settings.commandsNote3}
         </div>
         <div className="settings-list">
-          {props.commands.map((c, i) => (
-            <div
-              key={c.id}
-              ref={(el) => void (rows.current[i] = el)}
-              tabIndex={0}
-              className="ai-row command-row"
-              onClick={() => setOpen(open === c.id ? null : c.id)}
-              onKeyDown={(e) => {
-                if (e.target !== e.currentTarget) return
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  setOpen(open === c.id ? null : c.id)
-                } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  rows.current[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
-                }
-              }}
-            >
-              <div className="command-head">
-                <span className="ai-name">{open === c.id ? '▾' : '▸'} {c.title}</span>
-                <span className="ai-detail">
-                  {c.error ? (
-                    <span className="error-text">{c.error}</span>
-                  ) : (
-                    <>
-                      {c.output === 'edits' ? T.settings.outputEdits(c.edits.map((x) => T.settings.scopes[x]).join(T.common.dot)) : T.settings.outputReport}
-                      {T.common.dot}
-                      {c.targets.map((t) => targetLabels[t]).join(' / ')}
-                      {'　'}
-                      {c.builtin ? T.settings.builtin : c.id}
-                    </>
-                  )}
-                </span>
-                {c.builtin ? (
-                  <button
-                    className="link"
-                    disabled={!props.workspace}
-                    title={T.settings.copyTitle}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      props.onCustomize(c)
-                    }}
-                  >
-                    {T.settings.copy}
-                  </button>
-                ) : (
-                  <button
-                    className="link"
-                    title={T.settings.openTitle}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      props.onOpen(c)
-                    }}
-                  >
-                    {T.settings.open}
-                  </button>
-                )}
+          {(() => {
+            let flatIdx = 0
+            return groupCommands(props.commands).map((g) => (
+              <div key={g.group} className="settings-group">
+                <div className="settings-group-head">{g.group}</div>
+                {g.commands.map((c) => {
+                  const i = flatIdx++
+                  return (
+                    <div
+                      key={c.id}
+                      ref={(el) => void (rows.current[i] = el)}
+                      tabIndex={0}
+                      className="ai-row command-row"
+                      onClick={() => setOpen(open === c.id ? null : c.id)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setOpen(open === c.id ? null : c.id)
+                        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                          e.preventDefault()
+                          rows.current[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+                        }
+                      }}
+                    >
+                      <div className="command-head">
+                        <span className="ai-name">{open === c.id ? '▾' : '▸'} {c.title}</span>
+                        <span className="ai-detail">
+                          {c.error ? (
+                            <span className="error-text">{c.error}</span>
+                          ) : (
+                            <>
+                              {c.output === 'edits' ? T.settings.outputEdits(c.edits.map((x) => T.settings.scopes[x]).join(T.common.dot)) : T.settings.outputReport}
+                              {T.common.dot}
+                              {c.targets.map((t) => targetLabels[t]).join(' / ')}
+                              {'　'}
+                              {c.builtin ? T.settings.builtin : c.id}
+                            </>
+                          )}
+                        </span>
+                        {c.builtin ? (
+                          <button
+                            className="link"
+                            disabled={!props.workspace}
+                            title={T.settings.copyTitle}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              props.onCustomize(c)
+                            }}
+                          >
+                            {T.settings.copy}
+                          </button>
+                        ) : (
+                          <button
+                            className="link"
+                            title={T.settings.openTitle}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              props.onOpen(c)
+                            }}
+                          >
+                            {T.settings.open}
+                          </button>
+                        )}
+                      </div>
+                      {open === c.id && <pre className="command-source">{c.source}</pre>}
+                    </div>
+                  )
+                })}
               </div>
-              {open === c.id && <pre className="command-source">{c.source}</pre>}
-            </div>
-          ))}
+            ))
+          })()}
         </div>
         <div className="settings-actions">
           <button onClick={props.onNew} disabled={!props.workspace}>

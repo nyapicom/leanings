@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildPrompt, descendants, parseCommand, retryPrompt, targetIds } from './commands.ts'
+import { buildPrompt, commandGroup, descendants, groupCommands, mergeCommands, parseCommand, resolveTargets, retryPrompt, targetIds } from './commands.ts'
 import { applyEdits, commandKeys, currentOf, describeError, editLabel, editNeeds, editProblem, linkedGroups, newIds, parseEdits, parseImports, parseRelations, pruneEdits, realizeIds, treeText, unchanged } from './edits.ts'
 import { suggestMathlibModules } from './mathlib.ts'
 import { rowOfEdit, settleRows, toggleRows } from './runCommand.ts'
@@ -428,4 +428,56 @@ test('Mathlib のモジュール追加提案（ADR 0113）：parseImports・comm
   const cands = suggestMathlibModules('Mathlib.Data.Nat.Prime', avail, 3)
   assert.deepEqual(cands.slice(0, 2), ['Mathlib.Data.Nat.Prime.Basic', 'Mathlib.Data.Nat.Prime.Defs'])
   assert.equal(suggestMathlibModules('Mathlib.Data.Real.Basic.Defs', avail, 1)[0], 'Mathlib.Data.Real.Basic')
+})
+
+test('コマンドのグループ化・上書き・対象の自動確定（ADR 0128）', () => {
+  const b1 = parseCommand('builtin:a', 'a', '---\ntitle: A\ngroup: 形式化・証明\ntargets: subtree, sentence\n---\n手順A', true)
+  const b2 = parseCommand('builtin:b', 'b', '---\ntitle: B\ngroup: 点検\ntargets: subtree\n---\n手順B', true)
+  const bNoGroup = parseCommand('builtin:c', 'c', '---\ntitle: C\n---\n手順C', true)
+  const wOverride = parseCommand('/ws/a.md', 'a', '---\ntitle: A改\ngroup: 形式化・証明\ntargets: subtree, sentence\n---\n手順A改', false)
+  const wSameGroup = parseCommand('/ws/d.md', 'd', '---\ntitle: D\ngroup: 形式化・証明\n---\n手順D', false)
+  const wNewGroup = parseCommand('/ws/e.md', 'e', '---\ntitle: E\ngroup: 翻訳\n---\n手順E', false)
+  const wCustom = parseCommand('/ws/f.md', 'f', '---\ntitle: F\n---\n手順F', false)
+
+  assert.equal(commandGroup(b1), '形式化・証明')
+  assert.equal(commandGroup(bNoGroup), 'その他')
+  assert.equal(commandGroup(wCustom), '自作')
+
+  // 上書きは元の位置を保ち、新規の自作は後ろに入る
+  const merged = mergeCommands([b1, b2], [wOverride, wSameGroup, wNewGroup, wCustom])
+  assert.deepEqual(
+    merged.map((c) => c.title),
+    ['A改', 'B', 'D', 'E', 'F'],
+  )
+
+  // グループごとにまとめ、初出順を保つ（既存グループへの追加も合流する）
+  const grouped = groupCommands(merged)
+  assert.deepEqual(
+    grouped.map((g) => [g.group, g.commands.map((c) => c.title)]),
+    [
+      ['形式化・証明', ['A改', 'D']],
+      ['点検', ['B']],
+      ['翻訳', ['E']],
+      ['自作', ['F']],
+    ],
+  )
+
+  // 対象の自動確定：単一ターゲット・子なし文・空カーソルは即実行、子がある文だけ選択
+  const o: Outline = {
+    header: '',
+    rawAfter: {},
+    sentences: [
+      { ...emptySentence('s_parent', '親'), items: [{ kind: '•', id: 's_child' }] },
+      emptySentence('s_child', '子'),
+    ],
+  }
+  assert.deepEqual(resolveTargets(b2, ['s_parent'], o), { immediate: 'subtree' })
+  assert.deepEqual(resolveTargets(b1, ['s_child'], o), { immediate: 'sentence' })
+  assert.deepEqual(resolveTargets(b1, [], o), { immediate: 'sentence' })
+  assert.deepEqual(resolveTargets(b1, ['s_parent'], o), {
+    choices: [
+      { target: 'subtree', ids: ['s_parent', 's_child'] },
+      { target: 'sentence', ids: ['s_parent'] },
+    ],
+  })
 })

@@ -1,8 +1,9 @@
 ---
 title: Refactor
+group: Formalize & prove
 output: edits
 edits: text, arrange, formal, proof
-targets: subtree, sentence
+targets: subtree
 ---
 # Refactor
 

@@ -1,5 +1,6 @@
 ---
 title: Make a figure or demo
+group: Write & organize
 output: html
 targets: sentence
 ---

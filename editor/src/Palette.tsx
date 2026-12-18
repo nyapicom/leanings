@@ -3,7 +3,7 @@
 // ⌘P の欄で先頭に `>` を打つとコマンドに切り替わる（VS Code・Sublime Text・Zed と同じ）。
 // 文の候補では ← / → で親・子を木でたどれる（ADR 0079）。
 import { T } from './i18n/index.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { fuzzyScore } from './fuzzy.ts'
 import { orderKey } from './rank.ts'
 import { isIme } from './util.ts'
@@ -16,6 +16,8 @@ const MAX_ITEMS = 500
 export interface Command {
   id: string
   title: string
+  /** パレットの見出しグループ（空検索時にまとめる） */
+  group?: string
   /** 表示するショートカット */
   keys?: string
   /** 今は使えない理由（あれば選べない） */
@@ -28,6 +30,8 @@ export interface Command {
 export interface PaletteItem {
   key: string
   title: string
+  /** パレットの見出しグループ（空検索時にまとめる） */
+  group?: string
   detail?: string
   /** 探すときに照らす文字（省けば題と説明） */
   match?: string
@@ -89,8 +93,10 @@ export function Palette(props: {
     setTreeNote('')
   }, [isCmd, props.mode, props.pick])
 
+  const searchQuery = isCmd ? query.slice(1).trim() : query.trim()
+
   const items = useMemo(() => {
-    const q = isCmd ? query.slice(1).trim() : query.trim()
+    const q = searchQuery
     let src: PaletteItem[] = rawSource
     if (canTree && currentLevel && props.outline) {
       const ids = currentLevel.dir === 'children' ? treeChildrenOf(props.outline, currentLevel.id) : treeParentsOf(props.outline, currentLevel.id)
@@ -98,7 +104,8 @@ export function Palette(props: {
     }
     return src
       .map((it) => {
-        const f = fuzzyScore(q, 'match' in it && it.match !== undefined ? it.match : it.title + (it.detail ? ' ' + it.detail : ''))
+        const text = 'match' in it && it.match !== undefined ? it.match : [it.title, it.group, it.detail].filter(Boolean).join(' ')
+        const f = fuzzyScore(q, text)
         const r = 'rank' in it ? it.rank : undefined
         return { it, s: f === null ? null : r === undefined ? f : orderKey(f, r) }
       })
@@ -106,11 +113,12 @@ export function Palette(props: {
       .sort((a, b) => a.s! - b.s!)
       .slice(0, MAX_ITEMS)
       .map((x) => x.it)
-  }, [query, isCmd, rawSource, canTree, currentLevel, props.outline, itemBySentence])
+  }, [searchQuery, rawSource, canTree, currentLevel, props.outline, itemBySentence])
 
   useEffect(() => setIndex(0), [query, treeStack])
   useEffect(() => {
-    list.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+    if (index === 0 && list.current) list.current.scrollTop = 0
+    else list.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
   }, [index])
 
   const pick = (it: PaletteItem | undefined) => {
@@ -210,25 +218,30 @@ export function Palette(props: {
         )}
         <div className="palette-list" ref={list}>
           {items.length === 0 && <div className="palette-item muted">{isPick ? T.palette.noMatch : isCmd ? T.palette.noCommand : T.palette.noDoc}</div>}
-          {items.map((it, i) => (
-            <div
-              key={it.key}
-              className={`palette-item${i === index ? ' selected' : ''}${it.disabled ? ' disabled' : ''}`}
-              title={it.disabled}
-              onMouseMove={(e) => {
-                const prev = lastMouse.current
-                lastMouse.current = { x: e.screenX, y: e.screenY }
-                if (!prev || (prev.x === e.screenX && prev.y === e.screenY)) return
-                setIndex(i)
-              }}
-              onClick={() => pick(it)}
-            >
-              <span className="palette-title">{it.title}</span>
-              {it.detail && <span className="palette-detail">{it.detail}</span>}
-              {it.disabled && <span className="palette-detail">{it.disabled}</span>}
-              {it.keys && <kbd>{it.keys}</kbd>}
-            </div>
-          ))}
+          {items.map((it, i) => {
+            const showHeader = !searchQuery && !!it.group && it.group !== items[i - 1]?.group
+            return (
+              <Fragment key={it.key}>
+                {showHeader && <div className="palette-group">{it.group}</div>}
+                <div
+                  className={`palette-item${i === index ? ' selected' : ''}${it.disabled ? ' disabled' : ''}`}
+                  title={it.disabled}
+                  onMouseMove={(e) => {
+                    const prev = lastMouse.current
+                    lastMouse.current = { x: e.screenX, y: e.screenY }
+                    if (!prev || (prev.x === e.screenX && prev.y === e.screenY)) return
+                    setIndex(i)
+                  }}
+                  onClick={() => pick(it)}
+                >
+                  <span className="palette-title">{it.title}</span>
+                  {it.detail && <span className="palette-detail">{it.detail}</span>}
+                  {it.disabled && <span className="palette-detail">{it.disabled}</span>}
+                  {it.keys && <kbd>{it.keys}</kbd>}
+                </div>
+              </Fragment>
+            )
+          })}
         </div>
       </div>
     </div>

@@ -1,5 +1,6 @@
 ---
 title: Fix Lean errors
+group: Formalize & prove
 output: edits
 targets: subtree, sentence
 ---

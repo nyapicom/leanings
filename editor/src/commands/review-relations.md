@@ -1,8 +1,9 @@
 ---
 title: 関係を点検する
+group: 点検
 output: edits
 edits: arrange
-targets: subtree, sentence
+targets: subtree
 ---
 # 関係を点検する
 

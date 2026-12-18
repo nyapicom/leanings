@@ -1,8 +1,9 @@
 ---
 title: Review relations
+group: Review
 output: edits
 edits: arrange
-targets: subtree, sentence
+targets: subtree
 ---
 # Review relations
 

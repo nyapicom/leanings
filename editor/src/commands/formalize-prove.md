@@ -1,5 +1,6 @@
 ---
 title: 形式化して証明する
+group: 形式化・証明
 output: edits
 targets: subtree, sentence
 ---

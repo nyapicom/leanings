@@ -1,5 +1,6 @@
 ---
 title: 相応しい場所へ移す
+group: 執筆・構成
 output: place
 targets: sentence
 ---

@@ -101,6 +101,8 @@ export const en: typeof ja = {
     lockedEdit: (name: string) => `In the range of running “${name}”; not applied`,
     staleSkipped: (n: number) => `Skipped ${n} suggestion${n === 1 ? '' : 's'} for sentences changed after the request`,
     commandWithTarget: (cmd: string, target: string) => `${cmd} (${target})`,
+    pickTarget: (cmd: string) => `Choose scope: ${cmd}`,
+    targetCount: (n: number) => `${n} sentence${n === 1 ? '' : 's'}`,
     pickAi: (cmd: string) => `Which AI: ${cmd}`,
     notFound: 'Not found',
     workspaceTitle: (ws: string) => `Workspace: ${ws} (click to switch)`,
@@ -209,6 +211,14 @@ export const en: typeof ja = {
     openInSplit: 'Open sentence at cursor in reference pane',
     pickSplitFocus: 'Choose a sentence to open in reference pane…',
     swapSplitFocus: 'Swap zoom targets between main and reference panes',
+  },
+  cmdGroups: {
+    workspace: 'Workspace',
+    ai: (group: string) => `AI: ${group}`,
+    aiManage: 'AI management',
+    viewSettings: 'View & settings',
+    sentence: 'Sentence & relations',
+    navigate: 'Find, fold & navigate',
   },
   split: {
     paneLabel: 'Reference pane',
@@ -543,8 +553,11 @@ export const en: typeof ja = {
     badEdits: (xs: string, all: string) => `Unknown edits: ${xs} (${all})`,
     emptyBody: 'The instructions (body) are empty',
     errSep: '. ',
+    customGroup: 'Custom',
+    otherGroup: 'Other',
     template: `---
 title: New command
+# group: Formalize & prove    # Group name in the palette and Settings (omitting puts it in “Custom”; any name works)
 output: report                # report (show a report), edits (suggested rewrites; the editor checks them with Lean and shows a diff), place (candidate destinations for the target sentence) or html (HTML attached to the row at the cursor: a figure or demo)
 targets: sentence, subtree    # sentence (the sentence at the cursor, or the selected rows) · subtree (the sentence at the cursor and below)
 # edits: formal, proof        # when output is edits, what may be rewritten: text · children (add child sentences) · arrange (replace the order of children; existing text is kept) · formal · proof. Default: formal, proof

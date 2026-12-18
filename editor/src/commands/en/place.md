@@ -1,5 +1,6 @@
 ---
 title: Move to a fitting place
+group: Write & organize
 output: place
 targets: sentence
 ---

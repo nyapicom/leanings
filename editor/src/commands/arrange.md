@@ -1,5 +1,6 @@
 ---
 title: 配下を整理する（KJ法）
+group: 執筆・構成
 output: edits
 edits: arrange
 targets: subtree

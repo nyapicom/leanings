@@ -1,5 +1,6 @@
 ---
 title: 子孫を作る（たたき台）
+group: 執筆・構成
 output: edits
 edits: text, children
 targets: sentence, subtree
