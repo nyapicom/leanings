@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="84 84 856 856" width="1024" height="1024">
+  <defs>
+    <!-- icon.svg と同じ配色。Windows 用に macOS HIG の余白（100px）と外影を除き、約 96%（824/856）で配置 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#222326"/>
+      <stop offset="100%" stop-color="#111214"/>
+    </linearGradient>
+    <!-- 極細の自然なリム -->
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <!-- ⊢：清潔なオフホワイト -->
+    <linearGradient id="turnstile" gradientUnits="userSpaceOnUse" x1="0" y1="278" x2="0" y2="746">
+      <stop offset="0%" stop-color="#f8f9fa"/>
+      <stop offset="100%" stop-color="#e0e4ea"/>
+    </linearGradient>
+    <!-- ✓：自然でくっきりした証明の緑 -->
+    <linearGradient id="check" gradientUnits="userSpaceOnUse" x1="0" y1="398" x2="0" y2="620">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+    <!-- シンボルの控えめな落ち影 -->
+    <filter id="symShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- 本体スクワークル（外影なし・周囲 16/856 ≒ 1.9% の極小余白） -->
+  <g>
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bg)"/>
+    <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" ry="184.5" fill="none" stroke="url(#rim)" stroke-width="2.5"/>
+  </g>
+
+  <!-- 端正なターンスタル ⊢ と証明の緑 ✓ -->
+  <g filter="url(#symShadow)">
+    <path d="M 276 278 A 36 36 0 0 1 312 314 L 312 476 L 436 476 A 36 36 0 0 1 436 548 L 312 548 L 312 710 A 36 36 0 0 1 240 710 L 240 314 A 36 36 0 0 1 276 278 Z" fill="url(#turnstile)"/>
+    <path d="M 540 532 L 614 606 L 752 398" fill="none" stroke="url(#check)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
