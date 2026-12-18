@@ -14,7 +14,7 @@ sentence s_w0520 ≝ ∀ x, s_w0504 x → s_w0503 x
 sentence s_w0521 ≝ ∀ x, s_w0504 x → s_w0502 x
 sentence s_w0522 ≝ ∀ x, s_w0504 x → ¬ 例外 s_w0510 x
 
-sentence s_w0000 "Welcome to Leanings. This is a standalone guide workspace—feel free to edit and experiment (“Reset guide” above restores it, “Back to previous workspace” returns, and “Open the guide (introduction)” in ⌘⇧P opens it anytime)" • s_w0100 • s_w0200 • s_w0300 • s_w0400 • s_w0500 • s_w0600
+sentence s_w0000 "Welcome to Leanings. This is a standalone guide—edit freely to try things out (changes are not saved; reopening or “Reset guide” above restores it. Use “Back to previous workspace” or “Open the guide (introduction)” in ⌘⇧P to switch anytime)" • s_w0100 • s_w0200 • s_w0300 • s_w0400 • s_w0500 • s_w0600
 sentence s_w0100 "Writing: each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above. Pasting Markdown headings or lists (⌘V) expands them into a hierarchy (⇧⌘V pastes as a single line)" • s_w0101 • s_w0102 • s_w0103
 sentence s_w0101 "You don’t need to think about which file to write in. ⌘P finds a sentence (← / → browses parents and children); ⌘F searches and ⌥⌘F opens replace (“Lean” includes formalizations)"
 sentence s_w0102 "Type “[” twice to link to another sentence (e.g. [[s_w0200]])"

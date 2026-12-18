@@ -137,7 +137,7 @@ export const en: typeof ja = {
     premiseAdded: (t: string) => `Added “${t}” as a premise`,
     premiseRemoved: (t: string) => `Removed “${t}” from premises`,
     guideTitle: 'Guide',
-    guideBanner: 'Viewing the interactive guide (separate from your workspaces)',
+    guideBanner: 'Viewing the guide — edit freely to try it out (changes are not saved; reopening resets it)',
     guideBack: 'Back to previous workspace',
     guideReset: 'Reset guide',
     scopesOptimized: (down: number, up: number) => {

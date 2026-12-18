@@ -99,8 +99,8 @@ pub(crate) fn create_workspace_with(lib: &Path, dir: &str) -> Result<(), String>
     init_workspace_files(lib, d)
 }
 
-/// 独立したガイド（説明の文書）用ワークスペースを用意してパスを返す。
-/// 書き手のワークスペースには混ぜず、アプリのデータフォルダ配下で開く。reset が true なら最新の説明で初期化する
+/// 独立したガイド（説明の文書）用ワークスペースを用意してパスを返す（ADR 0117・0127）。
+/// 書き手のワークスペースには混ぜず、開くたびにアプリ同梱の最新の説明へ初期化する（編集は保存しない）
 #[tauri::command]
 pub fn guide_workspace(app: tauri::AppHandle, reset: Option<bool>) -> Result<String, String> {
     let lib = crate::library::library_dir(&app)?;
@@ -110,19 +110,34 @@ pub fn guide_workspace(app: tauri::AppHandle, reset: Option<bool>) -> Result<Str
         .map_err(|e| e.to_string())?
         .join("guide")
         .join(if is_en() { "en" } else { "ja" });
-    guide_workspace_with(&lib, &base, reset.unwrap_or(false))
+    guide_workspace_with(&lib, &base, reset.unwrap_or(true))
 }
 
-pub(crate) fn guide_workspace_with(lib: &Path, dir: &Path, reset: bool) -> Result<String, String> {
-    let notes = dir.join(NOTES);
-    let first = notes.join("f_i.lean");
-    let need_init = reset || !dir.join("lakefile.toml").is_file() || !first.is_file();
-    if reset && notes.is_dir() {
-        let _ = std::fs::remove_dir_all(&notes);
-    }
-    if need_init {
+pub(crate) fn guide_workspace_with(lib: &Path, dir: &Path, _reset: bool) -> Result<String, String> {
+    if !dir.join("lakefile.toml").is_file() || !dir.join("lean-toolchain").is_file() {
         init_workspace_files(lib, dir)?;
-        std::fs::write(&first, if is_en() { WELCOME_EN } else { WELCOME_JA }).map_err(|e| e.to_string())?;
+    }
+    let notes = dir.join(NOTES);
+    std::fs::create_dir_all(&notes).map_err(|e| e.to_string())?;
+    let first = notes.join("f_i.lean");
+    // 開くたびに余計なファイル・添付を掃除し、アプリ同梱の最新の説明へ戻す（ADR 0127）
+    if let Ok(entries) = std::fs::read_dir(&notes) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p != first {
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+    }
+    for sub in ["images", "html"] {
+        let p = dir.join(sub);
+        if p.is_dir() {
+            let _ = std::fs::remove_dir_all(&p);
+        }
+    }
+    let welcome = if is_en() { WELCOME_EN } else { WELCOME_JA };
+    if std::fs::read_to_string(&first).ok().as_deref() != Some(welcome) {
+        std::fs::write(&first, welcome).map_err(|e| e.to_string())?;
     }
     Ok(dir.to_string_lossy().into_owned())
 }
@@ -365,7 +380,7 @@ mod workspace_tests {
         assert_eq!(create_workspace_with(&lib, &dir).is_err(), true, "空でないフォルダには作らない");
         let first = d.join("Notes/f_i.lean").to_string_lossy().into_owned();
         assert_eq!(new_doc_path(dir.clone()), first);
-        // ガイド用ワークスペースは独立して作られ、編集後もリセットできる
+        // ガイド用ワークスペースは独立して作られ、開くたびに最新へ初期化し余計なファイルや添付も掃除する（ADR 0127）
         let g = std::env::temp_dir().join(format!("leanings-guide-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&g);
         let gp = guide_workspace_with(&lib, &g, false).unwrap();
@@ -373,10 +388,14 @@ mod workspace_tests {
         let gdoc = g.join("Notes/f_i.lean");
         assert!(std::fs::read_to_string(&gdoc).unwrap().contains("sentence s_w0000 "));
         std::fs::write(&gdoc, "import Leanings\n-- edited\n").unwrap();
+        let extra = g.join("Notes/f_j.lean");
+        std::fs::write(&extra, "import Leanings\n").unwrap();
+        std::fs::create_dir_all(g.join("images")).unwrap();
+        std::fs::write(g.join("images/a.png"), b"x").unwrap();
         guide_workspace_with(&lib, &g, false).unwrap();
-        assert!(std::fs::read_to_string(&gdoc).unwrap().contains("-- edited"));
-        guide_workspace_with(&lib, &g, true).unwrap();
         assert!(std::fs::read_to_string(&gdoc).unwrap().contains("sentence s_w0000 "));
+        assert!(!extra.exists());
+        assert!(!g.join("images").exists());
         let _ = std::fs::remove_dir_all(&g);
         if std::env::var("LEANINGS_KEEP_WS").is_err() {
             std::fs::remove_dir_all(&d).unwrap();

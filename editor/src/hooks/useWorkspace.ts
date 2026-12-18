@@ -152,7 +152,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       const synced = syncBaselines(o, baselinesRef.current)
       if (synced !== baselinesRef.current) {
         baselinesRef.current = synced
-        remember(`staleFormal:${dir}`, JSON.stringify(synced))
+        if (!isGuideRef.current) remember(`staleFormal:${dir}`, JSON.stringify(synced))
       }
       pushStale(staleFormals(o, synced))
     },
@@ -165,7 +165,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       if (!dir || !ids.length) return
       const next = markChecked(store.outline, baselinesRef.current, ids)
       baselinesRef.current = next
-      remember(`staleFormal:${dir}`, JSON.stringify(next))
+      if (!isGuideRef.current) remember(`staleFormal:${dir}`, JSON.stringify(next))
       pushStale(staleFormals(store.outline, next))
     },
     [pushStale],
@@ -254,7 +254,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     try {
       for (const [p, text] of changed) {
         lastTexts.current.set(p, text)
-        await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
+        // ガイド表示中の一時編集はディスクへ保存せず、LSP 上のメモリ変更だけで確かめる（ADR 0127）
+        if (!isGuideRef.current) {
+          await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
+        }
       }
       await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
       const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
@@ -272,7 +275,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     }
     applyAll()
     setStatus(`✓ ${Math.round(performance.now() - t0)} ms`)
-    if (backupRef.current === 'git-auto') {
+    if (!isGuideRef.current && backupRef.current === 'git-auto') {
       clearTimeout(commitTimer.current)
       const dir = workspaceRef.current
       commitTimer.current = window.setTimeout(
@@ -318,9 +321,9 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       const guide = !!opts?.guide
       clearTimeout(timer.current)
       clearTimeout(staleTimer.current)
-      if (workspaceRef.current) await sync()
+      if (workspaceRef.current && !isGuideRef.current) await sync()
       clearTimeout(commitTimer.current)
-      const mode = await invoke<BackupMode>('backup_open', { dir }).catch(() => null)
+      const mode = guide ? null : await invoke<BackupMode>('backup_open', { dir }).catch(() => null)
       backupRef.current = mode
       setBackup(mode)
       workspaceRef.current = dir
@@ -376,9 +379,9 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
           const first: string = await invoke('new_doc_path', { dir })
           store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
           cleanOutlineRef.current = store.outline
-          baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
+          baselinesRef.current = guide ? {} : parseBaselines(recall(`staleFormal:${dir}`))
           refreshStale(store.outline, dir)
-          void invoke('watch_workspace', { dir }).catch(() => {})
+          void invoke('watch_workspace', { dir: guide ? null : dir }).catch(() => {})
           return setStatus(upgradeNote || T.app.emptyWorkspace)
         }
         await lean.current.start(list[0])
@@ -400,10 +403,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         const merged = mergeDocs(loaded.map((l) => l.doc))
         store.load(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged))
         cleanOutlineRef.current = store.outline
-        baselinesRef.current = parseBaselines(recall(`staleFormal:${dir}`))
+        baselinesRef.current = guide ? {} : parseBaselines(recall(`staleFormal:${dir}`))
         refreshStale(store.outline, dir)
         applyAll()
-        void invoke('watch_workspace', { dir }).catch(() => {})
+        void invoke('watch_workspace', { dir: guide ? null : dir }).catch(() => {})
         setStatus(upgradeNote || `✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
         setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
@@ -497,7 +500,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const checkExternalChanges = useCallback(
     async (notifiedPaths: string[] = []) => {
       const dir = workspaceRef.current
-      if (!dir || loadingRef.current) return
+      if (!dir || loadingRef.current || isGuideRef.current) return
       if (syncingRef.current || checkingExternalRef.current) {
         checkQueuedRef.current = [...new Set([...(checkQueuedRef.current ?? []), ...notifiedPaths])]
         return
@@ -674,8 +677,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     chooseBackup()
   }
 
-  /** 独立したガイド（説明の文書）ワークスペースを開く（書き手の文書には混ぜない） */
-  const openGuide = async (reset = false) => {
+  /** 独立したガイド（説明の文書）ワークスペースを開く（毎回最新へ初期化し、編集は保存しない。ADR 0117・0127） */
+  const openGuide = async (reset = true) => {
     if (!isGuideRef.current && workspaceRef.current) {
       prevWorkspaceRef.current = workspaceRef.current
       setPrevWorkspace(workspaceRef.current)

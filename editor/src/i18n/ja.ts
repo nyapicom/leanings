@@ -137,7 +137,7 @@ export const ja = {
     premiseAdded: (t: string) => `「${t}」を前提に足した`,
     premiseRemoved: (t: string) => `「${t}」を前提から外した`,
     guideTitle: 'ガイド',
-    guideBanner: 'ガイド（説明の文書）を表示中',
+    guideBanner: 'ガイド（説明の文書）を表示中 — 自由に試せます（保存されず、開き直すと元に戻ります）',
     guideBack: '元のワークスペースに戻る',
     guideReset: '初期状態に戻す',
     scopesOptimized: (down: number, up: number) => {
