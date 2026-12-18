@@ -29,7 +29,8 @@ import { groupCommands, resolveTargets, targetLabels, type AiCommand, type Comma
 import { rootsOf } from './runCommand.ts'
 import { usedOf } from './leanResult.ts'
 import { aiLabel } from './ai.ts'
-import { baseName, isIme, recall, relativeTo, remember } from './util.ts'
+import { baseName, isErrorStatus, isIme, recall, relativeTo, remember } from './util.ts'
+import { CopyButton } from './CopyButton.tsx'
 import {
   basisActions,
   currentOcc,
@@ -787,6 +788,20 @@ export default function App() {
   const diagLabelMap = useMemo(() => buildLabelMap(o), [o])
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
   const problemCount = ws.problems.length + otherDiags.length + store.layout.warnings.length + ws.cycles.length
+  const statusIsError = isErrorStatus(status, {
+    errorPrefix: T.common.errorPrefix,
+    autoCommitPrefix: T.app.autoCommitFailed(''),
+    lspExited: T.lsp.exited,
+  })
+  const problemsCopyText =
+    problemCount > 0
+      ? [
+          ...store.layout.warnings,
+          ...ws.cycles.map((c) => T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))),
+          ...ws.problems,
+          ...otherDiags.map(({ path, d }) => T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)),
+        ].join('\n')
+      : ''
 
   return (
     <div className="app">
@@ -905,8 +920,8 @@ export default function App() {
               : ''}
           </button>
         ))}
-        <span className={`status${ws.loading ? ' loading' : ''}`} title={status}>
-          {status}
+        <span className={`status${ws.loading ? ' loading' : ''}`} title={statusIsError ? '' : status}>
+          {statusIsError ? '' : status}
         </span>
         <button
           className={`ws icon panel-toggle${splitOpen ? ' on' : ''}`}
@@ -931,6 +946,17 @@ export default function App() {
           <GearIcon />
         </button>
       </header>
+      {statusIsError && (
+        <div className="error-banner" role="alert">
+          <pre className="error-banner-text">{status}</pre>
+          <span className="error-banner-actions">
+            <CopyButton text={status} />
+            <button type="button" onClick={() => setStatus('')}>
+              {T.common.dismiss}
+            </button>
+          </span>
+        </div>
+      )}
       {ws.isGuide && (
         <div className="guide-banner" role="status">
           <span>{T.app.guideBanner}</span>
@@ -1091,9 +1117,12 @@ export default function App() {
               )}
             </section>
             <section className="problems">
-              <h3>
-                {T.app.problems}
-                {problemCount > 0 && <span className="count">{problemCount}</span>}
+              <h3 className="problems-head">
+                <span>
+                  {T.app.problems}
+                  {problemCount > 0 && <span className="count">{problemCount}</span>}
+                </span>
+                {problemCount > 0 && <CopyButton text={problemsCopyText} className="copy-mini" />}
               </h3>
               {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
               {store.layout.warnings.map((w, i) => (

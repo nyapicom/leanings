@@ -74,3 +74,41 @@ export function isIme(
   const ev = 'nativeEvent' in e ? e.nativeEvent : e
   return ev.isComposing || ev.keyCode === 229 || ev.key === 'Process'
 }
+
+/** ステータスの文言がエラー（コピー・全文表示すべき異常）かどうか */
+export function isErrorStatus(
+  status: string,
+  markers: { errorPrefix: string; autoCommitPrefix: string; lspExited: string },
+): boolean {
+  if (!status) return false
+  return (
+    status.startsWith(markers.errorPrefix) ||
+    status === markers.lspExited ||
+    (markers.autoCommitPrefix !== '' && status.startsWith(markers.autoCommitPrefix))
+  )
+}
+
+/** テキストをクリップボードへコピーする（WebView で clipboard API が拒否されても execCommand にフォールバック） */
+export async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {}
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.top = '-9999px'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}

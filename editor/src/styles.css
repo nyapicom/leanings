@@ -2363,3 +2363,63 @@ body.resizing-split .split-resizer {
 }
 .external-banner .spacer { flex: 1; }
 .external-banner button { padding: 3px 10px; font-size: 12px; }
+
+/* エラー通知バナー（全文選択・1クリックコピー可） */
+.error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 14px;
+  background: color-mix(in srgb, var(--error) 8%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--error) 35%, var(--line));
+  color: var(--error);
+}
+.error-banner-text {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.error-banner-actions {
+  flex: none;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.error-banner-actions button { padding: 3px 10px; font-size: 12px; }
+
+/* エラー表示＋1クリックコピー */
+.error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.error-text {
+  flex: 1 1 0;
+  min-width: 0;
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+}
+.problems-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.problem { user-select: text; -webkit-user-select: text; }
+.copy-mini {
+  flex: none;
+  padding: 2px 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fg-secondary);
+}

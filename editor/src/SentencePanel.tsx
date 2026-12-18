@@ -23,6 +23,7 @@ import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEdi
 import type { EvalResult, LspCompletionItem } from './lsp.ts'
 import type { ExtraDiagWithSource, LeanDefinitionResult, LeanPosRequest } from './hooks/useWorkspace.ts'
 import { isIme, recall, remember } from './util.ts'
+import { CopyButton } from './CopyButton.tsx'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
 const relLabels: Record<'premise' | BuiltinKind, string> = T.panel.relLabels
@@ -372,8 +373,11 @@ export function SentencePanel(props: {
             )
           })()}
           {extraErrors[`formal:${sel.id}`] && (
-            <div className="error">
-              <LeanRichText text={extraErrors[`formal:${sel.id}`]} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+            <div className="error error-box">
+              <div className="error-text">
+                <LeanRichText text={extraErrors[`formal:${sel.id}`]} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+              </div>
+              <CopyButton text={extraErrors[`formal:${sel.id}`]} className="copy-mini" />
             </div>
           )}
           {stale && (
@@ -631,8 +635,11 @@ export function SentencePanel(props: {
                       <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
                     )}
                     {st.err && (
-                      <div className="error">
-                        <LeanRichText text={st.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                      <div className="error error-box">
+                        <div className="error-text">
+                          <LeanRichText text={st.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                        </div>
+                        <CopyButton text={st.err} className="copy-mini" />
                       </div>
                     )}
                   </>
@@ -698,8 +705,11 @@ export function SentencePanel(props: {
                     }}
                   />
                   {emptyStatus.err && (
-                    <div className="error">
-                      <LeanRichText text={emptyStatus.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                    <div className="error error-box">
+                      <div className="error-text">
+                        <LeanRichText text={emptyStatus.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                      </div>
+                      <CopyButton text={emptyStatus.err} className="copy-mini" />
                     </div>
                   )}
                 </>
@@ -839,8 +849,11 @@ export function SentencePanel(props: {
                         <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
                       )}
                       {err && (
-                        <div className="error">
-                          <LeanRichText text={err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                        <div className="error error-box">
+                          <div className="error-text">
+                            <LeanRichText text={err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                          </div>
+                          <CopyButton text={err} className="copy-mini" />
                         </div>
                       )}
                     </>

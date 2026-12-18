@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { emptySentence, outlineToLean, type Outline, type Sentence } from './model.ts'
 import { clone, get } from './ops.ts'
 import { layout } from './layout.ts'
-import { baseName, dirName, joinPath, relativeTo, samePath } from './util.ts'
+import { baseName, dirName, isErrorStatus, joinPath, relativeTo, samePath } from './util.ts'
 import { combinedSource, cycleFix, dependentsOf, fileOutline, fileOutlines, headerWithMathlib, homesOf, keyBetween, mathlibImports, mergeOutlines, moduleOf, optimizeScopes, resolveCycles, scopeGraph, scopeNeeds, splitFile, splitLarge, withHomes } from './workspace.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
@@ -376,4 +376,13 @@ test('Windows パスでのモジュール名・パス操作（ADR 0132）', () =
   assert.equal(joinPath('/Users/a/ws', '.leanings', 'commands'), '/Users/a/ws/.leanings/commands')
   assert.equal(relativeTo('C:\\Users\\a\\ws', 'C:\\Users\\a\\ws\\Notes\\f_i.lean'), 'Notes/f_i.lean')
   assert.equal(samePath('C:\\Users\\a\\f_i.lean', 'c:/Users/a/f_i.lean'), true)
+})
+
+test('isErrorStatus：エラー系ステータスを判別する', () => {
+  const markers = { errorPrefix: 'エラー', autoCommitPrefix: '自動コミットできなかった：', lspExited: '言語サーバーが終了した' }
+  assert.equal(isErrorStatus('', markers), false)
+  assert.equal(isErrorStatus('✓ 120 ms', markers), false)
+  assert.equal(isErrorStatus('エラー：elan を入れられない', markers), true)
+  assert.equal(isErrorStatus('自動コミットできなかった：git failed', markers), true)
+  assert.equal(isErrorStatus('言語サーバーが終了した', markers), true)
 })

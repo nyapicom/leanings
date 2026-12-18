@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react'
 import type { Edit } from './edits.ts'
 import { toggleRows } from './runCommand.ts'
 import { viewFrame } from './views.ts'
+import { CopyButton } from './CopyButton.tsx'
 
 /** 行に付ける HTML の下見（ADR 0092）。iframe は views.ts で作る（行の下に出すものと同じ） */
 function ViewPreview(props: { html: string; title: string }) {
@@ -150,6 +151,7 @@ export function Result(props: {
                 {props.hasView(r.view.id) ? T.result.attachReplace : T.result.attach}
               </button>
             )}
+            {!r.busy && r.text && <CopyButton text={r.text} className="btn-ghost" />}
             {r.busy && (
               <button className="btn-ghost" onClick={props.onCancel} title={T.result.discardTitle}>
                 {T.result.discard}
@@ -203,7 +205,12 @@ export function Result(props: {
                       </span>
                     </div>
                     {m.module === 'Mathlib' && <div className="muted module-note">{T.app.mathlibWhole}</div>}
-                    {m.errors && <pre className="edit-errors">{m.errors}</pre>}
+                    {m.errors && (
+                      <div className="error-box">
+                        <pre className="edit-errors error-text">{m.errors}</pre>
+                        <CopyButton text={m.errors} className="copy-mini" />
+                      </div>
+                    )}
                   </div>
                 ))}
               {cmp && cmp.before !== cmp.after && (
@@ -245,12 +252,20 @@ export function Result(props: {
                     </div>
                     <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
                     <pre className="edit-new">{e.next}</pre>
-                    {e.errors && <pre className="edit-errors">{e.errors}</pre>}
+                    {e.errors && (
+                      <div className="error-box">
+                        <pre className="edit-errors error-text">{e.errors}</pre>
+                        <CopyButton text={e.errors} className="copy-mini" />
+                      </div>
+                    )}
                   </div>
                 ))}
               {!!r.broken?.length && (
                 <div className="edit-broken">
-                  <div>{T.result.combined}</div>
+                  <div className="error-box">
+                    <div className="error-text">{T.result.combined}</div>
+                    <CopyButton text={r.broken.join('\n')} className="copy-mini" />
+                  </div>
                   {r.broken.map((b, i) => (
                     <pre key={i}>{b}</pre>
                   ))}
