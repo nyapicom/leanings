@@ -1,89 +1,88 @@
-# Leanings エディタ
+# Leanings Editor
 
-正本は Lean ファイル。開発中は最初に `../lean/Docs/` をワークスペースとして開く（ADR 0005・0018・0063）。
+Lean files are the source of truth. During development, `../lean/Docs/` opens as the default workspace (ADR 0005, 0018, 0063).
 
-## 起動
+## Running
 
 ```sh
-cd lean && lake build        # 初回だけ。Leanings ライブラリをビルドする
-cd ../editor && npm install  # 初回だけ
+cd lean && lake build        # first time only; builds the Leanings library
+cd ../editor && npm install  # first time only
 npm run tauri dev
 ```
 
-配布用の macOS `.app` は `npm run app`（`editor/`・`lean/` の変更時は `.githooks/pre-push` で自動実行）で `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app` にでき、Windows 用 NSIS インストーラは `npm run app:win`（`tauri.windows.conf.json`・0132）または GitHub Actions（`.github/workflows/release.yml`）で作る（macOS は Apple シリコン・Intel 両対応。初回 `rustup target add x86_64-apple-darwin`。0067）。未署名のため初回は警告を許可して開く。本体とワークスペースだけで動く（Leanings を同梱しデータフォルダへ写してビルド。Lean は elan、なければ「Lean を入れる」。0066）。開発中（`tauri dev`）は `lean/` を使う。
+Build distributables with `npm run app` on macOS (run automatically by `.githooks/pre-push` when `editor/` or `lean/` changes; outputs `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app`) and `npm run app:win` on Windows (`tauri.windows.conf.json`, ADR 0132) or via GitHub Actions (`.github/workflows/release.yml`). macOS builds are universal (Apple Silicon + Intel; run `rustup target add x86_64-apple-darwin` once; ADR 0067). Binaries are unsigned, so allow the OS warning on first launch. The packaged app runs standalone with any workspace (bundles Leanings, copies it to the app data dir, and builds it; uses `elan` or in-app "Install Lean"; ADR 0066). In development (`tauri dev`), it uses `lean/` directly.
 
-`tauri dev` は `src-tauri/dev-runner.sh` を通して、実行ファイルを `target/debug/Leanings-dev.app` に包んでから起動する（.app に入っていないと mac の音声入力が始まらなかったり、数秒固まったりする）。
+`tauri dev` wraps the executable into `target/debug/Leanings-dev.app` via `src-tauri/dev-runner.sh` (without an `.app` bundle, macOS dictation fails to start or freezes for several seconds).
 
-## 使い方
+## Usage
 
-- 上の「ワークスペース ▾」か ⌘O でフォルダ内の .lean（`import Leanings` を含む）を1つの文書として開く（ADR 0063）。新しい文は親（なければ前）のファイルに入り、移動や関係変更では置き場を変えない。関係・リンクはファイル横断可。形式化・証明の参照から import を自動管理し（ADR 0064）、大きいファイルは自動分割（ADR 0095）。前回のワークスペースを再開し、バックアップ方式はワークスペースごとに選ぶ（ADR 0097）。
-- ⌘⇧N（パレット・設定でも）で、好きな場所に Leanings を使う空の Lake プロジェクトを作る（ADR 0065・0117）。説明の文書（関係と表示の例を一通り）は、パレット・設定・初期画面の「ガイド（説明の文書）を開く」で独立ワークスペースとして開け、その場で自由に試せるが保存せず開き直すと常に最新へ戻る（ADR 0117・0127）。
-- パレット・設定の「このワークスペースで Mathlib を使う…」で Mathlib を取得（数 GB。0069）し、import するモジュールを全ファイル共通で選ぶ（全体の `Mathlib` は重い。0070）。AI の形式化・証明コマンドは要るモジュールを `import Mathlib.…` で提案でき、Lean で確かめて結果の欄から一括で足せる（0113）。取得中はプログレスバーと段階・割合が出る（0071）。使わなくしても `.lake/packages` は残る。
-- 1行が1つの文の出現。文は単体で存在し、親子（配置）は文の間の関係から決まる（ADR 0010）。同じ文は何か所にも出て、子を展開するのは最初の1か所だけ（以降は `⋯`）。どこで本文を直しても全部の出現に反映する。
-- 文の左の記号が親との関係：`∵` 前提（組は括弧でくくる）、`+` 裏付け、`∋` 例示、`−` 反証、`∖` 限定（親は行末に「典型的に」。ADR 0049・0076）、`⇔` 同値（前提1つの組でたどって互いに導ける文。ADR 0051）、点は「その他」（定義の文は点の代わりに ≔。0107）、`⊢` は主張（緑は定理）、`→` は前提から論じた文（欄の前提から Lean で導き終えたら欄とともに緑。ADR 0085・0108）。本文の前の ✓ は形式化済み（定理は緑。ADR 0020・0054）。未形式化は何も出ない。
-- Enter で同じ関係の次の文。子を展開している文の末尾なら最初の子。Tab（⌘]）で前の文の子（その他）に、Shift+Tab（⌘[）で親から外す。
-- ⌥1 その他・⌥2 前提・⌥3 裏付け・⌥4 例示・⌥5 反証（0046）・⌥6 限定（0049）・⌥7 順序（0099）で、親との関係を変える（0109）。行をまたいで選べば選んだ行すべて（右の欄の選択も同じ。ADR 0032）。
-- 設定の「関係」で関係を宣言する（描き方：ふつう・列・添える。ADR 0077・0090）。順序（↓）は組み込み（0099・0110）。
-- ⌥↑ / ⌥↓ で行（子孫ごと）を同じ親の兄弟と入れ替える。前提は組の中だけ（ADR 0015）。
-- 2回目以降の出現は、行末の `⋯` か ⌘↓ でその場で1段開き、`▴` か ⌘↑ で畳む（ADR 0016）。ほかの行では末尾・先頭へ。
-- 前提の組を持つ文の上に、確立していない前提を出す（∵ の子には出さない。複数組は「または」で区切り、証明済み経路があればその組だけ緑。0080・0084・0088・0110）。欄の線は下の結論の記号へ（0106）。本文は押して直す（→ で文へ。0093）。使った定義は畳んだ子に灰色の線で（∵・+ がなければ ▸。0104・0106）。
-- 前提と裏付けは最初は畳み、行末に `∵2 +1` と数を出す。一般の子も `⌘↑` や行末の `▴` で畳め（`▸N`）、`⌘↓` やクリックで開く（`⌘↓` は2回目出現→一般の子→支え、`⌘↑` は支え→一般の子→近い親の順）。パレットでまとめて出す／畳む・レベル 1〜3 まで表示できる。隠れた文へ移るときは自動で出す（ADR 0035・0120）。
-- 行をまたいで選ぶと、Backspace・Delete・⌘X/⌘C/⌘V・Tab・Shift+Tab・⌥1〜⌥7 を選んだ行の一番上のもの（子孫ごと）に（ADR 0013）。
-- 複数行の ⌘C・⌘X は、外のアプリへ選んだ行と下の見えている行を箇条書きで渡す（ADR 0033）。
-- 空の文で Backspace を押すとその出現を消す（ほかで使われていなければ文ごと。形式化が使うのも使用。ADR 0087）。
-- 何も選んでいないときの ⌘X は文を移す（置かずに次の ⌘X・⌘C をすると消える。形式化・証明が使う文は根に残る）、⌘C は参照を作る。⌘V で次（空ならその場）に同じ関係で置く。外の Markdown（見出し・箇条書き）や複数行を ⌘V すると階層ごと展開（1行結合は ⇧⌘V。ADR 0119）。⌘Z / ⇧⌘Z で取り消し・やり直し（ADR 0091）。
-- ⌘⇧M で選んだ文の子へ移し、⌘⇧R で参照を置く（関係は引き継ぎ、前提はその他に。ADR 0078）。
-- 画像は ⌘V でカーソルの行に、落とせばその行に付く（0098）。✕ で外し ⌘Z で戻る（`images/`・`html/`。0109）。
-- `[[` で文の候補からリンクを作る（候補にない語句は「新しい文」で、その語句だけの文を作る）。押すとリンク先へ（ADR 0094）。
-- ⌘Enter でカーソルの文を「主張する」に切り替える。
-- ⌘F で文書の中を探す（⌥⌘F で置換も開く。「Lean」で形式化も対象）。文ごとに最初の出現で止まる。Enter・⌘G で次、⇧Enter・⇧⌘G で前、Esc で閉じる（ADR 0024・0121）。
-- ⌘. でカーソルの文にズーム（パンくず・⌘⇧. で1段戻る。0038）。行頭記号を押してもズーム。⌘\ で参照ペインを開閉（⌘⇧\ でカーソル文を参照ペインで開く。リンク挿入・前提追加・ズーム入れ替え可。0124）。
-- ⌃- で移動履歴を戻り、⌃⇧- で進む（ズーム・⌘P・右の欄の移動。0039）。
-- ⌘⇧P（F1）でコマンドパレット、⌘P でワークスペースの文を探す（`>` でコマンド。空検索時はグループ見出し付き。途中の文は下に。0022・0079・0109・0128）。AI のコマンド（ADR 0026〜0031・0034・0037・0101・0128）：形式化・証明（「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」「リファクタリングする」）、執筆・構成（「子孫を作る（たたき台）」「配下を整理する（KJ法）」「相応しい場所へ移す」〔0078〕・「図・デモを作る」〔0092〕）、点検（「論証を点検する」「関係を点検する」）を手元の AI CLI に頼む。パレットは 1 コマンド 1 行で、両対応コマンドを子のある文で呼んだときだけ対象（文／文とその下。0029）を選ぶ。書き換え案は Lean で確かめ（通らなければ2回までやり直させ）差分で出す（↑↓・Space・⌘Enter）。`.leanings/commands/*.md` に自作コマンドを足せる（`group:` 省略時は「自作」グループ、設定の「AI のコマンド」で雛形作成・組み込み複製）。使う AI と順、モデルと推論の強さは設定（⌘,）の AI の節で（ADR 0023・0025・0100）。
-- 右の欄（既定は隠す）：◨ か ⌥⌘B。隠す間は ◨ に問題の数（ADR 0074）。
-  - 「親との関係」で前提・裏付け・例示・その他・宣言した関係を選ぶ（複数行を選んでいれば選んだ行すべて）。
-  - 「前提を追加…」で前提を足す（パレットで検索・木たどり。別の導き方は「別の組で…」。ADR 0009・0121）。
-  - 「形式化」「前提と証明」「関係の証明」は CodeMirror 6 の Lean エディタ（補完・診断波線・ホバー・`Try this:`・定義移動・ゴール。0122・0129）。`∷ 型`（0081）や `structure`/`inductive`/`class`/`instance`/`abbrev` 等の宣言ブロック（`+ 定義` 雛形。0130）、反証 `-`・意味付き関係の証明、典型性仮定追加、`#eval`/`#check`/`#print axioms` 試行場（0131）に対応。命題以外は ≔（0105）、本文・限定変更は「形式化を確認」（0111）。
-- 入力停止 0.4 秒後に書き換えたファイルだけを保存し Lean で確認（import 先も開き直す）。外部エディタでの `.lean` 変更も監視し、安全なら表示状態を保って自動読込・未保存競合時はバナーで確認（0125）。
-- 「問題」に Lean のエラー、配置の警告（関係の循環、おかしい ∋・+）、Lean で直接置いた opaque・axiom（ADR 0082）。見出しに件数。
-- 右の欄の「Lean のソース」で、文のファイルの正本を見る。
+- Use **Workspace ▾** or `⌘O` to open `.lean` files (containing `import Leanings`) in a folder as one document (ADR 0063). New sentences go into the parent's (or preceding sentence's) file; moving or changing relations does not move files. Relations and links work across files. `import`s are managed automatically from formalization/proof references (ADR 0064), and large files split automatically (ADR 0095). Reopens the previous workspace; backup mode is configured per workspace (ADR 0097).
+- `⌘⇧N` (also in palette/settings) creates an empty Lake project using Leanings in a chosen folder (ADR 0065, 0117). The guide (demonstrating all relations and indicators) opens as an isolated sandbox workspace from the palette, settings, or start screen ("Open the guide"); edits are never saved, and reopening resets to the latest version (ADR 0117, 0127).
+- **Use Mathlib in this workspace…** (palette/settings) fetches Mathlib (several GB; ADR 0069) and lets you pick modules imported by all files (importing all of `Mathlib` is slow; ADR 0070). AI formalization/proof commands can suggest missing `import Mathlib.…` lines, verified with Lean and added in bulk from the result pane (ADR 0113). Shows a progress bar with phase and ratio while fetching (ADR 0071). Disabling keeps `.lake/packages`.
+- One line = one sentence occurrence. Sentences exist independently; hierarchy (layout) is computed from relations (ADR 0010). The same sentence can appear in multiple places; children expand only at the first occurrence (subsequent ones show `⋯`). Editing text updates every occurrence.
+- Left-gutter symbols show the relation to the parent: `∵` Premise (sets grouped by brackets), `+` Support, `∋` Example, `−` Counterexample, `∖` Exception (parent shows "typically" at line end; ADR 0049, 0076), `⇔` Equivalence (mutually derivable via single-premise sets; ADR 0051), dot = Other (definition sentences show `≔` instead; ADR 0107), `⊢` Claim (green = theorem), `→` derived from premises (turns green with its premise box once proved in Lean; ADR 0085, 0108). `✓` before text = formalized (green = theorem; ADR 0020, 0054); unformalized shows nothing.
+- `Enter` adds a sibling with the same relation (or first child at the end of a sentence with expanded children). `Tab` (`⌘]`) indents as child ("Other") of the previous sentence; `Shift+Tab` (`⌘[`) outdents from parent.
+- `⌥1` Other, `⌥2` Premise, `⌥3` Support, `⌥4` Example, `⌥5` Counterexample (0046), `⌥6` Exception (0049), `⌥7` Order (0099) change the relation to parent (0109). Multi-line selections apply to all selected lines (same in the side panel; ADR 0032).
+- Declare custom relations in **Settings → Relations** (display styles: normal, list, beside; ADR 0077, 0090). Order (`↓`) is built-in (0099, 0110).
+- `⌥↑` / `⌥↓` reorders a line (with descendants) among siblings under the same parent; premises stay within their set (ADR 0015).
+- On 2nd+ occurrences, `⋯` or `⌘↓` unfolds one level in place; `▴` or `⌘↑` folds it (ADR 0016). On other lines, they fold/unfold or jump to end/start.
+- Unestablished premises appear in a box above sentences with premise sets (omitted under `∵` children; multiple sets separated by "or"; if a proved path exists, only that set is green; ADR 0080, 0084, 0088, 0110). Connector lines lead to the conclusion symbol below (0106). Click text to edit (`→` jumps to the sentence; 0093). Used definitions appear on folded children with a gray line (`▸` if no `∵`/`+`; 0104, 0106).
+- Premises and supports start folded with counts at line end (`∵2 +1`). Regular children fold with `⌘↑` or `▴` (`▸N`) and unfold with `⌘↓` or click (`⌘↓`: 2nd+ occurrence → regular children → supports; `⌘↑`: supports → regular children → nearest parent). Palette supports expand/collapse all and level 1–3 view. Navigating to a hidden sentence auto-unfolds it (ADR 0035, 0120).
+- Across multi-line selections, `Backspace`, `Delete`, `⌘X`/`⌘C`/`⌘V`, `Tab`, `Shift+Tab`, and `⌥1`–`⌥7` apply to the topmost selected lines with their descendants (ADR 0013).
+- Multi-line `⌘C`/`⌘X` copies selected lines and visible descendants as a bulleted list for external apps (ADR 0033).
+- `Backspace` on an empty sentence removes that occurrence (and deletes the sentence if unused elsewhere; formalization references count as usage; ADR 0087).
+- With no selection, `⌘X` moves a sentence (unpasted cuts are deleted on the next `⌘X`/`⌘C`; sentences referenced by formalizations/proofs remain at root), `⌘C` creates a reference. `⌘V` places next (or in place if empty) with the same relation. Pasting external Markdown (headings/lists) or multi-line text expands hierarchy (`⇧⌘V` joins to one line; ADR 0119). `⌘Z` / `⇧⌘Z` undo/redo (ADR 0091).
+- `⌘⇧M` moves under a chosen sentence; `⌘⇧R` places a reference under it (keeps relation; premise becomes Other; ADR 0078).
+- Paste (`⌘V`) or drop an image onto a line to attach it (0098); `✕` removes, `⌘Z` restores (`images/`, `html/`; 0109).
+- `[[` opens sentence link completion (unmatched text offers "New sentence"); clicking jumps to the target (ADR 0094).
+- `⌘Enter` toggles whether the sentence at the cursor is claimed.
+- `⌘F` searches the document (`⌥⌘F` includes replace; "Lean" searches formalizations too). Stops at each sentence's first occurrence. `Enter`/`⌘G` next, `⇧Enter`/`⇧⌘G` previous, `Esc` close (ADR 0024, 0121).
+- `⌘.` zooms into the cursor sentence (breadcrumbs / `⌘⇧.` zooms out one level; 0038). Clicking the gutter symbol also zooms. `⌘\` toggles the split reference pane (`⌘⇧\` opens cursor sentence there; supports inserting links, adding premises, and swapping zoom; 0124).
+- `⌃-` / `⌃⇧-` navigate back/forward through jump history (zoom, `⌘P`, side panel jumps; 0039).
+- `⌘⇧P` (`F1`) command palette; `⌘P` workspace sentence finder (`>` switches to commands; empty query shows group headers; mid-sentence matches rank lower; 0022, 0079, 0109, 0128). AI commands (ADR 0026–0031, 0034, 0037, 0101, 0128) run via local AI CLIs: **Formalize & prove** (*Formalize and prove*, *Fix mistranslations*, *Fix Lean errors*, *Refactor*), **Write & organize** (*Build descendants (draft)*, *Organize what is below (KJ method)*, *Move to a fitting place* [0078], *Make a figure or demo* [0092]), and **Review** (*Review the argument*, *Review relations*). One command per palette line; scope (sentence vs. subtree; 0029) is asked only for dual-scope commands on sentences with children. Proposals are checked by Lean (up to 2 retries on error) and shown as diffs (`↑↓`, `Space`, `⌘Enter`). Custom commands live in `.leanings/commands/*.md` (omitted `group:` defaults to "Custom"; template creation & built-in duplication in **Settings → AI commands**). Configure CLI priority, model, and reasoning effort in **Settings (`⌘,`) → AI** (ADR 0023, 0025, 0100).
+- Side panel (hidden by default): `◨` or `⌥⌘B`. Shows problem count on `◨` while hidden (ADR 0074).
+  - **Relation to parent**: pick Premise, Support, Example, Other, or declared relations (applies to all selected lines).
+  - **Add premise…**: add via palette search or tree browse ("In another set…" for alternative derivations; ADR 0009, 0121).
+  - **Formalization**, **Premises & proof**, and **Relation proof** use a CodeMirror 6 Lean editor (completion, diagnostic squiggles, hover, `Try this:`, go-to-definition, goals; 0122, 0129). Supports `∷ Type` (0081), declaration blocks (`structure`/`inductive`/`class`/`instance`/`abbrev`, etc., via `+ Def` template; 0130), counterexample `-` and semantic relation proofs, typicality assumptions, and a live `#eval`/`#check`/`#print axioms` playground (0131). Non-propositions show `≔` (0105); body/exception edits flag "Check formalization" (0111).
+- Modified files auto-save 0.4s after typing pauses and recheck in Lean (reopening importing files too). Watches `.lean` files for external edits: auto-reloads preserving view state when safe, or shows a conflict banner if unsaved (0125).
+- **Problems** lists Lean errors, layout warnings (relation cycles, invalid `∋`/`+`), and direct `opaque`/`axiom` declarations in Lean (ADR 0082), with count in the header.
+- **Lean source** in the side panel shows the sentence's backing `.lean` file.
 
-## 構成
+## Architecture
 
-Rust（`src-tauri/src/`）：
+Rust (`src-tauri/src/`):
 
-- `lib.rs`：アプリの起動、メニュー、画面から呼べるコマンドの登録
-- `lsp.rs`：`lake serve` の起動と LSP メッセージの中継
-- `workspace.rs`：文書の一覧と読み書き（原子的書き込み）、新しいワークスペース、独立ガイド用ワークスペース（`src-tauri/samples/`）、ワークスペースの AI のコマンド（`.leanings/commands/*.md`）
-- `lean.rs`：Lake プロジェクトの根を探す、書き換え案を `lake env lean` で確かめる
-- `ai.rs`：AI の CLI。`env.rs`：外部プログラム検索。`library.rs`：ライブラリ・Lean 用意（0066）。`images.rs`：画像（0098）。`views.rs`：HTML 配信（0114）。`mathlib.rs`：Mathlib 管理（0069〜0071）。`watcher.rs`：外部ファイル監視（0125）
+- `lib.rs`: app startup, menus, and Tauri command registration
+- `lsp.rs`: `lake serve` lifecycle and LSP message relay
+- `workspace.rs`: document listing and atomic read/write, new workspace creation, isolated guide workspace (`src-tauri/samples/`), workspace AI commands (`.leanings/commands/*.md`)
+- `lean.rs`: locating the Lake project root, verifying rewrite proposals via `lake env lean`
+- `ai.rs`: AI CLI runner. `env.rs`: external binary lookup. `library.rs`: bundled library & Lean setup (0066). `images.rs`: images (0098). `views.rs`: HTML serving (0114). `mathlib.rs`: Mathlib management (0069–0071). `watcher.rs`: external file watching (0125)
 
-画面（`src/`）：
+Frontend (`src/`):
 
-- `model.ts`：文書のモデル（文と、親の側に書いた関係）と、Lean ソースとの相互変換
-- `workspace.ts`：ワークスペースのファイルを1つの文書にまとめる・ファイルごとに分ける、文の置き場（ファイル）を決める（ADR 0063）、形式化・証明の参照から import を決める（ADR 0064）
-- `layout.ts`：関係から配置（表示する木）を作る純粋な関数（ADR 0014）。警告もここ
-- `ops.ts`：文書を変える操作（関係の付け外しなど）。`store.ts`：文書のモデルと取り消しの履歴
-- `editor/`：TipTap 拡張（`index.ts`）。差分描画と本文反映（`view.ts`・`diffDoc.ts`。0126）、構造操作（`structure.ts`・`selection.ts`・`clipboard.ts`）、キー（`keys.ts`）、日本語・音声入力（`compose.ts`）、行の印（`decorations.ts`）、`[[` 候補（`suggest.ts`）
-- `lsp.ts`：言語サーバーとのやり取り（ワークスペースのファイルをすべて開く）。`Leanings.getDoc`（RPC）でファイルごとの文・矢印・問題を受け取る。`leanResult.ts`：その結果（エラー・証明済みの組）を画面に出す形にする
-- `commands.ts`：AI のコマンドの読み込みとプロンプト。`edits.ts`：書き換え案（読む・重ねる・Lean のエラーを結びつける）。`runCommand.ts`：コマンドを動かし、案を Lean で確かめ、やり直させる。コマンドは並べて動かせる（`hooks/useAiJobs.ts` の jobs。行の印と編集止めは `decorations.ts` の Running、書き換えを断るのは `store.ts` の `lockedChange`、OS の通知は `notify.ts`。ADR 0041〜0044）。`builtins.ts`・`commands/*.md`：組み込みのコマンド（英語は `commands/en/`）。`views.ts`：行に付ける HTML。`i18n/`：画面の文言とプロンプトの書き方（`ja.ts` が正、`en.ts` は同じ形。ADR 0060）。`ai.ts`：使う AI の設定
-- `foundation.ts`：この文が乗っているもの（前提をたどって定理でない土台を分ける。ADR 0045）と、この文を土台にしているもの（逆向き。崩れたら倒れる文。ADR 0048）
-- `App.tsx`：画面全体。状態と同期は `hooks/`（`useWorkspace.ts`・`useAiJobs.ts`・`useAttachments.ts`）。`ReferencePane.tsx`（参照ペイン・`splitPane.ts`）・`SentencePanel.tsx`（右の欄）・`SearchBar.tsx`（⌘F）・`Palette.tsx`（⌘⇧P）・`Settings.tsx`（⌘,）・`Result.tsx`（AI 結果）
-- `npm test` で往復・配置・AI コマンドなどを確かめる（`src/*.test.ts`）
+- `model.ts`: document model (sentences and parent-side relations) and Lean source round-trip
+- `workspace.ts`: merges workspace files into one document and splits back, decides file placement (ADR 0063), computes `import`s from formalization/proof refs (ADR 0064)
+- `layout.ts`: pure function building the display tree from relations (ADR 0014), plus layout warnings
+- `ops.ts`: document mutations (adding/removing relations, etc.). `store.ts`: model state and undo history
+- `editor/`: TipTap extension (`index.ts`), diff rendering & body sync (`view.ts`, `diffDoc.ts`; 0126), structural ops (`structure.ts`, `selection.ts`, `clipboard.ts`), keys (`keys.ts`), Japanese IME & dictation (`compose.ts`), line decorations (`decorations.ts`), `[[` suggestions (`suggest.ts`)
+- `lsp.ts`: LSP client (opens all workspace files), receives per-file sentences/arrows/problems via `Leanings.getDoc` RPC. `leanResult.ts`: maps Lean results (errors, proved sets) to UI state
+- `commands.ts`: AI command loading and prompts. `edits.ts`: parsing/applying proposals and binding Lean errors. `runCommand.ts`: runs commands, verifies with Lean, retries. Supports concurrent jobs (`hooks/useAiJobs.ts`; line indicators & edit locks via `Running` in `decorations.ts`, rejecting edits via `lockedChange` in `store.ts`, OS notifications in `notify.ts`; ADR 0041–0044). `builtins.ts` & `commands/*.md`: built-in commands (English in `commands/en/`). `views.ts`: per-line HTML. `i18n/`: UI strings and prompt templates (`ja.ts` is canonical, `en.ts` matches its type; ADR 0060). `ai.ts`: AI settings
+- `foundation.ts`: computes what a sentence rests on (tracing premises to non-theorem foundations; ADR 0045) and what rests on it (reverse direction; ADR 0048)
+- `App.tsx`: root view; state & sync in `hooks/` (`useWorkspace.ts`, `useAiJobs.ts`, `useAttachments.ts`). `ReferencePane.tsx` (split pane, `splitPane.ts`), `SentencePanel.tsx` (side panel), `SearchBar.tsx` (`⌘F`), `Palette.tsx` (`⌘⇧P`), `Settings.tsx` (`⌘,`), `Result.tsx` (AI results)
+- `npm test` verifies round-tripping, layout, AI commands, etc. (`src/*.test.ts`)
 
-## 開発
+## Development
 
-- Leanings（`lean/`）を変えたら、アプリを起動し直す（言語サーバーと、エディタの拡張の両方が新しくなる）。
-- 開発時は `window.editor`・`window.store` で触れる。`npx vite --port 1421` をヘッドレスのブラウザで開けば、Tauri なしで操作を確かめられる（Lean とは繋がらない。文書は `Leanings.buildDoc` の JSON を `#eval` で出し、`outlineFromLean` → `store.load`）。
-- WKWebView に近い動きは Playwright の WebKit で（空の文での上下キーなど、Chrome で再現しないもの）。Tauri のコマンドを使う画面は、`addScriptToEvaluateOnNewDocument` で `window.__TAURI_INTERNALS__`（`invoke` の差し替え）を置く。
-- 実際に AI・Lean を呼ぶテスト：`cargo test ai_run_real -- --ignored`・`cargo test lean_check_real -- --ignored`（`src-tauri/`）。
-- WKWebView の日本語入力・音声入力には癖がある（文節を分けた確定で二重に入る、音声入力の return が段落を足す、など）。直し方と理由は `src/editor/compose.ts`・`keys.ts`・`structure.ts`（`splitStray`）のコメント。触ったらアプリで確かめる。記録の道具は e89af49 の `src/imelog.ts`。
+- After editing `lean/`, restart the app (reloads both the language server and the editor integration).
+- In dev mode, `window.editor` and `window.store` are exposed. Running `npx vite --port 1421` in a headless browser lets you test UI behavior without Tauri (no Lean connection; export `Leanings.buildDoc` JSON via `#eval` and feed `outlineFromLean` → `store.load`).
+- For WKWebView-like behavior (e.g., up/down arrow on empty sentences that Chrome doesn't reproduce), use Playwright WebKit. For screens invoking Tauri commands, stub `window.__TAURI_INTERNALS__` (`invoke`) via `addScriptToEvaluateOnNewDocument`.
+- Live AI/Lean integration tests: `cargo test ai_run_real -- --ignored` and `cargo test lean_check_real -- --ignored` (in `src-tauri/`).
+- WKWebView has Japanese IME and dictation quirks (duplicated text on multi-clause commit, dictation return inserting a paragraph, etc.). Fixes and rationale are commented in `src/editor/compose.ts`, `keys.ts`, and `structure.ts` (`splitStray`). Always verify changes in the real app. Logging helper is in commit `e89af49` (`src/imelog.ts`).
 
-## 分かっている制限
+## Known Limitations
 
-- 自動で直せないファイル間の循環 import は使えない（「問題」の「文を移して直す」。0075・0110）。
-
-- 文の途中で Enter を押して分けると、前側の文が元の ID を引き継ぐ。
-- 行はドラッグで動かせない。
-- Leanings を `require` しない Lake プロジェクトでは `import Leanings` が通らない。
-- 文以外の Lean のコードは、直前の文の後ろに保存し直すだけで、エディタの中では編集できない。
+- Unresolvable cyclic `import`s across files are not supported (use "Move sentence to fix" in Problems; 0075, 0110).
+- Splitting a sentence mid-text with `Enter` keeps the original ID on the first half.
+- Lines cannot be reordered by drag-and-drop.
+- `import Leanings` will not resolve in Lake projects that do not `require` Leanings.
+- Non-sentence Lean code is preserved after the preceding sentence on save, and cannot be edited inside the editor.

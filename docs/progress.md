@@ -1,11 +1,11 @@
 # 作業の引き継ぎ
 
-「いま」と「次」だけを書く（書き方は AGENTS.md の「区切り」）。終わったことは git と ADR、実装の知見は `editor/README.md` の「開発」とコードのコメントへ。
+「いま」と「次」だけを書く（書き方は AGENTS.md の Workflow）。終わったことは git と ADR、実装の知見は `editor/README.md` の「Development」とコードのコメントへ。
 
 ## いま（2026-12-19）
 
-- macOS・Windows 両方で動く。ADR 0132 まで実装済み。ユーザーが実装直後にアプリで確かめ、問題があれば言う。
-- 直近：ErrorBoundary（描画クラッシュ回復画面）、終了時の未保存フラッシュ、Windows `open_path` のシェル回避（`ShellExecuteW`）、コマンド名パス検証を追加。README（日英）・`editor/README.md` の「試作版」表記撤去、Windows 対応と NSIS ビルド・CI テスト追加（0132）、宣言ブロック形式化（0130）、関係の律と Lean 意味付け・反証/関係証明・ライブ試行場（0131）。
+- macOS・Windows 両方で動く。ADR 0133 まで実装済み。ユーザーが実装直後にアプリで確かめ、問題があれば言う。
+- 直近：ルート `README.md` を英語版正（日本語は `README.ja.md`）へ、`editor/README.md`・`AGENTS.md` を英語化（0133）。ErrorBoundary・終了時未保存フラッシュ・Windows `open_path` 安全化・コマンド名検証を追加。Windows 対応と NSIS ビルド・CI テスト追加（0132）、宣言ブロック形式化（0130）、関係の律と Lean 意味付け・反証/関係証明・ライブ試行場（0131）。
 - 文書は `lean/Docs/concept-v2.lean`（ユーザーが書いている。開発中の既定のワークスペース）だけ。説明の文書（0065・0089）は関係・表示を足したら例も足す。
 - ユーザーの評価：AI のコマンド（0028）は理想に近い。✓ の色分け（0020）はこのまま。
 

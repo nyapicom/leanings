@@ -1,58 +1,58 @@
 # Leanings
 
-自然言語と形式言語（Lean）を柔軟に橋渡しする執筆言語とエディタ。すべて自然言語、すべて形式言語、その中間のどれも許し、誤読されたら困る箇所や厳密に論証したい箇所だけを形式化できる。文の親子関係だけがあり、ノートという単位はない。ユーザーは Lean を意識しなくても、意識して定義を書いてもよい。正本は Lean ファイル。コンセプトは `docs/concept/`（最新は `concept-v1.md`、最初の構想は `init.md`）。
+A writing language and editor bridging natural language and formal language (Lean). Supports all-natural, all-formal, or anything in between—authors formalize only what needs precision or strict proof. Only parent-child sentence relations exist; there is no "note" unit. Users may ignore Lean or write definitions directly. Lean files are the source of truth. Concept notes live in `docs/concept/` (latest: `concept-v1.md`; initial vision: `init.md`).
 
-## 今の仕様の在りか
+## Where Current Specs Live
 
-- 考え方とデータモデル・エディタの作りの要点：この下の節
-- 操作と表示：`editor/README.md` の「使い方」（説明の文書 `editor/src-tauri/samples/Welcome.*.lean` は関係と表示の例を一通り）
-- 決めた理由と経緯：`docs/adr/`（ログ。要るときにコードのコメントの「ADR 00NN」からたどる。ADR 0062）
+- Philosophy, data model, and editor essentials: sections below
+- Controls and display: `editor/README.md` ("Usage"); `editor/src-tauri/samples/Welcome.*.lean` shows all relations and indicators
+- Rationale and history: `docs/adr/` (historical log; follow `ADR 00NN` in code comments when needed; ADR 0062)
 
-## データモデルの要点
+## Data Model Essentials
 
-- 論理は命題の層にだけ書き、文の間の矢印は表示の層が機械的に拾って図示する。書き手は修辞を気にしない。大半の文は自然言語のままでよい。
-- 参照の単位は文。すべての文が自動採番の ID を持つ。ノートという単位はない（題は子を持つ文）。
-- 本文は文字列とリンク（`[[…]]`）の列。リンク・引用・文どうしの関係は ID で持ち（循環可）、主張の参照は Lean の定義を使う（循環不可）。
-- 未形式化の文は `Stmt "…"`。共有する名前は `sentence s_x ∷ 型`（ADR 0081）、`structure`・`inductive`・`class`・`instance`・`abbrev` 等は宣言ブロック `sentence s_x ⦃ … ⦄`（ADR 0130）。命題の同一性は文字列とリンク先だけで決める。形式化の単位は穴あき文（名詞も述語）。文の同一性は ID で扱う。
-- 文・関係・形式化・証明は `sentence` のコマンドの記録で持つ（ADR 0061）。関係には律（`acyclic` 等）や Lean 意味述語を付けられ、反証 `-` と意味付き関係はペアごとに証明できる（ADR 0131）。折りたたみは表示の層に置く。
-- 「例外なく」は Lean の `→`。「典型的には」は例外の述語 `例外 s x` を条件から除く（ADR 0076）。
+- Logic lives only in the proposition layer; the display layer mechanically extracts and draws arrows between sentences. Authors ignore rhetoric; most sentences stay natural language.
+- Reference unit is the sentence; every sentence has an auto-assigned ID. No "note" unit (a title is just a sentence with children).
+- Body is a sequence of text and links (`[[…]]`). Links, citations, and inter-sentence relations use IDs (cycles allowed); claim references use Lean definitions (acyclic).
+- Unformalized sentences use `Stmt "…"`. Shared names use `sentence s_x ∷ Type` (ADR 0081); `structure`/`inductive`/`class`/`instance`/`abbrev` etc. use declaration blocks `sentence s_x ⦃ … ⦄` (ADR 0130). Proposition identity is determined solely by text and link targets. Formalization unit is a sentence with holes (nouns are also predicates). Sentence identity is by ID.
+- Sentences, relations, formalizations, and proofs are stored as `sentence` command records (ADR 0061). Relations can carry laws (`acyclic`, etc.) and Lean semantic predicates; counterexamples `-` and semantic relations are provable per pair (ADR 0131). Folding belongs to the display layer.
+- "Without exception" is Lean `→`. "Typically" excludes the exception predicate `abnormal% s x` (`例外 s x`) from conditions (ADR 0076).
 
-## エディタの要点
+## Editor Essentials
 
-- 正本は Lean ファイル。1文を1つのトップレベルのコマンドにする。ユーザーが書いた Lean もそのまま残る。
-- 読み込みは Lean の言語サーバー（`lake serve`）と Leanings 用の RPC に任せ、エディタは Lean の構文を自前で解析しない。書き込みはコマンドの範囲単位の書き換え。
-- 文は単体で存在し、関係（`⇐`・`∋`・`+`・`-`・`∖`・`•`）はすべて親の側に書く。配置（表示の木）は `layout.ts` が関係から作る純粋な関数で、構造の操作は関係の変更（ADR 0010・0014）。
-- 正本に書くのは書き手が書いたものだけ。定義で使った文・証明に不要な前提・定理か・畳み・ズームなどは表示の層で求める（ADR 0020・0035・0058・0115）。
-- ワークスペースのファイルを1つの文書として見せる。文の置き場（ファイル）とファイルの import は書き手に見せず、エディタが決める（import は形式化・証明の参照から。大きいと分ける。ADR 0063・0064・0095）。
-- AI のコマンドは .md（組み込みとワークスペースの `.leanings/commands/`）。書き換え案はエディタが Lean で確かめてから差分で見せる（ADR 0026・0028）。行に付ける HTML・画像は `html/`・`images/`（取り消せる。ADR 0109）。
-- Tauri 2 ＋ TypeScript/React ＋ ProseMirror（TipTap）。
-- 1文の編集から確かめ終わるまで約 0.2 秒（2026-12-11 計測）。Mathlib はワークスペースごとに選ぶ（既定は使わない。使えば全ファイルが選んだモジュールを import。ADR 0069・0070）。
+- Source of truth is `.lean` files: one sentence = one top-level command. User-written Lean is preserved as-is.
+- Loading delegates to Lean's LSP (`lake serve`) and Leanings RPC; the editor never parses Lean syntax itself. Writes patch command ranges in-place.
+- Sentences exist independently; all relations (`⇐`, `∋`, `+`, `-`, `∖`, `•`) live on the parent side. Layout (display tree) is a pure function of relations in `layout.ts`; structural edits are relation changes (ADR 0010, 0014).
+- Source files store only author input. Used definitions, unused proof premises, theorem status, folding, zoom, etc. are computed in the display layer (ADR 0020, 0035, 0058, 0115).
+- Workspace files appear as one document. File placement and `import`s are hidden and managed by the editor (imports from formalization/proof refs; large files auto-split; ADR 0063, 0064, 0095).
+- AI commands are `.md` files (built-in and workspace `.leanings/commands/`). Rewrite proposals are verified with Lean before showing diffs (ADR 0026, 0028). Per-line HTML/images live in `html/` and `images/` (undoable; ADR 0109).
+- Stack: Tauri 2 + TypeScript/React + ProseMirror (TipTap).
+- Single-sentence edit-to-check latency: ~0.2s (measured 2026-12-11). Mathlib is opt-in per workspace (off by default; when enabled, all files import chosen modules; ADR 0069, 0070).
 
-## 進め方（トークンを節約する。ADR 0068）
+## Workflow (Token Efficiency; ADR 0068)
 
-- 会話はこまめに `/clear` される。始めに `docs/progress.md` だけを読む。ほかは要る箇所だけ：`editor/README.md` は節を選んで読み、ADR はコードのコメントや progress の番号から `docs/adr/00NN-*` を開く（一覧や全文検索から始めない）。`docs/concept/` は頼まれたときだけ。
-- サブエージェントは頼まれたときだけ使う。
-- 区切り（1つの依頼を終えたとき）にすること。1回のコミットにまとめ、確認なしで push してよい（force push・履歴の書き換えは除く）：
-  1. 意思決定をしたら ADR を足す（索引は作らない）。置き換えた古い ADR は状態を書き換える。ADR は短く：背景・決定・結果を数行ずつ。経緯の詳細はコミットに任せる。
-  2. 仕様が変わったら、上の要点・`editor/README.md` の使い方のうち関係する行だけを書き換える。説明の文書（Welcome）は関係・表示を足したら例を足し、違ってきたら直す（ADR 0062・0089）。
-  3. `docs/progress.md` は追記でなく書き換える。終わったことは消し、「いま」は5行以内、項目は1〜2行で ADR の番号を指す。アプリで未確認のことやヘッドレスで確かめたことは書かない。
-  4. コミットの時に `scripts/doc-sizes.sh`（pre-commit。clone したら `git config core.hooksPath .githooks`）が上限を超えた文書を知らせたら、その区切りで縮める。手順ごとの見直しはユーザーが `/tidy-docs` で頼む。
-- 表示や判定（色・印・「証明済み」「定理」など）を足す・変えるときは、それが何を知らせるかを一文で書き、自明に成り立つ場合（前提なし・定理・偽と示せる前提・空の組）でも情報を持つかを確かめて ADR に書く。論理として正しい規則でも、表示として何も言わないことがある（ADR 0055 → 0056）。
-- 「なぜ X にならないか」と聞かれたら、直す前に X になるべきかを確かめる。デモの文書や説明の文に書かれた期待も仕様とはかぎらない。
-- 画面の文言・プロンプトはコードに直書きせず、`editor/src/i18n/ja.ts` と `en.ts` の両方に書く。組み込みの AI のコマンドを変えたら `commands/en/` も直す（ADR 0060）。
-- Lean では axiom と `sorry` を原則使わない（ADR 0002）。
-  - 人間の推論は記録（データ。例：`sentence` の関係）として表す。
-  - 経験則は仮定（引数）として表す。
-  - 使った場合は、なぜ必要だったかを記録する。
+- Conversations are frequently `/clear`ed. Start by reading ONLY `docs/progress.md`. Read other files selectively: pick sections in `editor/README.md`, and open `docs/adr/00NN-*` only from numbers in code comments or `progress.md` (do not start with directory listings or full-text searches). Read `docs/concept/` only when asked.
+- Use subagents only when asked.
+- At each milestone (finishing a request), bundle into one commit and push without asking (except force-push or history rewrites):
+  1. Add an ADR for decisions (no index); update status of superseded ADRs. Keep ADRs brief (a few lines each for Context, Decision, Consequences); leave detailed history to commits.
+  2. On spec changes, update only affected lines in the essentials above and `editor/README.md` ("Usage"). Update the guide (`Welcome`) when adding/changing relations or indicators (ADR 0062, 0089).
+  3. Rewrite `docs/progress.md` in place (do not append): drop completed work, keep "Now" ≤ 5 lines, items 1–2 lines referencing ADR numbers. Do not record unverified-in-app or headless-only checks.
+  4. If `scripts/doc-sizes.sh` (pre-commit; run `git config core.hooksPath .githooks` after clone) warns a doc exceeds its cap, trim it at that milestone. Broader process reviews are requested via `/tidy-docs`.
+- Before adding/changing indicators or judgments (colors, badges, "proved", "theorem", etc.), state in one sentence what it communicates and check in the ADR whether it stays informative in trivial cases (no premises, theorem, provably false premises, empty set). A logically sound rule can still say nothing as UI (ADR 0055 → 0056).
+- When asked "why isn't X happening?", verify whether X *should* happen before fixing. Expectations in demo docs or guides are not necessarily specs.
+- Never hardcode UI strings or prompts; add them to both `editor/src/i18n/ja.ts` and `en.ts`. Update `commands/en/` when changing built-in AI commands (ADR 0060).
+- Avoid `axiom` and `sorry` in Lean by principle (ADR 0002):
+  - Represent human reasoning as data records (e.g., `sentence` relations).
+  - Represent empirical assumptions as hypotheses (parameters).
+  - If ever used, document why it was necessary.
 
-## 構成
+## Structure
 
-- `docs/concept/`: コンセプトのメモ（`init.md` は最初の構想と「決めること」のチェックリスト）
-- `docs/adr/`: 意思決定の記録
-- `docs/progress.md`: 作業の引き継ぎ（いまの状態と次にやること）
-- `lean/`: Leanings の Lean ライブラリ（データモデル、1文1コマンドの構文、エディタ向け RPC）と、ユーザーが書いている文書（`Docs/`）
-- `editor/`: エディタ。起動方法・ファイルの構成・開発の手順は `editor/README.md`
+- `docs/concept/`: Concept notes (`init.md`: initial vision and open-questions checklist)
+- `docs/adr/`: Architecture Decision Records
+- `docs/progress.md`: Handoff notes (current state and next candidates)
+- `lean/`: Leanings Lean library (data model, one-command-per-sentence syntax, editor RPC) and author documents (`Docs/`)
+- `editor/`: Editor app; see `editor/README.md` for running, architecture, and development
 
-## 環境
+## Environment
 
-- Lean 4.36.0（elan / lake）
+- Lean 4.36.0 (`elan` / `lake`)

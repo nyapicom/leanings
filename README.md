@@ -1,96 +1,96 @@
 # Leanings
 
-**日本語** | [English](README.en.md)
+**English** | [日本語](README.ja.md)
 
-自然言語と形式言語（Lean 4）を柔軟に橋渡しする執筆言語とエディタです。
+A writing language and editor that flexibly bridges natural language and formal language (Lean 4).
 
-すべて自然言語、すべて形式言語、その中間のどれでも書けます。普段はアウトライナーのように自然言語で考えを書き、誤読されたら困る箇所や厳密に論証したい箇所だけを Lean で形式化・証明できます。正本はすべて Lean ファイル（`.lean`）です。
+You can write entirely in natural language, entirely in formal language, or anywhere in between. Write your thoughts like an outliner in natural language, and formalize and prove only the parts where ambiguity matters or strict reasoning is needed. Every document is stored natively as Lean files (`.lean`).
 
-## 主な特徴
+## Highlights
 
-- **自然言語と形式化のグラデーション**：文の親子関係（前提・裏付け・例示・反証・限定・順序・自作の関係）で論証を組み立て、必要な文だけを Lean 4 の命題・型・宣言ブロック（`structure` / `inductive` / `class` 等）として形式化できます。
-- **内蔵 Lean 4 エディタ**：右の欄で LSP 補完・インライン診断・ゴール表示・`Try this:` 適用・定義ジャンプ・`#eval` / `#check` 試行場を使いながら形式化と証明（前提・反証・意味付き関係）を編集できます。
-- **AI による形式化・構成・点検**：手元の AI CLI と連携し、形式化・証明・誤訳修正・KJ 法による整理・論証点検を実行できます。書き換え案はエディタが Lean で検証してから差分で提示します。
-- **執筆向けワークフロー**：2ペインの参照ペイン、折りたたみとズーム、文リンク（`[[`）、Markdown 貼り付けの階層展開、外部エディタでの `.lean` 編集の自動再読込に対応しています。
+- **Spectrum from prose to formal proofs**: Structure arguments with parent-child relations (Premise, Support, Example, Counterexample, Exception, Order, and custom relations), and formalize only the sentences you want as Lean 4 propositions, types, or declaration blocks (`structure`, `inductive`, `class`, etc.).
+- **Built-in Lean 4 editor**: Edit formalizations and proofs (premises, counterexamples, and semantic relations) in the side panel with LSP completion, inline diagnostics, goal state view, `Try this:` actions, go-to-definition, and a live `#eval` / `#check` playground.
+- **Lean-verified AI commands**: Integrate with local AI CLIs to formalize and prove, fix mistranslations, organize subtrees (KJ method), or review arguments. Rewrite suggestions are verified by Lean in the background before being presented as a diff.
+- **Writing-first workflow**: Includes a split reference pane, folding and zoom, sentence links (`[[`), hierarchical Markdown paste, and automatic reload when `.lean` files are edited externally.
 
-## 動作環境
+## Requirements
 
-- **OS**：macOS（Apple シリコン / Intel 両対応）、Windows（64-bit / x64）
-- **Lean 4**：未導入でもアプリ内から自動で入れられます（初回のみインターネット接続が必要。Lean 本体 約 600 MB を取得します）
-- **AI 機能（任意）**：AI コマンドを使う場合は、手元に AI の CLI（Claude Code・Codex CLI など）が必要です。AI なしでもエディタ単体で使えます
+- **OS**: macOS (Universal app for Apple Silicon and Intel) and Windows (64-bit / x64)
+- **Lean 4**: Can be installed automatically from inside the app (an internet connection is required on first run to download Lean, ~600 MB)
+- **AI features (optional)**: Using AI commands requires a local AI CLI (such as Claude Code or Codex CLI). The editor works standalone without any AI CLI
 
-## インストールと初回起動
+## Installation and First Launch
 
 ### macOS
 
-1. [GitHub Releases](https://github.com/nyapicom/leanings/releases) から最新の `Leanings-*-macOS-universal.zip` をダウンロードして展開し、`Leanings.app` を `アプリケーション` フォルダに入れます。
-2. **初回起動（未署名アプリのため）**：
-   現在は Apple の署名・公証を行っていないため、そのまま開くと macOS にブロックされます。次のいずれかで開いてください。
-   - **システム設定から開く**：一度 `Leanings.app` を開いて警告を「完了」で閉じたあと、**システム設定 → プライバシーとセキュリティ** の下部に表示される「“Leanings” は開発元を確認できないためブロックされました」の横にある **「このまま開く」** を押します。
-   - **ターミナルから隔離属性を外す**：
+1. Download the latest `Leanings-*-macOS-universal.zip` from [GitHub Releases](https://github.com/nyapicom/leanings/releases), extract it, and move `Leanings.app` into your `Applications` folder.
+2. **First launch (unsigned app)**:
+   Because the app is not yet signed or notarized with Apple, macOS blocks it on first launch. Open it with either method:
+   - **Via System Settings**: Try opening `Leanings.app` once and dismiss the alert with **Done**. Then open **System Settings → Privacy & Security**, scroll down to the message saying *“Leanings” was blocked to protect your Mac*, and click **Open Anyway**.
+   - **Via Terminal** (remove the quarantine attribute):
      ```sh
      xattr -cr /Applications/Leanings.app
      ```
-     実行後は通常どおりダブルクリックで開けます。
+     Afterward you can launch it normally by double-clicking.
 
 ### Windows
 
-1. [GitHub Releases](https://github.com/nyapicom/leanings/releases) から最新の `Leanings-*-Windows-x64-setup.exe` をダウンロードして実行し、インストールします（ユーザー単位のインストールで、管理者権限は不要です）。
-2. **初回起動（未署名アプリのため）**：
-   現在はコード署名を行っていないため、Windows Defender SmartScreen の警告（「Windows によって PC が保護されました」）が表示されることがあります。その場合は **「詳細情報」→「実行」** を選んで起動してください。
+1. Download and run the latest `Leanings-*-Windows-x64-setup.exe` from [GitHub Releases](https://github.com/nyapicom/leanings/releases) (per-user installation; administrator privileges are not required).
+2. **First launch (unsigned app)**:
+   Because the installer and binary are not yet code-signed, Windows Defender SmartScreen may display a warning (*“Windows protected your PC”*). Click **More info** → **Run anyway** to launch.
 
-### Lean の導入とワークスペースの作成
+### Setting Up Lean and Workspaces
 
-- **Lean の自動導入**：Lean（`elan`）が入っていない場合は画面に **「Lean を入れる」** ボタンが出ます。押すと公式インストーラ（`elan`）で自動導入され、初回のみ Lean 本体を自動で取得します（数分かかります）。
-- **ガイドで試す**：初期画面・コマンドパレット・設定の **「ガイド（説明の文書）を開く」** から、関係と表示の例を一通り載せた独立ワークスペースを開けます。自由に編集して試せますが保存されず、開き直すと初期状態に戻ります。
-- **新しいワークスペース**：自分の文書を書き始めるときは **「新しいワークスペース…」**（`⌘⇧N` / `Ctrl+Shift+N`）で好きな場所にフォルダを作ります。
+- **Automatic Lean installation**: If Lean (`elan`) is not installed yet, an **Install Lean** button appears. Clicking it runs the official `elan` installer and automatically downloads the required Lean toolchain on first run (this takes a few minutes).
+- **Try the guide**: Choose **Open the guide (introduction)** from the start screen, command palette, or settings to open a standalone sandbox workspace showcasing the relations and indicators. Edit it freely—changes are not saved, and reopening resets it.
+- **Create a workspace**: Click **New workspace…** (`⌘⇧N` / `Ctrl+Shift+N`) and choose a folder to start your own document.
 
-## 主な操作
+## Basic Controls
 
-Windows では `⌘` を `Ctrl`、`⌥` を `Alt` に読み替えてください。
+On Windows, replace `⌘` with `Ctrl` and `⌥` with `Alt`.
 
-| キー | 操作 |
+| Shortcut | Action |
 | --- | --- |
-| `Enter` / `Tab` / `⇧Tab` | 文の追加・字下げ・字上げ |
-| `⌥1`〜`⌥7` | 親との関係の切り替え（その他・前提・裏付け・例示・反証・限定・順序） |
-| `⌘Enter` | 主張する／やめる |
-| `[[` | ほかの文へのリンクを挿入 |
-| `⌘↑` / `⌘↓` | 子や支え（前提・裏付け）の折りたたみ／展開 |
-| `⌘.` / `⌘⇧.` | カーソルの文にズーム／1段戻る |
-| `⌘\` | 参照ペイン（2ペイン）の開閉 |
-| `⌥⌘B` | 右の欄（形式化・証明・問題・Lean のソース）の開閉 |
-| `⌘⇧P`（または `F1`） | コマンドパレット（AI コマンド・ガイド・Mathlib 設定など） |
-| `⌘P` / `⌘F` / `⌥⌘F` | ワークスペースの文を探す／文書内検索／検索と置換 |
-| `⌘,` | 設定（AI・コマンド・ワークスペース・関係・表示言語） |
+| `Enter` / `Tab` / `⇧Tab` | Add a sentence / indent / outdent |
+| `⌥1`–`⌥7` | Set relation to parent (Other, Premise, Support, Example, Counterexample, Exception, Order) |
+| `⌘Enter` | Claim / stop claiming |
+| `[[` | Insert a link to another sentence |
+| `⌘↑` / `⌘↓` | Fold / unfold children or supporting sentences |
+| `⌘.` / `⌘⇧.` | Zoom into the sentence at the cursor / zoom out one level |
+| `⌘\` | Toggle the split reference pane |
+| `⌥⌘B` | Toggle the side panel (formalization, proof, problems, Lean source) |
+| `⌘⇧P` (or `F1`) | Command palette (AI commands, guide, Mathlib settings, etc.) |
+| `⌘P` / `⌘F` / `⌥⌘F` | Find a sentence in the workspace / find / find and replace |
+| `⌘,` | Settings (AI, commands, workspace, relations, display language) |
 
-より詳しい使い方と設計メモは [editor/README.md](editor/README.md) を参照してください。
+See [editor/README.md](editor/README.md) for more detailed usage notes and internals.
 
-## AI コマンド
+## AI Commands
 
-コマンドパレット（`⌘⇧P` / `Ctrl+Shift+P`）から、形式化・証明（「形式化して証明する」「誤訳を直す」「Lean のエラーを直す」「リファクタリングする」）、執筆・構成（「子孫を作る（たたき台）」「配下を整理する（KJ法）」「相応しい場所へ移す」「図・デモを作る」）、点検（「論証を点検する」「関係を点検する」）などのコマンドを実行できます。
+From the command palette (`⌘⇧P` / `Ctrl+Shift+P`), you can run commands across three groups—**Formalize & prove** (*Formalize and prove*, *Fix mistranslations*, *Fix Lean errors*, *Refactor*), **Write & organize** (*Build descendants (draft)*, *Organize what is below (KJ method)*, *Move to a fitting place*, *Make a figure or demo*), and **Review** (*Review the argument*, *Review relations*).
 
-- 手元に入っている AI の CLI（Claude Code・Codex CLI 等）を自動で検出します。優先順位やモデル・推論の強さは設定（`⌘,`）の **AI** から変更できます。
-- 書き換え案はエディタが裏で Lean により検証し、通らなければエラーを渡してやり直させたうえで差分を表示します。適用はユーザーが確認して選びます。
-- ワークスペース内の `.leanings/commands/*.md` に自作コマンドを追加できます（設定の **AI のコマンド** から作成・複製可能）。
+- Local AI CLIs (Claude Code, Codex CLI, etc.) are detected automatically. You can configure priority, models, and reasoning effort under **Settings (`⌘,`) → AI**.
+- Rewrite suggestions are verified by Lean in the background; if they fail, Lean's errors are sent back to the AI to retry before showing the diff for you to review and apply.
+- You can add custom commands under `.leanings/commands/*.md` in your workspace (or create/duplicate them from **Settings → AI commands**).
 
-## Mathlib を使う場合
+## Using Mathlib
 
-パレット（`⌘⇧P`）または設定の **ワークスペース** から **「このワークスペースで Mathlib を使う…」** を選ぶと、ワークスペース単位で Mathlib を有効にできます（初回は数 GB の取得に数分かかります。Mathlib の取得には `git` が必要です。macOS では Xcode Command Line Tools、Windows では Git for Windows 等を用意してください）。
+Select **Use Mathlib in this workspace…** from the command palette (`⌘⇧P`) or **Settings → Workspace** to enable Mathlib per workspace (the initial download is several GB and takes a few minutes; `git` is required—e.g. Xcode Command Line Tools on macOS or Git for Windows).
 
-開く速さを保つため、必要なモジュールだけを選んで import します。AI の形式化・証明コマンド実行時に不足するモジュールがあれば、AI が追加インポートを提案し、検証のうえ一括で追加できます。
+To keep opening fast, only selected modules are imported. When an AI formalization or proof command needs additional modules, the AI can suggest `import Mathlib.…` lines, which the editor verifies with Lean and lets you add together with the edits.
 
-## 開発・ソースからビルド
+## Building from Source
 
 ```sh
-cd lean && lake build        # 初回のみ
-cd ../editor && npm install  # 初回のみ
-npm run tauri dev            # 開発起動
-npm run app                  # macOS 配布用 Universal .app をビルド
-npm run app:win              # Windows 配布用 NSIS インストーラをビルド
+cd lean && lake build        # first time only
+cd ../editor && npm install  # first time only
+npm run tauri dev            # run in development
+npm run app                  # build universal Leanings.app (macOS)
+npm run app:win              # build NSIS installer (Windows)
 ```
 
-構成や開発手順の詳細は [editor/README.md](editor/README.md) および [AGENTS.md](AGENTS.md) を参照してください。
+See [editor/README.md](editor/README.md) and [AGENTS.md](AGENTS.md) for architecture and development details.
 
-## ライセンス
+## License
 
 [MIT License](LICENSE)
