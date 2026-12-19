@@ -6,7 +6,9 @@
 //! `lsp.rs`（言語サーバー）・`workspace.rs`（文書とコマンドのファイル）・`lean.rs`（Lake と `lake env lean`）・
 //! `ai.rs`（AI の CLI）・`env.rs`（外のプログラムを探す）・`library.rs`（Leanings のライブラリと Lean の用意）・`mathlib.rs`（ワークスペースの Mathlib）・`backup.rs`（バックアップ）に分ける。
 
-use tauri::{Emitter, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
 mod ai;
 mod backup;
@@ -21,11 +23,67 @@ mod views;
 mod watcher;
 mod workspace;
 
+/// 終了時の未保存フラッシュ待ちと後始末を1回だけ行うための状態
+#[derive(Default)]
+struct CloseState {
+    requested: AtomicBool,
+    finished: AtomicBool,
+    exiting: AtomicBool,
+}
+
+/// 終了時の後始末（自動コミット・裏プロセスの停止）を行い、ウィンドウ／アプリを閉じる
+fn complete_close(app: &AppHandle) {
+    let state = app.state::<CloseState>();
+    if state.finished.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    backup::on_close();
+    ai::shutdown();
+    app.state::<watcher::WatcherState>().shutdown();
+    app.state::<lsp::AppState>().shutdown();
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.destroy();
+    }
+    if state.exiting.load(Ordering::SeqCst) {
+        app.exit(0);
+    }
+}
+
+/// 画面に未保存分の書き出しを依頼し、応答がない場合も最大 2 秒で確実に閉じる
+fn request_close(app: &AppHandle, exiting: bool) {
+    let state = app.state::<CloseState>();
+    if exiting {
+        state.exiting.store(true, Ordering::SeqCst);
+    }
+    if state.finished.load(Ordering::SeqCst) {
+        return;
+    }
+    if app.get_webview_window("main").is_none() {
+        complete_close(app);
+        return;
+    }
+    if !state.requested.swap(true, Ordering::SeqCst) {
+        let _ = app.emit("app-close-requested", ());
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            complete_close(&handle);
+        });
+    }
+}
+
+/// 画面側の未保存書き出しが終わった合図。後始末をして終了する
+#[tauri::command]
+fn finish_close(app: AppHandle) {
+    complete_close(&app);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .manage(CloseState::default())
         .manage(lsp::AppState::default())
         .manage(watcher::WatcherState::default())
         .register_uri_scheme_protocol("leanings-view", |_ctx, req| views::handle_protocol(req.uri().path()))
@@ -49,13 +107,14 @@ pub fn run() {
             app.set_menu(menu)?;
             Ok(())
         })
-        // 窓を閉じるときに、自動コミットのワークスペースをコミットし、裏のプロセス（LSP・AI）を止める（ADR 0097）
+        // 窓を閉じるときに、未保存分を書き出してから自動コミットと裏プロセス停止を行う（ADR 0097）
         .on_window_event(|win, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                backup::on_close();
-                ai::shutdown();
-                win.state::<watcher::WatcherState>().shutdown();
-                win.state::<lsp::AppState>().shutdown();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = win.state::<CloseState>();
+                if !state.finished.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    request_close(win.app_handle(), false);
+                }
             }
         })
         .on_menu_event(|app, event| {
@@ -64,6 +123,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            finish_close,
             workspace::default_doc_path,
             lean::doc_root,
             workspace::list_docs,
@@ -105,6 +165,16 @@ pub fn run() {
             watcher::watch_workspace,
             i18n::set_lang
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { api, .. } = event {
+            let state = app_handle.state::<CloseState>();
+            if !state.finished.load(Ordering::SeqCst) {
+                api.prevent_exit();
+                request_close(app_handle, true);
+            }
+        }
+    });
 }

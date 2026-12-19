@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import App from './App'
+import { ErrorBoundary } from './ErrorBoundary'
 import { lang } from './i18n/index.ts'
 import './styles.css'
 
@@ -13,5 +14,7 @@ try {
 
 createRoot(document.getElementById('root')!).render(
   // StrictMode は開発時に起動処理を2回走らせ、Lean を二重に起動してしまうので使わない
-  <App />,
+  <ErrorBoundary>
+    <App />
+  </ErrorBoundary>,
 )

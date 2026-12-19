@@ -18,7 +18,7 @@ import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines,
 import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
 import { baseName, dirName, joinPath, recall, remember, samePath } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
-import { dropUnshown, hintHere, provedKey, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
+import { dropUnshown, hintHere, provedKey, pullTexts, render, staleFormalKey, statusKey, whenNotComposing } from '../editor/index.ts'
 
 const DEBOUNCE_MS = 400
 // 形式化ズレ検知のデバウンス（毎打鍵での全走査を避ける。ADR 0126）
@@ -244,6 +244,27 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     fileDocs.current.set(p, doc)
   }, [])
 
+  /** 現在のモデルから、前回書き出した内容と差分のあるファイル一覧を集める */
+  const collectChangedFiles = useCallback(() => {
+    store.settleHomes()
+    // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
+    const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
+    const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
+    const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, mathlibRef.current ?? [])
+    const changed = new Map<string, string>()
+    for (const [p, part] of files) {
+      const text = outlineToLean(part)
+      const prev = lastTexts.current.get(p)
+      if (text === prev) continue
+      if (prev === undefined && !part.sentences.length) continue
+      changed.set(p, text)
+    }
+    if (o.files?.length)
+      for (const p of lastTexts.current.keys())
+        if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
+    return { changed, imports, cycles }
+  }, [])
+
   /**
    * 文書を正本（ワークスペースのファイル）に書き、書き換えたファイルを Lean に確かめさせる（ADR 0063）。
    * import はエディタが形式化・証明の参照から決める。書き換えたファイルを import しているファイルは、その後で開き直す（ADR 0064）
@@ -255,23 +276,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       if (!workspaceRef.current) return
       // 外部変更と競合中は、書き手が選ぶまでローカル内容で上書きしない（ADR 0125）
       if (externalPendingRef.current?.reason === 'conflict') return
-      store.settleHomes()
-      // ⌘X で外したまま置いていない文は書かない。書くと、閉じて開き直したときに親のない文（根）として出る
-      const cut = store.clip?.mode === 'move' ? new Set(store.clip.ids) : null
-      const o = cut ? dropUnshown(store.outline, cut, []) : store.outline
-      const { files, imports, cycles } = fileOutlines(o, lakeRoot.current, mathlibRef.current ?? [])
+      const { changed, imports, cycles } = collectChangedFiles()
       setCycles(cycles)
-      const changed = new Map<string, string>()
-      for (const [p, part] of files) {
-        const text = outlineToLean(part)
-        const prev = lastTexts.current.get(p)
-        if (text === prev) continue
-        if (prev === undefined && !part.sentences.length) continue
-        changed.set(p, text)
-      }
-      if (o.files?.length)
-        for (const p of lastTexts.current.keys())
-          if (!files.has(p) && isSplitFile(p) && lastTexts.current.get(p) !== '') changed.set(p, '')
       if (!changed.size) {
         cleanOutlineRef.current = store.outline
         return
@@ -320,7 +326,47 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     } finally {
       if (syncPromiseRef.current === run) syncPromiseRef.current = null
     }
-  }, [applyAll, check, setStatus])
+  }, [applyAll, check, collectChangedFiles, setStatus])
+
+  /** ウィンドウ終了時に、未保存の編集だけを Lean 確認を待たずにディスクへ書き出す */
+  const flushBeforeClose = useCallback(async () => {
+    clearTimeout(timer.current)
+    timer.current = undefined
+    if (!workspaceRef.current || isGuideRef.current || loadingRef.current) return
+    if (externalPendingRef.current?.reason === 'conflict') return
+    if (editor && !store.rendering) pullTexts(editor)
+    const { changed } = collectChangedFiles()
+    if (!changed.size) {
+      cleanOutlineRef.current = store.outline
+      return
+    }
+    for (const [p, text] of changed) {
+      lastTexts.current.set(p, text)
+      await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
+    }
+    cleanOutlineRef.current = store.outline
+  }, [collectChangedFiles, editor])
+  const flushBeforeCloseRef = useRef(flushBeforeClose)
+  flushBeforeCloseRef.current = flushBeforeClose
+
+  // Rust 側からの終了要求を受けたら、未保存分を書き出してから終了を返す
+  useEffect(() => {
+    let off: (() => void) | undefined
+    let gone = false
+    listen('app-close-requested', () => {
+      void flushBeforeCloseRef
+        .current()
+        .catch(() => {})
+        .finally(() => void invoke('finish_close').catch(() => {}))
+    }).then(
+      (f) => (gone ? f() : (off = f)),
+      () => {},
+    )
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
 
   // 文書が変わったら、画面を更新し、少し待ってズレ検知と Lean 確認を行う（表示だけの変更では走らせない。ADR 0126）
   useEffect(() => {

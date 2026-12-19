@@ -726,4 +726,10 @@ Outside the block, briefly say what you made and what you assumed because the do
     retry:
       'Return, in the same form, only fixed versions of the suggestions that caused errors (and any other suggestions needed for that). No need to return suggestions that passed (they are kept). For those you cannot fix, just give the reason for withdrawing them.',
   },
+  crash: {
+    title: 'An unexpected error occurred while rendering',
+    note: 'Saved documents remain in your workspace files. Copy the details below to report it, or reload to continue.',
+    reload: 'Reload',
+    retry: 'Try again',
+  },
 }

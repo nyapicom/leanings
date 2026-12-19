@@ -2,6 +2,7 @@
 
 use crate::i18n::{is_en, tr};
 use std::path::Path;
+#[cfg(not(windows))]
 use std::process::Command;
 use tauri::Manager;
 
@@ -293,12 +294,28 @@ pub fn list_commands(dir: String) -> Vec<(String, String)> {
     out
 }
 
+/// コマンドのファイル名を検証してパスを返す（パス区切りや `..` で外へ出さない）
+fn command_path(dir: &str, name: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.contains("..")
+        || trimmed.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+    {
+        return Err(tr(&format!("コマンド名に使えない文字がある：{name}"), &format!("Invalid command name: {name}")));
+    }
+    Ok(Path::new(dir).join(".leanings").join("commands").join(format!("{trimmed}.md")))
+}
+
 /// コマンドの雛形を作る。作ったファイルのパスを返す（あれば作らない）
 #[tauri::command]
 pub fn create_command(dir: String, name: String, text: String) -> Result<String, String> {
-    let d = Path::new(&dir).join(".leanings").join("commands");
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let p = d.join(format!("{name}.md"));
+    let p = command_path(&dir, &name)?;
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
     if !p.exists() {
         std::fs::write(&p, text).map_err(|e| e.to_string())?;
     }
@@ -354,31 +371,61 @@ pub fn write_view(dir: String, id: String, html: String) -> Result<(), String> {
     std::fs::write(&p, html).map_err(|e| e.to_string())
 }
 
+/// Windows では `cmd /C start` を通さず Win32 の ShellExecuteW で直接開く（`&` 等のメタ文字誤解釈を防ぐ）
+#[cfg(windows)]
+fn open_path_windows(path: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            lp_operation: *const u16,
+            lp_file: *const u16,
+            lp_parameters: *const u16,
+            lp_directory: *const u16,
+            n_show_cmd: i32,
+        ) -> isize;
+    }
+
+    let to_wide = |s: &str| -> Vec<u16> { OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
+    let op = to_wide("open");
+    let file = to_wide(path);
+    // SW_SHOWNORMAL = 1。戻り値が 32 より大きければ成功
+    let code = unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(tr(&format!("開けない：{path}"), &format!("Cannot open: {path}")))
+    }
+}
+
 /// ファイルを既定のアプリで開く
 #[tauri::command]
 pub fn open_path(path: String) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = Command::new("open");
-        c.arg(&path);
-        c
-    };
     #[cfg(windows)]
-    let mut cmd = {
-        let mut c = Command::new("cmd");
-        c.args(["/C", "start", "", &path]);
-        crate::env::no_window(&mut c);
-        c
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut cmd = {
-        let mut c = Command::new("xdg-open");
-        c.arg(&path);
-        c
-    };
-    cmd.status()
-        .map_err(|e| e.to_string())
-        .and_then(|s| if s.success() { Ok(()) } else { Err(tr(&format!("開けない：{path}"), &format!("Cannot open: {path}"))) })
+    {
+        open_path_windows(&path)
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut c = Command::new("open");
+            c.arg(&path);
+            c
+        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut cmd = {
+            let mut c = Command::new("xdg-open");
+            c.arg(&path);
+            c
+        };
+        cmd.status()
+            .map_err(|e| e.to_string())
+            .and_then(|s| if s.success() { Ok(()) } else { Err(tr(&format!("開けない：{path}"), &format!("Cannot open: {path}"))) })
+    }
 }
 
 #[cfg(test)]
@@ -445,5 +492,14 @@ mod workspace_tests {
         write_file(sp, "".into(), None).unwrap();
         assert_eq!(std::fs::read_to_string(&split).unwrap(), "");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn command_path_rejects_traversal_and_illegal_chars() {
+        assert!(command_path("/ws", "check-logic").is_ok());
+        assert!(command_path("/ws", "論証を点検").is_ok());
+        for bad in ["", "   ", ".", "..", ".hidden", "../escape", "a/b", "a\\b", "foo:bar", "a|b", "a\nb"] {
+            assert!(command_path("/ws", bad).is_err(), "should reject {bad:?}");
+        }
     }
 }
