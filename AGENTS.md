@@ -32,7 +32,7 @@ A writing language and editor bridging natural language and formal language (Lea
 
 - Conversations are frequently `/clear`ed. Start by reading ONLY `docs/progress.md`. Read other files selectively: pick sections in `editor/README.md`, and open `docs/adr/00NN-*` only from numbers in code comments or `progress.md` (do not start with directory listings or full-text searches). Read `docs/concept/` only when asked.
 - Use subagents only when asked.
-- At each milestone (finishing a request), bundle into one commit and push without asking (except force-push or history rewrites):
+- At each milestone (finishing a request), bundle into one commit without asking; do not push until asked:
   1. Add an ADR for decisions (no index); update status of superseded ADRs. Keep ADRs brief (a few lines each for Context, Decision, Consequences); leave detailed history to commits.
   2. On spec changes, update only affected lines in the essentials above and `editor/README.md` ("Usage"). Update the guide (`Welcome`) when adding/changing relations or indicators (ADR 0062, 0089).
   3. Rewrite `docs/progress.md` in place (do not append): drop completed work, keep "Now" ≤ 5 lines, items 1–2 lines referencing ADR numbers. Do not record unverified-in-app or headless-only checks.

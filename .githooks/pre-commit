@@ -1,3 +1,27 @@
 #!/bin/sh
 # 文書の大きさの点検（ADR 0068）。警告だけで、コミットは止めない
+# editor/ か lean/ に変更があればコミット前に配布用 .app をビルドする。
+# 飛ばすときは git commit --no-verify。
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
 scripts/doc-sizes.sh || true
+
+# GUI 等から commit したときにも npm / cargo を見つけられるように末尾に補う
+PATH="$PATH:$HOME/.cargo/bin:$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
+needs_build() {
+  # editor/（README.md を除く）または lean/（Docs/ を除く）の変更を検出
+  grep -Ev '^(editor/README\.md|lean/Docs/)' | grep -Eq '^(editor|lean)/'
+}
+
+files=$(git -c core.quotepath=false diff --cached --name-only)
+if ! printf '%s\n' "$files" | needs_build; then
+  exit 0
+fi
+
+echo "pre-commit: editor/ または lean/ に変更があるため、アプリをビルドします (npm run app)..." >&2
+cd editor
+exec npm run app

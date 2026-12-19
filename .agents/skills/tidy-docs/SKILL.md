@@ -13,4 +13,4 @@ description: Leanings の毎回読む文書（AGENTS.md・docs/progress.md・edi
    - progress.md が AGENTS.md の「区切り」の書き方（「いま」5行以内、項目1〜2行）を守っているか。
    - メモリ（`~/.claude/projects/-Users-admin-g-leanings/memory/`）で AGENTS.md と重なるものは消す。
 3. 手順そのものを見直す：`git log --stat -30` で、区切りごとに書き換えている文書と手間を見て、手順・上限（`scripts/doc-sizes.sh`）・このスキルに無駄があれば直す。
-4. 変えた理由を ADR 0068 に1〜2行追記するか、大きな変更なら新しい ADR にする。コミットして push し、前後の大きさを報告する。
+4. 変えた理由を ADR 0068 に1〜2行追記するか、大きな変更なら新しい ADR にする。コミットし（push は指示があるまでしない）、前後の大きさを報告する。
