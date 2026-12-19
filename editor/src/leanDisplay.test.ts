@@ -4,10 +4,13 @@ import {
   applyEmptyProofEdit,
   applyGroupProofEdit,
   applyTryThisSuggestion,
+  buildChipLabelMap,
+  buildFormalMap,
   buildLabelMap,
   chipDisplayText,
   exactUnicode,
   extractHypPremises,
+  findSentenceSourceLines,
   hypNameFor,
   lspCompletionKindToType,
   mapFilePosToLocal,
@@ -16,6 +19,7 @@ import {
   matchUnicodePrefix,
   parseTryThis,
   resolveLeanIdent,
+  shouldExpandChipAtRanges,
   tokenizeLeanRefs,
 } from './leanDisplay.ts'
 import { emptySentence, type ExtraJson, type Outline } from './model.ts'
@@ -279,5 +283,53 @@ describe('leanDisplay', () => {
     assert.deepEqual(mapLocalToFilePos(fileSource, extra, 1, 2), { line: 1, character: 4 })
     assert.deepEqual(mapFilePosToLocal(fileSource, extra, 0, 22), { line: 0, character: 0 })
     assert.deepEqual(mapFilePosToLocal(fileSource, extra, 2, 4), { line: 2, character: 2 })
+  })
+
+  it('buildChipLabelMap は先頭が衝突する文を自動で伸ばして見分けやすくする（ADR 0134）', () => {
+    const map = new Map<string, string>([
+      ['s_1', 'ある関数 f が連続ならば有界である'],
+      ['s_2', 'ある関数 f が連続ならば可積分である'],
+      ['s_3', '一意な文なので 16 文字で省略されて問題ない長い文章'],
+    ])
+    const chips = buildChipLabelMap(map, 10, 28)
+    assert.notEqual(chips.get('s_1'), chips.get('s_2'))
+    assert.ok(chips.get('s_1')!.includes('有界'))
+    assert.ok(chips.get('s_2')!.includes('可積分'))
+    assert.equal(chips.get('s_3'), '一意な文なので 16…')
+  })
+
+  it('buildFormalMap・shouldExpandChipAtRanges・findSentenceSourceLines が正しく動く（ADR 0134）', () => {
+    const o = makeOutline()
+    o.sentences[0].formal = '  ∀ x, x = x  '
+    const fm = buildFormalMap(o)
+    assert.equal(fm.get('s_123456'), '∀ x, x = x')
+    assert.equal(fm.has('s_abcdef'), false)
+
+    // 境界接触（from / to）では展開せず、内部進入・選択重複のときだけ展開する
+    const seg = { from: 4, to: 12 }
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 4, to: 4, empty: true }]), false)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 12, to: 12, empty: true }]), false)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 5, to: 5, empty: true }]), true)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 11, to: 11, empty: true }]), true)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 2, to: 6, empty: false }]), true)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 0, to: 4, empty: false }]), false)
+    assert.equal(shouldExpandChipAtRanges(seg, [{ from: 12, to: 15, empty: false }]), false)
+
+    // 正本ソースから文に属する全行（宣言ブロック・複数行証明含む）を特定する
+    const src = [
+      'import Leanings',
+      '',
+      'sentence s_a "文A"',
+      'sentence s_a ⦃',
+      '  structure s_a where',
+      '    x : Nat',
+      '⦄',
+      'sentence s_b "文B"',
+      'sentence s_a ⇐ s_b := by',
+      '  intro h_b',
+      '  exact h_b',
+    ].join('\n')
+    const lines = findSentenceSourceLines(src, 's_a')
+    assert.deepEqual([...lines].sort((a, b) => a - b), [2, 3, 4, 5, 6, 8, 9, 10])
   })
 })

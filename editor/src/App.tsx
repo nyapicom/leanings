@@ -22,7 +22,8 @@ import {
   type RefPaneState,
 } from './splitPane.ts'
 import { LeanRichText } from './LeanCodeEditor.tsx'
-import { buildLabelMap } from './leanDisplay.ts'
+import { LeanSourceView } from './LeanSourceView.tsx'
+import { buildChipLabelMap, buildFormalMap, buildLabelMap } from './leanDisplay.ts'
 import { useSearch } from './SearchBar.tsx'
 import { commandTemplate } from './builtins.ts'
 import { groupCommands, resolveTargets, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
@@ -85,6 +86,22 @@ export default function App() {
     const raw = recall('splitRatio')
     return raw ? clampSplitRatio(Number(raw)) : DEFAULT_SPLIT_RATIO
   })
+  // 右パネルの幅リサイズ（ADR 0134）
+  const DEFAULT_PANEL_WIDTH = 340
+  const clampPanelWidth = (w: number) => Math.max(260, Math.min(760, Math.round(w)))
+  const [panelWidth, setPanelWidth] = useState(() => {
+    const raw = Number(recall('panelWidth'))
+    return Number.isFinite(raw) && raw > 0 ? clampPanelWidth(raw) : DEFAULT_PANEL_WIDTH
+  })
+  // Lean 表示の「本文チップ / 生 ID」トグルをアプリ全体で共有（ADR 0122・0134）
+  const [leanReadable, setLeanReadable] = useState(() => recall('leanReadable') !== 'raw')
+  const toggleLeanReadable = useCallback(() => {
+    setLeanReadable((v) => {
+      const next = !v
+      remember('leanReadable', next ? 'chips' : 'raw')
+      return next
+    })
+  }, [])
   const [refPane, setRefPane] = useState<RefPaneState>(emptyRefPane)
   const panesRef = useRef<HTMLDivElement | null>(null)
   /** コマンドパレット（ADR 0022） */
@@ -285,6 +302,28 @@ export default function App() {
       window.removeEventListener('mouseup', onUp)
       document.body.classList.remove('resizing-split')
       remember('splitRatio', String(Math.round(last * 1000) / 1000))
+    }
+    document.body.classList.add('resizing-split')
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }
+
+  /** 右パネル左端のドラッグリサイズ（ADR 0134） */
+  const startPanelResize = (e: React.MouseEvent) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = panelWidth
+    let last = startW
+    const onMove = (ev: MouseEvent) => {
+      last = clampPanelWidth(startW + (startX - ev.clientX))
+      setPanelWidth(last)
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.classList.remove('resizing-split')
+      remember('panelWidth', String(last))
     }
     document.body.classList.add('resizing-split')
     window.addEventListener('mousemove', onMove)
@@ -786,6 +825,8 @@ export default function App() {
 
   const otherDiags = ws.diags.filter((x) => x.d.severity === 1)
   const diagLabelMap = useMemo(() => buildLabelMap(o), [o])
+  const chipLabelMap = useMemo(() => buildChipLabelMap(diagLabelMap), [diagLabelMap])
+  const formalMap = useMemo(() => buildFormalMap(o), [o])
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
   const problemCount = ws.problems.length + otherDiags.length + store.layout.warnings.length + ws.cycles.length
   const statusIsError = isErrorStatus(status, {
@@ -851,6 +892,10 @@ export default function App() {
           relations={{
             relations: o.relations ?? [],
             onChange: (rs) => void store.commit({ ...store.outline, relations: rs }, { render: true }),
+            labelMap: diagLabelMap,
+            chipLabelMap,
+            formalMap,
+            readable: leanReadable,
           }}
           commands={{
             commands: ai.aiCommands,
@@ -891,6 +936,16 @@ export default function App() {
           onCancel={() => {
             ai.cancelJob(ai.openJob!)
             backToEditor()
+          }}
+          labelMap={diagLabelMap}
+          chipLabelMap={chipLabelMap}
+          formalMap={formalMap}
+          readable={leanReadable}
+          onToggleReadable={toggleLeanReadable}
+          onJump={(id) => {
+            ai.closeJob(ai.openJob)
+            store.jump({ id, end: true })
+            editor?.commands.focus()
           }}
         />
       )}
@@ -1085,97 +1140,133 @@ export default function App() {
           )}
         </div>
         {panelOpen && (
-          <aside>
-            <section className="selected">
-              <h3>{T.app.selected}</h3>
-              {editor && cur && sel ? (
-                <SentencePanel
-                  editor={editor}
-                  cur={cur}
-                  sel={sel}
-                  outline={o}
-                  doc={ws.lastDoc.current}
-                  extraErrors={ws.extraErrors}
-                  extraDiags={ws.extraDiags}
-                  stale={ws.staleMap[sel.id]}
-                  onFixFormal={() => {
-                    const fix = ai.aiCommands.find((c) => c.id === 'builtin:fix-formal')
-                    if (fix) ai.runCommand(fix, 'sentence')
-                  }}
-                  onKeepFormal={() => ws.confirmFormal([sel.id])}
-                  onAddPremise={(id, group) => pickPremiseFor(id, group)}
-                  checkSeq={ws.checkSeq}
-                  queryLeanInfo={ws.queryLeanInfo}
-                  queryLeanHover={ws.queryLeanHover}
-                  queryLeanCompletion={ws.queryLeanCompletion}
-                  queryLeanDefinition={ws.queryLeanDefinition}
-                  runLeanEval={ws.runLeanEval}
-                  backToEditor={backToEditor}
-                />
-              ) : (
-                <div className="muted">{T.app.putCursor}</div>
-              )}
-            </section>
-            <section className="problems">
-              <h3 className="problems-head">
-                <span>
-                  {T.app.problems}
-                  {problemCount > 0 && <span className="count">{problemCount}</span>}
-                </span>
-                {problemCount > 0 && <CopyButton text={problemsCopyText} className="copy-mini" />}
-              </h3>
-              {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
-              {store.layout.warnings.map((w, i) => (
-                <div key={`w${i}`} className="problem warning">
-                  {w}
-                </div>
-              ))}
-              {ws.cycles.map((c, i) => {
-                const fix = cycleFix(o, c, '')
-                return (
-                  <div key={`c${i}`} className="problem">
-                    {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
-                    {fix && (
-                      <button className="fix" onClick={() => ws.fixCycle(c)} title={T.app.fixCycleTitle(short(label(fix.moved[0]), 30), fix.moved.length)}>
-                        {T.app.fixCycle}
-                      </button>
-                    )}
+          <>
+            <div
+              className="panel-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              title={T.panel.panelResizerLabel}
+              onMouseDown={startPanelResize}
+              onDoubleClick={() => {
+                setPanelWidth(DEFAULT_PANEL_WIDTH)
+                remember('panelWidth', String(DEFAULT_PANEL_WIDTH))
+              }}
+            />
+            <aside style={{ width: panelWidth }}>
+              <section className="selected">
+                <h3>{T.app.selected}</h3>
+                {editor && cur && sel ? (
+                  <SentencePanel
+                    editor={editor}
+                    cur={cur}
+                    sel={sel}
+                    outline={o}
+                    doc={ws.lastDoc.current}
+                    extraErrors={ws.extraErrors}
+                    extraDiags={ws.extraDiags}
+                    stale={ws.staleMap[sel.id]}
+                    onFixFormal={() => {
+                      const fix = ai.aiCommands.find((c) => c.id === 'builtin:fix-formal')
+                      if (fix) ai.runCommand(fix, 'sentence')
+                    }}
+                    onFixLeanError={
+                      ai.aiCommands.some((c) => c.id === 'builtin:fix-errors')
+                        ? () => {
+                            const fix = ai.aiCommands.find((c) => c.id === 'builtin:fix-errors')
+                            if (fix) ai.runCommand(fix, 'sentence')
+                          }
+                        : undefined
+                    }
+                    onKeepFormal={() => ws.confirmFormal([sel.id])}
+                    onAddPremise={(id, group) => pickPremiseFor(id, group)}
+                    checkSeq={ws.checkSeq}
+                    checking={ws.checking}
+                    readable={leanReadable}
+                    onToggleReadable={toggleLeanReadable}
+                    queryLeanInfo={ws.queryLeanInfo}
+                    queryLeanHover={ws.queryLeanHover}
+                    queryLeanCompletion={ws.queryLeanCompletion}
+                    queryLeanDefinition={ws.queryLeanDefinition}
+                    runLeanEval={ws.runLeanEval}
+                    backToEditor={backToEditor}
+                  />
+                ) : (
+                  <div className="muted">{T.app.putCursor}</div>
+                )}
+              </section>
+              <section className="problems">
+                <h3 className="problems-head">
+                  <span>
+                    {T.app.problems}
+                    {problemCount > 0 && <span className="count">{problemCount}</span>}
+                  </span>
+                  {problemCount > 0 && <CopyButton text={problemsCopyText} className="copy-mini" />}
+                </h3>
+                {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
+                {store.layout.warnings.map((w, i) => (
+                  <div key={`w${i}`} className="problem warning">
+                    {w}
                   </div>
-                )
-              })}
-              {ws.problems.map((p, i) => (
-                <div key={i} className="problem">
-                  {p}
-                </div>
-              ))}
-              {otherDiags.map(({ path, d }, i) => (
-                <div key={i} className="problem">
-                  <LeanRichText
-                    text={T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
+                ))}
+                {ws.cycles.map((c, i) => {
+                  const fix = cycleFix(o, c, '')
+                  return (
+                    <div key={`c${i}`} className="problem">
+                      {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
+                      {fix && (
+                        <button className="fix" onClick={() => ws.fixCycle(c)} title={T.app.fixCycleTitle(short(label(fix.moved[0]), 30), fix.moved.length)}>
+                          {T.app.fixCycle}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+                {ws.problems.map((p, i) => (
+                  <div key={i} className="problem">
+                    {p}
+                  </div>
+                ))}
+                {otherDiags.map(({ path, d }, i) => (
+                  <div key={i} className="problem">
+                    <LeanRichText
+                      text={T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
+                      labelMap={diagLabelMap}
+                      chipLabelMap={chipLabelMap}
+                      formalMap={formalMap}
+                      readable={leanReadable}
+                      onJump={(id) => {
+                        store.jump({ id, end: true })
+                        editor?.commands.focus()
+                      }}
+                    />
+                  </div>
+                ))}
+              </section>
+              <section className="lean-source">
+                <h3>
+                  <button className="link" onClick={() => setShowLean((s) => !s)}>
+                    {showLean ? '▾' : '▸'} {T.app.leanSource}
+                  </button>
+                </h3>
+                {showLean && sourceFile && (
+                  <LeanSourceView
+                    fileLabel={relativeTo(ws.workspace, sourceFile)}
+                    source={ws.lastTexts.current.get(sourceFile) ?? ''}
+                    selectedId={sel?.id ?? null}
                     labelMap={diagLabelMap}
-                    readable
+                    chipLabelMap={chipLabelMap}
+                    formalMap={formalMap}
+                    readable={leanReadable}
+                    onToggleReadable={toggleLeanReadable}
                     onJump={(id) => {
                       store.jump({ id, end: true })
                       editor?.commands.focus()
                     }}
                   />
-                </div>
-              ))}
-            </section>
-            <section className="lean-source">
-              <h3>
-                <button className="link" onClick={() => setShowLean((s) => !s)}>
-                  {showLean ? '▾' : '▸'} {T.app.leanSource}
-                </button>
-              </h3>
-              {showLean && sourceFile && (
-                <>
-                  <div className="muted">{relativeTo(ws.workspace, sourceFile)}</div>
-                  <pre className="lean">{ws.lastTexts.current.get(sourceFile) ?? ''}</pre>
-                </>
-              )}
-            </section>
-          </aside>
+                )}
+              </section>
+            </aside>
+          </>
         )}
       </main>
     </div>

@@ -119,6 +119,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const [extraErrors, setExtraErrors] = useState<Record<string, string>>({})
   const [extraDiags, setExtraDiags] = useState<Record<string, ExtraDiagWithSource[]>>({})
   const [checkSeq, setCheckSeq] = useState(0)
+  /** 未同期の編集待ち（デバウンス中）または Lean 検証中か（ADR 0134） */
+  const [checking, setChecking] = useState(false)
   const lastDoc = useRef<DocJson | null>(null)
   const syncPromiseRef = useRef<Promise<void> | null>(null)
 
@@ -280,12 +282,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       setCycles(cycles)
       if (!changed.size) {
         cleanOutlineRef.current = store.outline
+        setChecking(false)
         return
       }
       const reopen = new Set<string>()
       for (const c of changed.keys()) for (const d of dependentsOf(imports, [c])) reopen.add(d)
       const t0 = performance.now()
       syncingRef.current = true
+      setChecking(true)
       setStatus(T.app.checking)
       try {
         for (const [p, text] of changed) {
@@ -303,6 +307,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
       } finally {
         syncingRef.current = false
+        if (timer.current === undefined) setChecking(false)
         if (checkQueuedRef.current) {
           const queued = checkQueuedRef.current
           checkQueuedRef.current = null
@@ -381,6 +386,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       clearTimeout(staleTimer.current)
       staleTimer.current = window.setTimeout(() => refreshStale(store.outline), STALE_DEBOUNCE_MS)
       clearTimeout(timer.current)
+      setChecking(true)
       timer.current = window.setTimeout(() => sync(), DEBOUNCE_MS)
     })
     return () => {
@@ -915,18 +921,18 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     return null
   }, [])
 
-  /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122・0131） */
+  /** 右パネルの形式化・証明欄のカーソル位置から Lean のゴール状態・Term ゴール・ホバー情報を問い合わせる（ADR 0122・0131・0134） */
   const queryLeanInfo = useCallback(
-    async (req: LeanPosRequest): Promise<{ goals: string[] | null; hover: string | null }> => {
+    async (req: LeanPosRequest): Promise<{ goals: string[] | null; termGoal: string | null; hover: string | null }> => {
       const hit = locateExtraPos(req)
-      if (!hit) return { goals: null, hover: null }
+      if (!hit) return { goals: null, termGoal: null, hover: null }
+      const isProofKind = req.kind === 'proof' || req.kind === 'rel_proof'
       const [goals, hover] = await Promise.all([
-        req.kind === 'proof' || req.kind === 'rel_proof'
-          ? lean.current.plainGoal(hit.path, hit.pos.line, hit.pos.character)
-          : Promise.resolve(null),
+        isProofKind ? lean.current.plainGoal(hit.path, hit.pos.line, hit.pos.character) : Promise.resolve(null),
         lean.current.hover(hit.path, hit.pos.line, hit.pos.character),
       ])
-      return { goals, hover }
+      const termGoal = goals === null ? await lean.current.plainTermGoal(hit.path, hit.pos.line, hit.pos.character) : null
+      return { goals, termGoal, hover }
     },
     [locateExtraPos],
   )
@@ -1030,6 +1036,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     extraErrors,
     extraDiags,
     checkSeq,
+    checking,
     staleMap,
     needLean,
     loading,

@@ -395,6 +395,27 @@ export class LeanClient {
     }
   }
 
+  /** カーソル位置の Term ゴール状態（`$/lean/plainTermGoal`。by の外や型穴 `_` 用。ADR 0134） */
+  async plainTermGoal(path: string, line: number, character: number): Promise<string | null> {
+    const f = this.touch(path)
+    if (!f) return null
+    f.busy++
+    try {
+      const r = await this.request('$/lean/plainTermGoal', {
+        textDocument: { uri: fileUri(path) },
+        position: { line, character },
+      })
+      if (!r || typeof r.goal !== 'string') return null
+      const cleaned = r.goal.replace(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)```$/m, '$1').trim()
+      return cleaned || null
+    } catch {
+      return null
+    } finally {
+      f.busy--
+      this.evictIfNeeded(path)
+    }
+  }
+
   /** カーソル位置の型・ドキュメント情報（`textDocument/hover`。ADR 0122） */
   async hover(path: string, line: number, character: number): Promise<string | null> {
     const f = this.touch(path)

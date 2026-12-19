@@ -5,6 +5,7 @@ import type { Edit } from './edits.ts'
 import { toggleRows } from './runCommand.ts'
 import { viewFrame } from './views.ts'
 import { CopyButton } from './CopyButton.tsx'
+import { LeanRichText } from './LeanCodeEditor.tsx'
 
 /** 行に付ける HTML の下見（ADR 0092）。iframe は views.ts で作る（行の下に出すものと同じ） */
 function ViewPreview(props: { html: string; title: string }) {
@@ -98,8 +99,32 @@ export function Result(props: {
   onAttach: () => void
   /** 対象の行にもう HTML が付いているか */
   hasView: (id: string) => boolean
+  /** チップ表示用の文辞書（ADR 0134） */
+  labelMap?: ReadonlyMap<string, string>
+  chipLabelMap?: ReadonlyMap<string, string>
+  formalMap?: ReadonlyMap<string, string>
+  readable?: boolean
+  onToggleReadable?: () => void
+  onJump?: (id: string) => void
 }) {
   const r = props.result
+  const labelMap = props.labelMap
+  const chipLabelMap = props.chipLabelMap
+  const formalMap = props.formalMap
+  const readable = props.readable ?? true
+  const renderRich = (text: string) =>
+    labelMap && labelMap.size ? (
+      <LeanRichText
+        text={text}
+        labelMap={labelMap}
+        chipLabelMap={chipLabelMap}
+        formalMap={formalMap}
+        readable={readable}
+        onJump={props.onJump}
+      />
+    ) : (
+      text
+    )
   const rows = useRef<(HTMLDivElement | null)[]>([])
   const hasEdits = !!r.edits?.length
   const hasModules = !!r.modules?.length
@@ -141,6 +166,17 @@ export function Result(props: {
         <div className="report-head">
           <strong>{r.title}</strong>
           <span className="report-head-actions">
+            {props.onToggleReadable && labelMap && labelMap.size > 0 && (hasEdits || !!r.broken?.length || !!r.text) && (
+              <button
+                type="button"
+                className={`lean-mode-btn${readable ? ' on' : ''}`}
+                title={T.leanEditor.readableToggleTitle}
+                aria-pressed={readable}
+                onClick={props.onToggleReadable}
+              >
+                {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
+              </button>
+            )}
             {hasProposals && !r.applied && (
               <button className="btn-primary" disabled={!chosenCount || checking || r.busy} onClick={props.onApply}>
                 {T.result.apply(chosenCount)}
@@ -207,7 +243,7 @@ export function Result(props: {
                     {m.module === 'Mathlib' && <div className="muted module-note">{T.app.mathlibWhole}</div>}
                     {m.errors && (
                       <div className="error-box">
-                        <pre className="edit-errors error-text">{m.errors}</pre>
+                        <pre className="edit-errors error-text">{renderRich(m.errors)}</pre>
                         <CopyButton text={m.errors} className="copy-mini" />
                       </div>
                     )}
@@ -250,11 +286,18 @@ export function Result(props: {
                         {e.status === 'checking' ? T.result.statusChecking : e.status === 'ok' ? T.result.statusOk : e.status === 'error' ? T.result.statusError : T.result.statusUnknown}
                       </span>
                     </div>
-                    <pre className="edit-old">{e.old ?? e.oldEmpty}</pre>
-                    <pre className="edit-new">{e.next}</pre>
+                    {(() => {
+                      const isLeanEdit = e.edit.kind === 'formal' || e.edit.kind === 'proof' || e.edit.kind === 'groupProof'
+                      return (
+                        <>
+                          <pre className="edit-old">{e.old !== null ? (isLeanEdit ? renderRich(e.old) : e.old) : e.oldEmpty}</pre>
+                          <pre className="edit-new">{isLeanEdit ? renderRich(e.next) : e.next}</pre>
+                        </>
+                      )
+                    })()}
                     {e.errors && (
                       <div className="error-box">
-                        <pre className="edit-errors error-text">{e.errors}</pre>
+                        <pre className="edit-errors error-text">{renderRich(e.errors)}</pre>
                         <CopyButton text={e.errors} className="copy-mini" />
                       </div>
                     )}
@@ -267,7 +310,7 @@ export function Result(props: {
                     <CopyButton text={r.broken.join('\n')} className="copy-mini" />
                   </div>
                   {r.broken.map((b, i) => (
-                    <pre key={i}>{b}</pre>
+                    <pre key={i}>{renderRich(b)}</pre>
                   ))}
                 </div>
               )}
@@ -319,7 +362,7 @@ export function Result(props: {
               <ViewPreview html={r.view.html} title={r.title} />
             </div>
           )}
-          {r.text && <pre>{r.text}</pre>}
+          {r.text && <pre className="result-prose">{renderRich(r.text)}</pre>}
         </div>
       </div>
     </div>

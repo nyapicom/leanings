@@ -6,6 +6,7 @@ import { aiLabel, effortsOf, moveAi, withModel, type AiChoice, type AiEntry, typ
 import { groupCommands, targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationLaws, relationStyles, type Relation, type RelationLaw, type RelationStyle } from './model.ts'
+import { LeanCodeEditor } from './LeanCodeEditor.tsx'
 import { isIme, joinPath } from './util.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
@@ -495,10 +496,16 @@ function CommandsSection(props: CommandsSectionProps) {
 export interface RelationsSectionProps {
   relations: Relation[]
   onChange: (rs: Relation[]) => void
+  labelMap?: ReadonlyMap<string, string>
+  chipLabelMap?: ReadonlyMap<string, string>
+  formalMap?: ReadonlyMap<string, string>
+  readable?: boolean
 }
 
+const EMPTY_MAP: ReadonlyMap<string, string> = new Map()
+
 function RelationsSection(props: RelationsSectionProps) {
-  const { relations: rs, onChange } = props
+  const { relations: rs, onChange, labelMap = EMPTY_MAP, chipLabelMap, formalMap, readable = true } = props
   const [name, setName] = useState('')
   const [label, setLabel] = useState('')
   const [symbol, setSymbol] = useState('')
@@ -574,13 +581,20 @@ function RelationsSection(props: RelationsSectionProps) {
                       </label>
                     ))}
                   </div>
-                  <input
-                    className="rel-meaning"
-                    placeholder={T.settings.relMeaning}
-                    title={T.settings.relMeaningLabel}
-                    value={r.meaning ?? ''}
-                    onChange={(e) => set(i, { meaning: e.target.value })}
-                  />
+                  <div className="rel-meaning-editor" title={T.settings.relMeaningLabel}>
+                    <LeanCodeEditor
+                      value={r.meaning ?? ''}
+                      placeholder={T.settings.relMeaning}
+                      labelMap={labelMap}
+                      chipLabelMap={chipLabelMap}
+                      formalMap={formalMap}
+                      readable={readable}
+                      compact
+                      expandable={false}
+                      showHint={false}
+                      onChange={(next) => set(i, { meaning: next.replace(/\s*\n\s*/g, ' ') })}
+                    />
+                  </div>
                 </div>
               </div>
             ))}
@@ -613,13 +627,21 @@ function RelationsSection(props: RelationsSectionProps) {
               </label>
             ))}
           </div>
-          <input
-            className="rel-meaning"
-            placeholder={T.settings.relMeaning}
-            value={meaning}
-            onChange={(e) => setMeaning(e.target.value)}
-            onKeyDown={(e) => !isIme(e) && e.key === 'Enter' && add()}
-          />
+          <div className="rel-meaning-editor">
+            <LeanCodeEditor
+              value={meaning}
+              placeholder={T.settings.relMeaning}
+              labelMap={labelMap}
+              chipLabelMap={chipLabelMap}
+              formalMap={formalMap}
+              readable={readable}
+              compact
+              expandable={false}
+              showHint={false}
+              onChange={(next) => setMeaning(next.replace(/\s*\n\s*/g, ' '))}
+              onModEnter={add}
+            />
+          </div>
         </div>
         {name && !okName && <div className="settings-note error-text">{T.settings.relBadName}</div>}
       </section>

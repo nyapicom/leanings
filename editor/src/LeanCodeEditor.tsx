@@ -1,11 +1,11 @@
-// 右パネル用の CodeMirror 6 ベース Lean エディタ（ADR 0122・0129）。
+// 右パネル用の CodeMirror 6 ベース Lean エディタ（ADR 0122・0129・0134）。
 // - Lean 4 シンタックスハイライト、括弧対応、自動閉じ括弧、コメントトグル（⌘/）、インデント引き継ぎ
-// - `s_...` / `h_...` の自然言語本文チップ表示（カーソルを載せると展開、⌘クリックで文へ移動）
+// - `s_...` / `h_...` の自然言語本文チップ表示（境界接触ではガタつかず、内部進入・ダブルクリックで展開、ホバーで形式化プレビュー、⌘クリックで文へ移動）
 // - バックスラッシュ Unicode 入力（`\forall` → `∀` 等：補完＋空白で自動変換）
-// - `@` / `s_` / `h_` からの文テキスト検索補完 ＋ Lean LSP 補完（`textDocument/completion`）
+// - `@` / `s_` / `h_` からの文テキスト検索補完（形式化プレビュー付き）＋ Lean LSP 補完（`textDocument/completion`）
 // - インライン診断波線（エラー・警告・情報）、ホバーツールチップ、`Try this:` ワンクリック適用
-// - カーソル連動の Tactic ゴール（Infoview）・ホバー型表示・定義ジャンプ（⌘クリック / F12）
-import { useEffect, useRef, useState } from 'react'
+// - カーソル連動の Tactic ゴール / Term ゴール（ピン留め対応）・検証中表示・定義ジャンプ（⌘クリック / F12）・一時拡大
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, type ChangeSpec } from '@codemirror/state'
 import {
   Decoration,
@@ -39,6 +39,7 @@ import {
   hypNameFor,
   lspCompletionKindToType,
   matchUnicodePrefix,
+  shouldExpandChipAtRanges,
   tokenizeLeanRefs,
   type LocalDiagnostic,
   type ResolvedRef,
@@ -133,6 +134,8 @@ const leanHighlight = HighlightStyle.define([
 
 interface ChipConfig {
   labelMap: ReadonlyMap<string, string>
+  chipLabelMap?: ReadonlyMap<string, string>
+  formalMap?: ReadonlyMap<string, string>
   readable: boolean
   onJump?: (id: string) => void
 }
@@ -141,25 +144,41 @@ const setChipConfig = StateEffect.define<ChipConfig>()
 
 class RefChipWidget extends WidgetType {
   readonly ref: ResolvedRef
+  readonly formal?: string
   readonly onJump?: (id: string) => void
-  constructor(ref: ResolvedRef, onJump?: (id: string) => void) {
+  constructor(ref: ResolvedRef, formal?: string, onJump?: (id: string) => void) {
     super()
     this.ref = ref
+    this.formal = formal
     this.onJump = onJump
   }
   eq(other: RefChipWidget) {
-    return this.ref.raw === other.ref.raw && this.ref.short === other.ref.short && this.ref.isHyp === other.ref.isHyp
+    return (
+      this.ref.raw === other.ref.raw &&
+      this.ref.short === other.ref.short &&
+      this.ref.isHyp === other.ref.isHyp &&
+      this.formal === other.formal
+    )
   }
-  toDOM() {
+  toDOM(view: EditorView) {
     const el = document.createElement('span')
     el.className = this.ref.isHyp ? 'lean-chip hyp' : 'lean-chip'
     el.textContent = chipDisplayText(this.ref)
-    el.title = T.leanEditor.chipTitle(this.ref.full, this.ref.raw)
+    el.title = T.leanEditor.chipTitle(this.ref.full, this.ref.raw, this.formal)
     el.onmousedown = (e) => {
       if ((e.metaKey || e.ctrlKey) && this.onJump) {
         e.preventDefault()
         e.stopPropagation()
         this.onJump(this.ref.id)
+      }
+    }
+    el.ondblclick = (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const pos = view.posAtDOM(el)
+      if (pos >= 0 && pos + 1 <= view.state.doc.length) {
+        view.dispatch({ selection: { anchor: pos + 1 } })
+        view.focus()
       }
     }
     return el
@@ -172,14 +191,13 @@ class RefChipWidget extends WidgetType {
 function buildChipDecorations(state: EditorState, cfg: ChipConfig, hasFocus: boolean): DecorationSet {
   if (!cfg.readable || !cfg.labelMap.size) return Decoration.none
   const text = state.doc.toString()
-  const segs = tokenizeLeanRefs(text, cfg.labelMap)
+  const segs = tokenizeLeanRefs(text, cfg.labelMap, 16, cfg.chipLabelMap)
   const ranges = hasFocus ? state.selection.ranges : []
   const b = new RangeSetBuilder<Decoration>()
   for (const seg of segs) {
     if (seg.kind !== 'ref') continue
-    const touched = ranges.some((r) => r.from <= seg.to && r.to >= seg.from)
-    if (touched) continue
-    b.add(seg.from, seg.to, Decoration.replace({ widget: new RefChipWidget(seg, cfg.onJump) }))
+    if (shouldExpandChipAtRanges(seg, ranges)) continue
+    b.add(seg.from, seg.to, Decoration.replace({ widget: new RefChipWidget(seg, cfg.formalMap?.get(seg.id), cfg.onJump) }))
   }
   return b.finish()
 }
@@ -292,19 +310,21 @@ function appendChipFormattedText(
   labelMap: ReadonlyMap<string, string>,
   readable: boolean,
   onJump?: (id: string) => void,
+  formalMap?: ReadonlyMap<string, string>,
+  chipLabelMap?: ReadonlyMap<string, string>,
 ) {
   if (!readable || !labelMap.size) {
     parent.textContent = text
     return
   }
-  for (const seg of tokenizeLeanRefs(text, labelMap)) {
+  for (const seg of tokenizeLeanRefs(text, labelMap, 16, chipLabelMap)) {
     if (seg.kind === 'text') {
       parent.appendChild(document.createTextNode(seg.text))
     } else {
       const chip = document.createElement('span')
       chip.className = seg.isHyp ? 'lean-chip hyp clickable' : 'lean-chip clickable'
       chip.textContent = chipDisplayText(seg)
-      chip.title = T.leanEditor.chipJumpTitle(seg.full, seg.raw)
+      chip.title = T.leanEditor.chipJumpTitle(seg.full, seg.raw, formalMap?.get(seg.id))
       if (onJump) {
         chip.onmousedown = (e) => {
           e.preventDefault()
@@ -320,6 +340,8 @@ function appendChipFormattedText(
 function createHoverExtension(
   diagField: StateField<readonly LocalDiagnostic[]>,
   labelMapRef: { current: ReadonlyMap<string, string> },
+  chipLabelMapRef: { current: ReadonlyMap<string, string> | undefined },
+  formalMapRef: { current: ReadonlyMap<string, string> | undefined },
   readableRef: { current: boolean },
   onJumpRef: { current: ((id: string) => void) | undefined },
   queryHoverRef: { current: ((localLine: number, localChar: number) => Promise<string | null>) | undefined },
@@ -331,32 +353,82 @@ function createHoverExtension(
         const r = diagRangeInDoc(view.state.doc, d)
         return r !== null && pos >= r.from && pos <= r.to
       })
+      // カーソル下の s_... / h_... に対応する文（本文と形式化式）をローカルで即座に解決する（ADR 0134）
+      const docText = view.state.doc.toString()
+      const refSeg = tokenizeLeanRefs(docText, labelMapRef.current, 16, chipLabelMapRef.current).find(
+        (s) => s.kind === 'ref' && pos >= s.from && pos <= s.to,
+      )
       const ln = view.state.doc.lineAt(pos)
       const hoverText = queryHoverRef.current ? await queryHoverRef.current(ln.number - 1, pos - ln.from) : null
-      if (!hitDiags.length && !hoverText) return null
+      if (!hitDiags.length && !hoverText && !refSeg) return null
       return {
         pos,
         above: true,
         create() {
           const dom = document.createElement('div')
           dom.className = 'lean-tooltip'
+          if (refSeg && refSeg.kind === 'ref') {
+            const box = document.createElement('div')
+            box.className = 'lean-tooltip-item lean-tooltip-ref'
+            const head = document.createElement('div')
+            head.className = 'lean-tooltip-ref-head'
+            const title = document.createElement('span')
+            title.textContent = refSeg.full
+            const code = document.createElement('code')
+            code.textContent = refSeg.raw
+            head.appendChild(title)
+            head.appendChild(code)
+            box.appendChild(head)
+            const formal = formalMapRef.current?.get(refSeg.id)
+            if (formal) {
+              const fRow = document.createElement('pre')
+              fRow.className = 'lean-tooltip-ref-formal'
+              appendChipFormattedText(
+                fRow,
+                formal,
+                labelMapRef.current,
+                readableRef.current,
+                onJumpRef.current,
+                formalMapRef.current,
+                chipLabelMapRef.current,
+              )
+              box.appendChild(fRow)
+            }
+            dom.appendChild(box)
+          }
           for (const d of hitDiags) {
             const row = document.createElement('pre')
             row.className = `lean-tooltip-item sev-${d.severity}`
-            appendChipFormattedText(row, d.message, labelMapRef.current, readableRef.current, onJumpRef.current)
+            appendChipFormattedText(
+              row,
+              d.message,
+              labelMapRef.current,
+              readableRef.current,
+              onJumpRef.current,
+              formalMapRef.current,
+              chipLabelMapRef.current,
+            )
             dom.appendChild(row)
           }
           if (hoverText) {
             const row = document.createElement('pre')
             row.className = 'lean-tooltip-item hover'
-            appendChipFormattedText(row, hoverText, labelMapRef.current, readableRef.current, onJumpRef.current)
+            appendChipFormattedText(
+              row,
+              hoverText,
+              labelMapRef.current,
+              readableRef.current,
+              onJumpRef.current,
+              formalMapRef.current,
+              chipLabelMapRef.current,
+            )
             dom.appendChild(row)
           }
           return { dom }
         },
       }
     },
-    { hoverTime: 280 },
+    { hoverTime: 240 },
   )
 }
 
@@ -434,10 +506,41 @@ const unicodeAutoExpand = EditorView.inputHandler.of((view, from, to, text) => {
 
 function makeCompletionSource(
   labelMapRef: { current: ReadonlyMap<string, string> },
+  chipLabelMapRef: { current: ReadonlyMap<string, string> | undefined },
+  formalMapRef: { current: ReadonlyMap<string, string> | undefined },
+  readableRef: { current: boolean },
   premisesRef: { current: readonly string[] },
   formalPropIdsRef: { current: readonly string[] },
   isProofRef: { current: boolean },
 ) {
+  const buildInfo = (lbl: string, rawId: string, formal?: string) => () => {
+    const dom = document.createElement('div')
+    dom.className = 'lean-completion-info'
+    const textEl = document.createElement('div')
+    textEl.className = 'lean-completion-text'
+    textEl.textContent = lbl
+    dom.appendChild(textEl)
+    if (formal) {
+      const fEl = document.createElement('pre')
+      fEl.className = 'lean-completion-formal'
+      appendChipFormattedText(
+        fEl,
+        formal,
+        labelMapRef.current,
+        readableRef.current,
+        undefined,
+        formalMapRef.current,
+        chipLabelMapRef.current,
+      )
+      dom.appendChild(fEl)
+    }
+    const idEl = document.createElement('div')
+    idEl.className = 'lean-completion-id'
+    idEl.textContent = rawId
+    dom.appendChild(idEl)
+    return dom
+  }
+
   return (ctx: CompletionContext): CompletionResult | null => {
     // 1. Unicode 記法（`\forall` 等）
     const uni = ctx.matchBefore(/\\[A-Za-z0-9_<>:=|.-]*/)
@@ -463,6 +566,7 @@ function makeCompletionSource(
     const isAt = raw.startsWith('@')
     const query = isAt ? raw.slice(1) : raw
     const map = labelMapRef.current
+    const fMap = formalMapRef.current
     const premises = premisesRef.current
     const premSet = new Set(premises)
     const options: Completion[] = []
@@ -485,6 +589,7 @@ function makeCompletionSource(
       options.push({
         label: `h:[${lbl}]`,
         detail: hName,
+        info: buildInfo(lbl, hName, fMap?.get(pid)),
         type: 'variable',
         apply: hName,
         boost: 60 + Math.max(0, score ?? 0),
@@ -502,6 +607,7 @@ function makeCompletionSource(
         options.push({
           label: `h:[${lbl}]`,
           detail: `${hName} (${T.leanEditor.autoAddPremise})`,
+          info: buildInfo(lbl, hName, fMap?.get(pid)),
           type: 'variable',
           apply: hName,
           boost: 35 + Math.max(0, score ?? 0),
@@ -517,6 +623,7 @@ function makeCompletionSource(
         options.push({
           label: `[${lbl}]`,
           detail: id,
+          info: buildInfo(lbl, id, fMap?.get(id)),
           type: 'constant',
           apply: id,
           boost: (premSet.has(id) ? 20 : 0) + Math.max(0, score ?? 0),
@@ -589,13 +696,15 @@ function makeLspCompletionSource(
 export function LeanRichText(props: {
   text: string
   labelMap: ReadonlyMap<string, string>
+  chipLabelMap?: ReadonlyMap<string, string>
+  formalMap?: ReadonlyMap<string, string>
   readable: boolean
   onJump?: (id: string) => void
   className?: string
 }) {
-  const { text, labelMap, readable, onJump, className } = props
+  const { text, labelMap, chipLabelMap, formalMap, readable, onJump, className } = props
   if (!readable || !labelMap.size) return <span className={className}>{text}</span>
-  const segs = tokenizeLeanRefs(text, labelMap)
+  const segs = tokenizeLeanRefs(text, labelMap, 16, chipLabelMap)
   return (
     <span className={className}>
       {segs.map((seg, i) =>
@@ -605,7 +714,7 @@ export function LeanRichText(props: {
           <span
             key={i}
             className={seg.isHyp ? 'lean-chip hyp clickable' : 'lean-chip clickable'}
-            title={T.leanEditor.chipJumpTitle(seg.full, seg.raw)}
+            title={T.leanEditor.chipJumpTitle(seg.full, seg.raw, formalMap?.get(seg.id))}
             onClick={(e) => {
               if (!onJump) return
               e.stopPropagation()
@@ -624,14 +733,26 @@ export function LeanRichText(props: {
 
 export interface LeanInfoResult {
   goals: string[] | null
+  termGoal?: string | null
   hover: string | null
 }
 
-export function LeanCodeEditor(props: {
+export interface LeanCodeEditorHandle {
+  /** カーソル位置（未フォーカスなら末尾）へ Lean テキストを挿入してフォーカスする */
+  insertAtCursor: (text: string) => void
+  /** 指定したオフセットへカーソルを移動してフォーカスする */
+  focusOffset: (offset: number) => void
+}
+
+export interface LeanCodeEditorProps {
   value: string
   onChange: (next: string, headOffset: number) => void
   placeholder?: string
   labelMap: ReadonlyMap<string, string>
+  /** 衝突回避済みの短縮チップラベル辞書（ADR 0134） */
+  chipLabelMap?: ReadonlyMap<string, string>
+  /** 文 ID → 形式化テキスト（ホバー・補完プレビュー用。ADR 0134） */
+  formalMap?: ReadonlyMap<string, string>
   readable: boolean
   /** 組の証明のときは前提 ID 一覧を渡す（仮定補完に使う） */
   premises?: readonly string[]
@@ -639,13 +760,23 @@ export function LeanCodeEditor(props: {
   formalPropIds?: readonly string[]
   /** 証明欄なら true（高さを少し広げ、ゴール状態を表示） */
   isProof?: boolean
+  /** コンパクト高さ（#eval や関係の意味述語入力用。ADR 0134） */
+  compact?: boolean
+  /** 一時拡大ボタン（⤢）を出すか（既定: compact でなければ true） */
+  expandable?: boolean
+  /** フォーカス時に操作ヒントバーを出すか */
+  showHint?: boolean
+  /** Lean が未同期・検証中か（鮮度インジケータ用。ADR 0134） */
+  checking?: boolean
+  /** ⌘Enter / Ctrl+Enter で実行するコールバック（#eval 欄など用） */
+  onModEnter?: (value: string) => void
   /** マウント時に自動フォーカスして置くカーソル位置（昇格時や新規追加時のフォーカス維持） */
   autoFocusOffset?: number | null
   /** Lean のチェック完了のたびに増える連番（ゴールを再取得する） */
   checkSeq?: number
   /** この欄に紐づくローカル診断（エラー・警告・情報・Try this 提案。ADR 0129） */
   diagnostics?: readonly LocalDiagnostic[]
-  /** カーソル位置のゴール・ホバー情報を問い合わせる */
+  /** カーソル位置のゴール・Term ゴール・ホバー情報を問い合わせる */
   queryInfo?: (localLine: number, localChar: number) => Promise<LeanInfoResult>
   /** マウスホバー位置の型情報を問い合わせる（ADR 0129） */
   queryHover?: (localLine: number, localChar: number) => Promise<string | null>
@@ -655,16 +786,25 @@ export function LeanCodeEditor(props: {
   queryDefinition?: (localLine: number, localChar: number) => Promise<LeanDefinitionResult | null>
   /** チップをクリック・⌘クリックして対応する文へ移動 */
   onJump?: (id: string) => void
-}) {
+}
+
+export const LeanCodeEditor = forwardRef<LeanCodeEditorHandle, LeanCodeEditorProps>(function LeanCodeEditor(props, ref) {
   const {
     value,
     onChange,
     placeholder,
     labelMap,
+    chipLabelMap,
+    formalMap,
     readable,
     premises = [],
     formalPropIds = [],
     isProof = false,
+    compact = false,
+    expandable = !compact,
+    showHint = !compact,
+    checking = false,
+    onModEnter,
     autoFocusOffset,
     checkSeq,
     diagnostics = [],
@@ -680,6 +820,10 @@ export function LeanCodeEditor(props: {
   onChangeRef.current = onChange
   const labelMapRef = useRef(labelMap)
   labelMapRef.current = labelMap
+  const chipLabelMapRef = useRef(chipLabelMap)
+  chipLabelMapRef.current = chipLabelMap
+  const formalMapRef = useRef(formalMap)
+  formalMapRef.current = formalMap
   const readableRef = useRef(readable)
   readableRef.current = readable
   const premisesRef = useRef(premises)
@@ -690,6 +834,8 @@ export function LeanCodeEditor(props: {
   isProofRef.current = isProof
   const onJumpRef = useRef(onJump)
   onJumpRef.current = onJump
+  const onModEnterRef = useRef(onModEnter)
+  onModEnterRef.current = onModEnter
   const queryInfoRef = useRef(queryInfo)
   queryInfoRef.current = queryInfo
   const queryHoverRef = useRef(queryHover)
@@ -701,11 +847,48 @@ export function LeanCodeEditor(props: {
   const placeholderComp = useRef(new Compartment())
 
   const [focused, setFocused] = useState(false)
-  const [info, setInfo] = useState<LeanInfoResult>({ goals: null, hover: null })
+  const [expanded, setExpanded] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const [info, setInfo] = useState<LeanInfoResult>({ goals: null, termGoal: null, hover: null })
+  const [pinnedInfo, setPinnedInfo] = useState<LeanInfoResult>({ goals: null, termGoal: null, hover: null })
   const [externalDef, setExternalDef] = useState<Extract<LeanDefinitionResult, { kind: 'external' }> | null>(null)
   const cursorPosRef = useRef<{ line: number; char: number }>({ line: 0, char: 0 })
   const queryTimerRef = useRef<number | undefined>(undefined)
   const reqSeqRef = useRef(0)
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      insertAtCursor(text: string) {
+        const view = viewRef.current
+        if (!view) {
+          const next = value ? `${value} ${text}` : text
+          onChangeRef.current(next, next.length)
+          return
+        }
+        const doc = view.state.doc
+        const sel = view.hasFocus ? view.state.selection.main : { from: doc.length, to: doc.length }
+        const before = sel.from > 0 ? doc.sliceString(sel.from - 1, sel.from) : ''
+        const needSpace = before && !/[\s([{,]/.test(before) && !/^\s/.test(text)
+        const insert = (needSpace ? ' ' : '') + text
+        const anchor = sel.from + insert.length
+        view.dispatch({
+          changes: { from: sel.from, to: sel.to, insert },
+          selection: { anchor },
+          scrollIntoView: true,
+        })
+        view.focus()
+      },
+      focusOffset(offset: number) {
+        const view = viewRef.current
+        if (!view) return
+        const pos = Math.max(0, Math.min(offset, view.state.doc.length))
+        view.dispatch({ selection: { anchor: pos }, scrollIntoView: true })
+        view.focus()
+      },
+    }),
+    [value],
+  )
 
   const triggerDefinition = (view: EditorView, pos: number) => {
     const q = queryDefinitionRef.current
@@ -730,7 +913,11 @@ export function LeanCodeEditor(props: {
     queryTimerRef.current = window.setTimeout(() => {
       const seq = ++reqSeqRef.current
       void q(line, char).then((res) => {
-        if (reqSeqRef.current === seq) setInfo(res)
+        if (reqSeqRef.current !== seq) return
+        setInfo(res)
+        if (res.goals !== null || res.termGoal) {
+          setPinnedInfo(res)
+        }
       })
     }, 160)
   }
@@ -752,6 +939,14 @@ export function LeanCodeEditor(props: {
           keymap.of([
             ...completionKeymap,
             ...closeBracketsKeymap,
+            {
+              key: 'Mod-Enter',
+              run: (v) => {
+                if (!onModEnterRef.current) return false
+                onModEnterRef.current(v.state.doc.toString())
+                return true
+              },
+            },
             { key: 'Mod-/', run: toggleLeanComment },
             {
               key: 'F12',
@@ -772,15 +967,37 @@ export function LeanCodeEditor(props: {
           unicodeAutoExpand,
           autocompletion({
             override: [
-              makeCompletionSource(labelMapRef, premisesRef, formalPropIdsRef, isProofRef),
+              makeCompletionSource(
+                labelMapRef,
+                chipLabelMapRef,
+                formalMapRef,
+                readableRef,
+                premisesRef,
+                formalPropIdsRef,
+                isProofRef,
+              ),
               makeLspCompletionSource(queryCompletionRef, labelMapRef),
             ],
             activateOnTyping: true,
             maxRenderedOptions: 25,
           }),
-          createChipExtension({ labelMap, readable, onJump: (id) => onJumpRef.current?.(id) }),
+          createChipExtension({
+            labelMap,
+            chipLabelMap,
+            formalMap,
+            readable,
+            onJump: (id) => onJumpRef.current?.(id),
+          }),
           ...diagExt.extensions,
-          createHoverExtension(diagExt.listField, labelMapRef, readableRef, onJumpRef, queryHoverRef),
+          createHoverExtension(
+            diagExt.listField,
+            labelMapRef,
+            chipLabelMapRef,
+            formalMapRef,
+            readableRef,
+            onJumpRef,
+            queryHoverRef,
+          ),
           EditorView.domEventHandlers({
             mousedown: (e, v) => {
               if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false
@@ -841,14 +1058,20 @@ export function LeanCodeEditor(props: {
     view.dispatch({ effects: placeholderComp.current.reconfigure(placeholder ? cmPlaceholder(placeholder) : []) })
   }, [placeholder])
 
-  // チップ設定（labelMap / readable）更新
+  // チップ設定（labelMap / chipLabelMap / formalMap / readable）更新
   useEffect(() => {
     const view = viewRef.current
     if (!view) return
     view.dispatch({
-      effects: setChipConfig.of({ labelMap, readable, onJump: (id) => onJumpRef.current?.(id) }),
+      effects: setChipConfig.of({
+        labelMap,
+        chipLabelMap,
+        formalMap,
+        readable,
+        onJump: (id) => onJumpRef.current?.(id),
+      }),
     })
-  }, [labelMap, readable])
+  }, [labelMap, chipLabelMap, formalMap, readable])
 
   // 診断波線更新（ADR 0129）
   useEffect(() => {
@@ -857,9 +1080,9 @@ export function LeanCodeEditor(props: {
     view.dispatch({ effects: setDiagnosticsEffect.of(diagnostics) })
   }, [diagnostics])
 
-  // Lean の検証が終わったらカーソル位置のゴールを再取得
+  // Lean の検証が終わったらカーソル位置のゴールを再取得（フォーカス中またはピン留め中）
   useEffect(() => {
-    if (!focused || !queryInfo) return
+    if ((!focused && !pinned) || !queryInfo) return
     scheduleInfo(cursorPosRef.current.line, cursorPosRef.current.char)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checkSeq])
@@ -878,12 +1101,35 @@ export function LeanCodeEditor(props: {
 
   const tryThisItems = diagnostics.flatMap((d) => d.suggestions.map((s) => ({ diag: d, sug: s })))
   const nonErrorDiags = diagnostics.filter((d) => d.severity === 2 || (d.severity === 3 && d.suggestions.length === 0))
-  const showGoals = isProof && focused && info.goals !== null
-  const showHover = focused && !!info.hover && (!showGoals || !info.goals?.length)
+  const activeInfo = focused ? info : pinned ? pinnedInfo : info
+  const hasTacticGoals = isProof && activeInfo.goals !== null
+  const hasTermGoal = !hasTacticGoals && !!activeInfo.termGoal
+  const showGoalsBox = (focused || pinned) && (hasTacticGoals || hasTermGoal)
+  const showHover = focused && !!info.hover && (!hasTacticGoals || !info.goals?.length) && !hasTermGoal
 
   return (
-    <div className={`lean-cm-wrap${isProof ? ' proof' : ''}`}>
-      <div className="lean-cm" ref={hostRef} />
+    <div className={`lean-cm-wrap${isProof ? ' proof' : ''}${compact ? ' compact' : ''}${expanded ? ' expanded' : ''}`}>
+      <div className="lean-cm-box">
+        <div className="lean-cm" ref={hostRef} />
+        {(checking || expandable) && (
+          <div className="lean-cm-overlay">
+            {checking && focused && <span className="lean-checking-pill">{T.leanEditor.checking}</span>}
+            {expandable && (
+              <button
+                type="button"
+                className="lean-expand-btn"
+                title={expanded ? T.leanEditor.collapse : T.leanEditor.expand}
+                aria-label={expanded ? T.leanEditor.collapse : T.leanEditor.expand}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setExpanded((v) => !v)}
+              >
+                {expanded ? '⤡' : '⤢'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {showHint && focused && <div className="lean-hint-bar">{T.leanEditor.hintBar}</div>}
       {tryThisItems.length > 0 && (
         <div className="lean-trythis-box">
           <div className="lean-infoview-head">{T.leanEditor.tryThis}</div>
@@ -897,7 +1143,14 @@ export function LeanCodeEditor(props: {
                 {T.leanEditor.applySuggestion}
               </button>
               <code className="lean-trythis-code">
-                <LeanRichText text={sug.label} labelMap={labelMap} readable={readable} onJump={onJump} />
+                <LeanRichText
+                  text={sug.label}
+                  labelMap={labelMap}
+                  chipLabelMap={chipLabelMap}
+                  formalMap={formalMap}
+                  readable={readable}
+                  onJump={onJump}
+                />
               </code>
             </div>
           ))}
@@ -907,7 +1160,14 @@ export function LeanCodeEditor(props: {
         <div key={i} className={`lean-diag-note sev-${d.severity}`}>
           <span className="lean-diag-badge">{d.severity === 2 ? T.leanEditor.warning : T.leanEditor.info}</span>
           <span className="lean-diag-msg">
-            <LeanRichText text={d.message} labelMap={labelMap} readable={readable} onJump={onJump} />
+            <LeanRichText
+              text={d.message}
+              labelMap={labelMap}
+              chipLabelMap={chipLabelMap}
+              formalMap={formalMap}
+              readable={readable}
+              onJump={onJump}
+            />
           </span>
         </div>
       ))}
@@ -923,32 +1183,86 @@ export function LeanCodeEditor(props: {
           </div>
           {externalDef.hover && (
             <pre className="lean-infoview-goal">
-              <LeanRichText text={externalDef.hover} labelMap={labelMap} readable={readable} onJump={onJump} />
+              <LeanRichText
+                text={externalDef.hover}
+                labelMap={labelMap}
+                chipLabelMap={chipLabelMap}
+                formalMap={formalMap}
+                readable={readable}
+                onJump={onJump}
+              />
             </pre>
           )}
         </div>
       )}
-      {showGoals && (
-        <div className="lean-infoview" aria-live="polite">
-          <div className="lean-infoview-head">{T.leanEditor.goals}</div>
-          {info.goals!.length === 0 ? (
-            <div className="lean-infoview-done">{T.leanEditor.noGoals}</div>
+      {showGoalsBox && (
+        <div className={`lean-infoview${pinned ? ' pinned' : ''}${checking ? ' stale' : ''}`} aria-live="polite">
+          <div className="lean-infoview-head">
+            <span>{hasTacticGoals ? T.leanEditor.goals : T.leanEditor.termGoal}</span>
+            <span className="lean-infoview-actions">
+              {checking && <span className="lean-checking-pill">{T.leanEditor.checking}</span>}
+              <button
+                type="button"
+                className={`lean-pin-btn${pinned ? ' on' : ''}`}
+                title={pinned ? T.leanEditor.unpinGoals : T.leanEditor.pinGoals}
+                aria-pressed={pinned}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setPinned((v) => {
+                    if (!v) setPinnedInfo(info)
+                    return !v
+                  })
+                }}
+              >
+                📌
+              </button>
+            </span>
+          </div>
+          {hasTacticGoals ? (
+            activeInfo.goals!.length === 0 ? (
+              <div className="lean-infoview-done">{T.leanEditor.noGoals}</div>
+            ) : (
+              activeInfo.goals!.map((g, i) => (
+                <pre key={i} className="lean-infoview-goal">
+                  <LeanRichText
+                    text={g}
+                    labelMap={labelMap}
+                    chipLabelMap={chipLabelMap}
+                    formalMap={formalMap}
+                    readable={readable}
+                    onJump={onJump}
+                  />
+                </pre>
+              ))
+            )
           ) : (
-            info.goals!.map((g, i) => (
-              <pre key={i} className="lean-infoview-goal">
-                <LeanRichText text={g} labelMap={labelMap} readable={readable} onJump={onJump} />
-              </pre>
-            ))
+            <pre className="lean-infoview-goal">
+              <LeanRichText
+                text={activeInfo.termGoal!}
+                labelMap={labelMap}
+                chipLabelMap={chipLabelMap}
+                formalMap={formalMap}
+                readable={readable}
+                onJump={onJump}
+              />
+            </pre>
           )}
         </div>
       )}
       {showHover && (
-        <div className="lean-hover-box">
+        <div className={`lean-hover-box${checking ? ' stale' : ''}`}>
           <pre className="lean-infoview-goal">
-            <LeanRichText text={info.hover!} labelMap={labelMap} readable={readable} onJump={onJump} />
+            <LeanRichText
+              text={info.hover!}
+              labelMap={labelMap}
+              chipLabelMap={chipLabelMap}
+              formalMap={formalMap}
+              readable={readable}
+              onJump={onJump}
+            />
           </pre>
         </div>
       )}
     </div>
   )
-}
+})

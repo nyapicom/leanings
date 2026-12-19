@@ -20,6 +20,124 @@ export function shortChipLabel(text: string, max = 16): string {
   return clean.length > max ? clean.slice(0, max) + '…' : clean
 }
 
+/**
+ * 同じ先頭文字列で省略形が衝突する文を自動で長めに取り、見分けられる短縮ラベル辞書を作る（ADR 0134）。
+ * 衝突がなければ従来どおり `baseMax` 文字で切る。
+ */
+export function buildChipLabelMap(
+  labelMap: ReadonlyMap<string, string>,
+  baseMax = 16,
+  hardMax = 30,
+): Map<string, string> {
+  const clean = new Map<string, string>()
+  const groups = new Map<string, string[]>()
+  for (const [id, text] of labelMap.entries()) {
+    const c = text.replace(/\s+/g, ' ').trim()
+    clean.set(id, c)
+    const s = shortChipLabel(c, baseMax)
+    const list = groups.get(s)
+    if (list) list.push(id)
+    else groups.set(s, [id])
+  }
+  const out = new Map<string, string>()
+  for (const [baseShort, ids] of groups.entries()) {
+    if (ids.length <= 1) {
+      out.set(ids[0], baseShort)
+      continue
+    }
+    const texts = ids.map((id) => clean.get(id) ?? '')
+    const distinct = new Set(texts)
+    if (distinct.size <= 1) {
+      for (const id of ids) out.set(id, baseShort)
+      continue
+    }
+    // 共通接頭辞が尽きる位置から少し余裕を持って伸ばす（最大 hardMax）
+    let diffAt = baseMax
+    const minLen = Math.min(...texts.map((t) => t.length))
+    for (let i = 0; i < minLen; i++) {
+      if (texts.some((t) => t[i] !== texts[0][i])) {
+        diffAt = i
+        break
+      }
+      diffAt = minLen
+    }
+    const targetLen = Math.min(hardMax, Math.max(baseMax, diffAt + 6))
+    for (let k = 0; k < ids.length; k++) {
+      const t = texts[k]
+      if (t.length <= targetLen) {
+        out.set(ids[k], t)
+      } else if (diffAt >= hardMax - 2) {
+        // 先頭が長すぎる場合は先頭と差異部分を `…` で繋ぐ
+        const headLen = Math.max(6, Math.floor(hardMax * 0.4))
+        const tailBudget = Math.max(6, hardMax - headLen - 1)
+        const start = Math.max(headLen, diffAt - 2)
+        const tail = t.slice(start, start + tailBudget)
+        const suffix = start + tailBudget < t.length ? '…' : ''
+        out.set(ids[k], `${t.slice(0, headLen)}…${tail}${suffix}`)
+      } else {
+        out.set(ids[k], shortChipLabel(t, targetLen))
+      }
+    }
+  }
+  return out
+}
+
+/** Outline から「文 ID → 形式化テキスト（前後空白除去・未形式化除く）」の辞書を作る */
+export function buildFormalMap(o: Outline): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const s of o.sentences) {
+    const f = s.formal?.trim()
+    if (f) out.set(s.id, f)
+  }
+  return out
+}
+
+/**
+ * チップ範囲に対して選択範囲が展開を要求するかを判定する（ADR 0134）。
+ * カーソルがチップの左右の端に触れただけでは展開せず、内部に入ったか選択範囲が重なったときだけ展開する。
+ */
+export function shouldExpandChipAtRanges(
+  seg: { from: number; to: number },
+  ranges: readonly { from: number; to: number; empty: boolean }[],
+): boolean {
+  return ranges.some((r) => (r.empty ? r.from > seg.from && r.from < seg.to : r.from < seg.to && r.to > seg.from))
+}
+
+/**
+ * 正本 `.lean` ソース内で指定した文 ID に属する行番号（0 始まり）の集合を返す（Lean ソース表示の強調・スクロール用）。
+ */
+export function findSentenceSourceLines(source: string, sentenceId: string): Set<number> {
+  const result = new Set<number>()
+  if (!source || !sentenceId) return result
+  const lines = source.split('\n')
+  const escaped = sentenceId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const headRe = new RegExp(`^sentence\\s+${escaped}(?:\\s|$)`)
+  for (let i = 0; i < lines.length; i++) {
+    if (!headRe.test(lines[i])) continue
+    result.add(i)
+    const isBlock = lines[i].includes('⦃') && !lines[i].includes('⦄')
+    let j = i + 1
+    while (j < lines.length) {
+      const l = lines[j]
+      if (isBlock) {
+        result.add(j)
+        if (l.trimEnd().endsWith('⦄')) {
+          j++
+          break
+        }
+        j++
+      } else if (/^[ \t]+\S/.test(l)) {
+        result.add(j)
+        j++
+      } else {
+        break
+      }
+    }
+    i = j - 1
+  }
+  return result
+}
+
 /** Outline から「文 ID → 表示用本文（リンク展開済み・空文除く）」の辞書を作る */
 export function buildLabelMap(o: Outline): Map<string, string> {
   const raw = new Map(o.sentences.map((s) => [s.id, s.text]))
@@ -50,16 +168,18 @@ export function resolveLeanIdent(
   token: string,
   labelMap: ReadonlyMap<string, string>,
   maxLen = 16,
+  chipLabelMap?: ReadonlyMap<string, string>,
 ): ResolvedRef | null {
+  const shortOf = (id: string, full: string) => chipLabelMap?.get(id) ?? shortChipLabel(full, maxLen)
   const direct = labelMap.get(token)
-  if (direct) return { raw: token, id: token, isHyp: false, full: direct, short: shortChipLabel(direct, maxLen) }
+  if (direct) return { raw: token, id: token, isHyp: false, full: direct, short: shortOf(token, direct) }
   if (token.startsWith('h_') && token.length > 2) {
     const rest = token.slice(2)
     const exact = labelMap.get(rest)
-    if (exact) return { raw: token, id: rest, isHyp: true, full: exact, short: shortChipLabel(exact, maxLen) }
+    if (exact) return { raw: token, id: rest, isHyp: true, full: exact, short: shortOf(rest, exact) }
     const prefixed = 's_' + rest
     const sLabel = labelMap.get(prefixed)
-    if (sLabel) return { raw: token, id: prefixed, isHyp: true, full: sLabel, short: shortChipLabel(sLabel, maxLen) }
+    if (sLabel) return { raw: token, id: prefixed, isHyp: true, full: sLabel, short: shortOf(prefixed, sLabel) }
   }
   return null
 }
@@ -77,8 +197,10 @@ export function tokenizeLeanRefs(
   text: string,
   labelMap: ReadonlyMap<string, string>,
   maxLen = 16,
+  chipLabelMap?: ReadonlyMap<string, string>,
 ): LeanSegment[] {
   if (!text || !labelMap.size) return text ? [{ kind: 'text', text, from: 0, to: text.length }] : []
+  const resolvedShort = chipLabelMap ?? buildChipLabelMap(labelMap, maxLen)
   const out: LeanSegment[] = []
   let last = 0
   let i = 0
@@ -105,7 +227,7 @@ export function tokenizeLeanRefs(
       const before = start > 0 ? text[start - 1] : ''
       if (before !== '.') {
         const raw = text.slice(start, i)
-        const ref = resolveLeanIdent(raw, labelMap, maxLen)
+        const ref = resolveLeanIdent(raw, labelMap, maxLen, resolvedShort)
         if (ref) {
           if (start > last) out.push({ kind: 'text', text: text.slice(last, start), from: last, to: start })
           out.push({ kind: 'ref', from: start, to: i, ...ref })

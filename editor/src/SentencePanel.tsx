@@ -13,16 +13,19 @@ import { highlightKey, hintHere, labelOf, pullTexts, setRelation, type Current }
 import {
   applyEmptyProofEdit,
   applyGroupProofEdit,
+  buildChipLabelMap,
+  buildFormalMap,
   buildLabelMap,
   extractHypPremises,
+  hypNameFor,
   mapFileRangeToLocal,
   parseTryThis,
   type LocalDiagnostic,
 } from './leanDisplay.ts'
-import { LeanCodeEditor, LeanRichText, type LeanInfoResult } from './LeanCodeEditor.tsx'
+import { LeanCodeEditor, LeanRichText, type LeanCodeEditorHandle, type LeanInfoResult } from './LeanCodeEditor.tsx'
 import type { EvalResult, LspCompletionItem } from './lsp.ts'
 import type { ExtraDiagWithSource, LeanDefinitionResult, LeanPosRequest } from './hooks/useWorkspace.ts'
-import { isIme, recall, remember } from './util.ts'
+import { isIme } from './util.ts'
 import { CopyButton } from './CopyButton.tsx'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -43,12 +46,19 @@ export function SentencePanel(props: {
   stale?: StaleInfo
   /** 「誤訳を直す」をこの文に実行する */
   onFixFormal?: () => void
+  /** 「Lean のエラーを直す」をこの文に実行する（ADR 0134） */
+  onFixLeanError?: () => void
   /** 「合っている」として形式化のズレ印を消す */
   onKeepFormal?: () => void
   /** 前提を追加するピッカーを開く（組番号。組の数以上なら新しい組。ADR 0116・0121） */
   onAddPremise: (conclusionId: string, group: number) => void
   /** Lean のチェック完了連番（ゴール再取得のトリガ） */
   checkSeq?: number
+  /** 未同期・Lean 検証中か（ADR 0134） */
+  checking?: boolean
+  /** チップ表示モード（App 全体で共有。ADR 0122・0134） */
+  readable: boolean
+  onToggleReadable: () => void
   /** Lean のゴール状態・ホバー情報を問い合わせる（ADR 0122） */
   queryLeanInfo?: (req: LeanPosRequest) => Promise<LeanInfoResult>
   /** マウスホバー位置の型情報を問い合わせる（ADR 0129） */
@@ -72,9 +82,13 @@ export function SentencePanel(props: {
     extraDiags,
     stale,
     onFixFormal,
+    onFixLeanError,
     onKeepFormal,
     onAddPremise,
     checkSeq,
+    checking = false,
+    readable,
+    onToggleReadable: toggleReadable,
     queryLeanInfo,
     queryLeanHover,
     queryLeanCompletion,
@@ -94,16 +108,15 @@ export function SentencePanel(props: {
   const [evalResult, setEvalResult] = useState<EvalResult | null>(null)
   /** 空の証明枠が h_ID 参照で組へ昇格した直後にフォーカスを引き継ぐ先 */
   const promotedFocusRef = useRef<{ sentenceId: string; groupIdx: number; offset: number } | null>(null)
-  /** Lean の式・証明・エラーで s_ID / h_ID を本文チップに置換するか（ADR 0122） */
-  const [readable, setReadableState] = useState(() => recall('leanReadable') !== 'raw')
-  const toggleReadable = () => {
-    setReadableState((v) => {
-      const next = !v
-      remember('leanReadable', next ? 'chips' : 'raw')
-      return next
-    })
-  }
+  /** 各 Lean エディタへの操作ハンドル（前提挿入・エラー箇所ジャンプ用。ADR 0134） */
+  const formalEditorRef = useRef<LeanCodeEditorHandle | null>(null)
+  const emptyEditorRef = useRef<LeanCodeEditorHandle | null>(null)
+  const groupEditorRefs = useRef(new Map<number, LeanCodeEditorHandle>())
+  const relEditorRefs = useRef(new Map<string, LeanCodeEditorHandle>())
+
   const labelMap = useMemo(() => buildLabelMap(o), [o])
+  const chipLabelMap = useMemo(() => buildChipLabelMap(labelMap), [labelMap])
+  const formalMap = useMemo(() => buildFormalMap(o), [o])
   const formalPropIds = useMemo(
     () =>
       o.sentences
@@ -343,43 +356,85 @@ export function SentencePanel(props: {
               </button>
             </div>
           </div>
-          <LeanCodeEditor
-            value={sel.formal ?? ''}
-            placeholder={T.panel.formalPlaceholder}
-            labelMap={labelMap}
-            readable={readable}
-            checkSeq={checkSeq}
-            diagnostics={localDiagsFor(`formal:${sel.id}`, sel.formal ?? '')}
-            {...lspPropsFor('formal')}
-            onJump={jumpTo}
-            onChange={(next) => {
-              const had = !!sel.formal?.trim()
-              const has = !!next.trim()
-              change((s) => void (s.formal = next || null), { render: had !== has })
-            }}
-          />
           {(() => {
-            const decls = (doc?.sentences.find((s) => s.id === sel.id)?.decls ?? []).filter(
-              (d) => d !== sel.id && !d.startsWith('inst'),
-            )
-            if (!decls.length) return null
+            const formalDiags = localDiagsFor(`formal:${sel.id}`, sel.formal ?? '')
+            const firstFormalErr = formalDiags.find((d) => d.severity === 1)
             return (
-              <div className="formal-decls">
-                <span className="muted">{T.panel.declsLabel}:</span>
-                {decls.map((d) => (
-                  <code key={d} className="formal-decl-chip">{d}</code>
-                ))}
-              </div>
+              <>
+                <LeanCodeEditor
+                  ref={formalEditorRef}
+                  value={sel.formal ?? ''}
+                  placeholder={T.panel.formalPlaceholder}
+                  labelMap={labelMap}
+                  chipLabelMap={chipLabelMap}
+                  formalMap={formalMap}
+                  readable={readable}
+                  checking={checking}
+                  checkSeq={checkSeq}
+                  diagnostics={formalDiags}
+                  {...lspPropsFor('formal')}
+                  onJump={jumpTo}
+                  onChange={(next) => {
+                    const had = !!sel.formal?.trim()
+                    const has = !!next.trim()
+                    change((s) => void (s.formal = next || null), { render: had !== has })
+                  }}
+                />
+                {(() => {
+                  const decls = (doc?.sentences.find((s) => s.id === sel.id)?.decls ?? []).filter(
+                    (d) => d !== sel.id && !d.startsWith('inst'),
+                  )
+                  if (!decls.length) return null
+                  return (
+                    <div className="formal-decls">
+                      <span className="muted">{T.panel.declsLabel}:</span>
+                      {decls.map((d) => (
+                        <code key={d} className="formal-decl-chip">{d}</code>
+                      ))}
+                    </div>
+                  )
+                })()}
+                {extraErrors[`formal:${sel.id}`] && (
+                  <div className={`error error-box${checking ? ' stale' : ''}`}>
+                    <div className="error-text">
+                      <LeanRichText
+                        text={extraErrors[`formal:${sel.id}`]}
+                        labelMap={labelMap}
+                        chipLabelMap={chipLabelMap}
+                        formalMap={formalMap}
+                        readable={readable}
+                        onJump={jumpTo}
+                      />
+                    </div>
+                    <div className="error-box-actions">
+                      {firstFormalErr && (
+                        <button
+                          type="button"
+                          className="copy-mini"
+                          onClick={() => formalEditorRef.current?.focusOffset(firstFormalErr.from)}
+                        >
+                          {T.panel.jumpToError}
+                        </button>
+                      )}
+                      {onFixLeanError && (
+                        <button
+                          type="button"
+                          className="copy-mini"
+                          onClick={(e) => {
+                            onFixLeanError()
+                            backToEditor(e.currentTarget)
+                          }}
+                        >
+                          {T.panel.fixWithAi}
+                        </button>
+                      )}
+                      <CopyButton text={extraErrors[`formal:${sel.id}`]} className="copy-mini" />
+                    </div>
+                  </div>
+                )}
+              </>
             )
           })()}
-          {extraErrors[`formal:${sel.id}`] && (
-            <div className="error error-box">
-              <div className="error-text">
-                <LeanRichText text={extraErrors[`formal:${sel.id}`]} labelMap={labelMap} readable={readable} onJump={jumpTo} />
-              </div>
-              <CopyButton text={extraErrors[`formal:${sel.id}`]} className="copy-mini" />
-            </div>
-          )}
           {stale && (
             <div className="stale-box">
               <div>
@@ -535,23 +590,43 @@ export function SentencePanel(props: {
                   </div>
                 )}
                 <div className="premise-pills">
-                  {g.map((f) => (
-                    <span key={f} className={`premise-pill${!formalOf(f) ? ' unformal' : ''}`} title={`${label(f)} (${f})`}>
-                      <button className="pill-label" onClick={() => jumpTo(f)}>
-                        {label(f)}
-                      </button>
-                      <button
-                        className="pill-x"
-                        title={T.editor.basisRemove}
-                        onClick={(e) => {
-                          commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
-                          backToEditor(e.currentTarget)
-                        }}
+                  {g.map((f) => {
+                    const fFormal = formalMap.get(f)
+                    const canInsert = isFormalProp && (unformal.length === 0 || !!proofText.trim()) && formalOf(f)
+                    const hName = hypNameFor(f)
+                    return (
+                      <span
+                        key={f}
+                        className={`premise-pill${!formalOf(f) ? ' unformal' : ''}`}
+                        title={T.panel.premisePillTitle(label(f), f, fFormal)}
                       >
-                        ×
-                      </button>
-                    </span>
-                  ))}
+                        <button className="pill-label" onClick={() => jumpTo(f)}>
+                          {label(f)}
+                        </button>
+                        {canInsert && (
+                          <button
+                            type="button"
+                            className="pill-insert"
+                            title={T.panel.insertHypTitle(hName, fFormal)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => groupEditorRefs.current.get(gi)?.insertAtCursor(hName)}
+                          >
+                            ↳
+                          </button>
+                        )}
+                        <button
+                          className="pill-x"
+                          title={T.editor.basisRemove}
+                          onClick={(e) => {
+                            commitRel((o) => removeRel(o, sel.id, { kind: 'premise', group: gi }, f))
+                            backToEditor(e.currentTarget)
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )
+                  })}
                   <button
                     className="premise-pill add"
                     title={T.panel.addToGroup}
@@ -607,42 +682,85 @@ export function SentencePanel(props: {
                   )
                 })()}
                 {isFormalProp && (unformal.length === 0 || proofText.trim()) ? (
-                  <>
-                    <LeanCodeEditor
-                      value={proofText}
-                      placeholder={T.panel.groupProofPlaceholder}
-                      labelMap={labelMap}
-                      readable={readable}
-                      premises={g}
-                      formalPropIds={formalPropIds}
-                      isProof
-                      autoFocusOffset={autoFocusOffset}
-                      checkSeq={checkSeq}
-                      diagnostics={localDiagsFor(`proof:${sel.id}|${key}`, proofText)}
-                      {...lspPropsFor('proof', g)}
-                      onJump={jumpTo}
-                      onChange={(next) => {
-                        let added = false
-                        pullTexts(editor)
-                        const updated = update(store.outline, sel.id, (s) => {
-                          const r = applyGroupProofEdit(s, gi, next, store.outline, store.definitions)
-                          added = r.added.length > 0
-                        })
-                        store.commit(updated, { hint: hintHere(editor), render: added })
-                      }}
-                    />
-                    {unformal.length > 0 && (
-                      <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
-                    )}
-                    {st.err && (
-                      <div className="error error-box">
-                        <div className="error-text">
-                          <LeanRichText text={st.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
-                        </div>
-                        <CopyButton text={st.err} className="copy-mini" />
-                      </div>
-                    )}
-                  </>
+                  (() => {
+                    const groupDiags = localDiagsFor(`proof:${sel.id}|${key}`, proofText)
+                    const firstErr = groupDiags.find((d) => d.severity === 1)
+                    return (
+                      <>
+                        <LeanCodeEditor
+                          ref={(h) => {
+                            if (h) groupEditorRefs.current.set(gi, h)
+                            else groupEditorRefs.current.delete(gi)
+                          }}
+                          value={proofText}
+                          placeholder={T.panel.groupProofPlaceholder}
+                          labelMap={labelMap}
+                          chipLabelMap={chipLabelMap}
+                          formalMap={formalMap}
+                          readable={readable}
+                          checking={checking}
+                          premises={g}
+                          formalPropIds={formalPropIds}
+                          isProof
+                          autoFocusOffset={autoFocusOffset}
+                          checkSeq={checkSeq}
+                          diagnostics={groupDiags}
+                          {...lspPropsFor('proof', g)}
+                          onJump={jumpTo}
+                          onChange={(next) => {
+                            let added = false
+                            pullTexts(editor)
+                            const updated = update(store.outline, sel.id, (s) => {
+                              const r = applyGroupProofEdit(s, gi, next, store.outline, store.definitions)
+                              added = r.added.length > 0
+                            })
+                            store.commit(updated, { hint: hintHere(editor), render: added })
+                          }}
+                        />
+                        {unformal.length > 0 && (
+                          <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
+                        )}
+                        {st.err && (
+                          <div className={`error error-box${checking ? ' stale' : ''}`}>
+                            <div className="error-text">
+                              <LeanRichText
+                                text={st.err}
+                                labelMap={labelMap}
+                                chipLabelMap={chipLabelMap}
+                                formalMap={formalMap}
+                                readable={readable}
+                                onJump={jumpTo}
+                              />
+                            </div>
+                            <div className="error-box-actions">
+                              {firstErr && (
+                                <button
+                                  type="button"
+                                  className="copy-mini"
+                                  onClick={() => groupEditorRefs.current.get(gi)?.focusOffset(firstErr.from)}
+                                >
+                                  {T.panel.jumpToError}
+                                </button>
+                              )}
+                              {onFixLeanError && (
+                                <button
+                                  type="button"
+                                  className="copy-mini"
+                                  onClick={(e) => {
+                                    onFixLeanError()
+                                    backToEditor(e.currentTarget)
+                                  }}
+                                >
+                                  {T.panel.fixWithAi}
+                                </button>
+                              )}
+                              <CopyButton text={st.err} className="copy-mini" />
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()
                 ) : proofText.trim() || formalOf(sel.id) ? (
                   <div className="muted">{T.panel.groupUnformal(unformal.map(label).join(T.common.sep))}</div>
                 ) : null}
@@ -678,40 +796,82 @@ export function SentencePanel(props: {
                       +
                     </button>
                   </div>
-                  <LeanCodeEditor
-                    value={sel.proof ?? ''}
-                    placeholder={T.panel.emptyProofPlaceholder}
-                    labelMap={labelMap}
-                    readable={readable}
-                    formalPropIds={formalPropIds}
-                    isProof
-                    autoFocusOffset={showEmptyFor === sel.id && !hasEmptyProof ? 0 : null}
-                    checkSeq={checkSeq}
-                    diagnostics={localDiagsFor(`proof:${sel.id}|`, sel.proof ?? '')}
-                    {...lspPropsFor('proof', [])}
-                    onJump={jumpTo}
-                    onChange={(next, head) => {
-                      let promoted: number | null = null
-                      pullTexts(editor)
-                      const updated = update(store.outline, sel.id, (s) => {
-                        const r = applyEmptyProofEdit(s, next, store.outline, store.definitions)
-                        promoted = r.groupIndex
-                      })
-                      if (promoted !== null) {
-                        promotedFocusRef.current = { sentenceId: sel.id, groupIdx: promoted, offset: head }
-                        setShowEmptyFor(null)
-                      }
-                      store.commit(updated, { hint: hintHere(editor), render: promoted !== null })
-                    }}
-                  />
-                  {emptyStatus.err && (
-                    <div className="error error-box">
-                      <div className="error-text">
-                        <LeanRichText text={emptyStatus.err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
-                      </div>
-                      <CopyButton text={emptyStatus.err} className="copy-mini" />
-                    </div>
-                  )}
+                  {(() => {
+                    const emptyDiags = localDiagsFor(`proof:${sel.id}|`, sel.proof ?? '')
+                    const firstEmptyErr = emptyDiags.find((d) => d.severity === 1)
+                    return (
+                      <>
+                        <LeanCodeEditor
+                          ref={emptyEditorRef}
+                          value={sel.proof ?? ''}
+                          placeholder={T.panel.emptyProofPlaceholder}
+                          labelMap={labelMap}
+                          chipLabelMap={chipLabelMap}
+                          formalMap={formalMap}
+                          readable={readable}
+                          checking={checking}
+                          formalPropIds={formalPropIds}
+                          isProof
+                          autoFocusOffset={showEmptyFor === sel.id && !hasEmptyProof ? 0 : null}
+                          checkSeq={checkSeq}
+                          diagnostics={emptyDiags}
+                          {...lspPropsFor('proof', [])}
+                          onJump={jumpTo}
+                          onChange={(next, head) => {
+                            let promoted: number | null = null
+                            pullTexts(editor)
+                            const updated = update(store.outline, sel.id, (s) => {
+                              const r = applyEmptyProofEdit(s, next, store.outline, store.definitions)
+                              promoted = r.groupIndex
+                            })
+                            if (promoted !== null) {
+                              promotedFocusRef.current = { sentenceId: sel.id, groupIdx: promoted, offset: head }
+                              setShowEmptyFor(null)
+                            }
+                            store.commit(updated, { hint: hintHere(editor), render: promoted !== null })
+                          }}
+                        />
+                        {emptyStatus.err && (
+                          <div className={`error error-box${checking ? ' stale' : ''}`}>
+                            <div className="error-text">
+                              <LeanRichText
+                                text={emptyStatus.err}
+                                labelMap={labelMap}
+                                chipLabelMap={chipLabelMap}
+                                formalMap={formalMap}
+                                readable={readable}
+                                onJump={jumpTo}
+                              />
+                            </div>
+                            <div className="error-box-actions">
+                              {firstEmptyErr && (
+                                <button
+                                  type="button"
+                                  className="copy-mini"
+                                  onClick={() => emptyEditorRef.current?.focusOffset(firstEmptyErr.from)}
+                                >
+                                  {T.panel.jumpToError}
+                                </button>
+                              )}
+                              {onFixLeanError && (
+                                <button
+                                  type="button"
+                                  className="copy-mini"
+                                  onClick={(e) => {
+                                    onFixLeanError()
+                                    backToEditor(e.currentTarget)
+                                  }}
+                                >
+                                  {T.panel.fixWithAi}
+                                </button>
+                              )}
+                              <CopyButton text={emptyStatus.err} className="copy-mini" />
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
                 </>
               ) : (
                 <div className="muted">{T.panel.formalizeFirst}</div>
@@ -741,6 +901,8 @@ export function SentencePanel(props: {
                 value={draft.text}
                 placeholder={T.panel.groupProofPlaceholder}
                 labelMap={labelMap}
+                chipLabelMap={chipLabelMap}
+                formalMap={formalMap}
                 readable={readable}
                 formalPropIds={formalPropIds}
                 isProof
@@ -821,42 +983,112 @@ export function SentencePanel(props: {
                     </span>
                   </div>
                   {unformal.length === 0 || proofText.trim() ? (
-                    <>
-                      <LeanCodeEditor
-                        value={proofText}
-                        placeholder={T.panel.relProofPlaceholder}
-                        labelMap={labelMap}
-                        readable={readable}
-                        formalPropIds={formalPropIds}
-                        isProof
-                        checkSeq={checkSeq}
-                        diagnostics={localDiagsFor(diagKey, proofText)}
-                        {...lspPropsFor('rel_proof', undefined, it.kind, it.id)}
-                        onJump={jumpTo}
-                        onChange={(next) => {
-                          change(
-                            (s) => {
-                              const nextMap = { ...(s.relProofs ?? {}) }
-                              if (next.trim()) nextMap[rk] = next
-                              else delete nextMap[rk]
-                              s.relProofs = Object.keys(nextMap).length ? nextMap : undefined
-                            },
-                            { render: false },
-                          )
-                        }}
-                      />
-                      {unformal.length > 0 && (
-                        <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
-                      )}
-                      {err && (
-                        <div className="error error-box">
-                          <div className="error-text">
-                            <LeanRichText text={err} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                    (() => {
+                      const relDiags = localDiagsFor(diagKey, proofText)
+                      const firstRelErr = relDiags.find((d) => d.severity === 1)
+                      const goalLabel =
+                        it.kind === '-'
+                          ? T.panel.relGoalRefute
+                          : T.panel.relGoalCustom(it.rel?.meaning?.trim() ?? '')
+                      const skeleton = it.kind === '-' ? 'by\n  intro h\n  ' : 'by\n  '
+                      return (
+                        <>
+                          <div className="rel-proof-context">
+                            <span className="muted rel-goal-hint">{goalLabel}</span>
+                            {!proofText.trim() && (
+                              <button
+                                type="button"
+                                className="lean-mode-btn"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => relEditorRefs.current.get(rk)?.insertAtCursor(skeleton)}
+                              >
+                                {T.panel.insertSkeleton}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="lean-mode-btn"
+                              title={T.panel.insertTerm(label(it.id))}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => relEditorRefs.current.get(rk)?.insertAtCursor(it.id)}
+                            >
+                              ↳ {chipLabelMap.get(it.id) ?? label(it.id)}
+                            </button>
                           </div>
-                          <CopyButton text={err} className="copy-mini" />
-                        </div>
-                      )}
-                    </>
+                          <LeanCodeEditor
+                            ref={(h) => {
+                              if (h) relEditorRefs.current.set(rk, h)
+                              else relEditorRefs.current.delete(rk)
+                            }}
+                            value={proofText}
+                            placeholder={T.panel.relProofPlaceholder}
+                            labelMap={labelMap}
+                            chipLabelMap={chipLabelMap}
+                            formalMap={formalMap}
+                            readable={readable}
+                            checking={checking}
+                            formalPropIds={formalPropIds}
+                            isProof
+                            checkSeq={checkSeq}
+                            diagnostics={relDiags}
+                            {...lspPropsFor('rel_proof', undefined, it.kind, it.id)}
+                            onJump={jumpTo}
+                            onChange={(next) => {
+                              change(
+                                (s) => {
+                                  const nextMap = { ...(s.relProofs ?? {}) }
+                                  if (next.trim()) nextMap[rk] = next
+                                  else delete nextMap[rk]
+                                  s.relProofs = Object.keys(nextMap).length ? nextMap : undefined
+                                },
+                                { render: false },
+                              )
+                            }}
+                          />
+                          {unformal.length > 0 && (
+                            <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
+                          )}
+                          {err && (
+                            <div className={`error error-box${checking ? ' stale' : ''}`}>
+                              <div className="error-text">
+                                <LeanRichText
+                                  text={err}
+                                  labelMap={labelMap}
+                                  chipLabelMap={chipLabelMap}
+                                  formalMap={formalMap}
+                                  readable={readable}
+                                  onJump={jumpTo}
+                                />
+                              </div>
+                              <div className="error-box-actions">
+                                {firstRelErr && (
+                                  <button
+                                    type="button"
+                                    className="copy-mini"
+                                    onClick={() => relEditorRefs.current.get(rk)?.focusOffset(firstRelErr.from)}
+                                  >
+                                    {T.panel.jumpToError}
+                                  </button>
+                                )}
+                                {onFixLeanError && (
+                                  <button
+                                    type="button"
+                                    className="copy-mini"
+                                    onClick={(e) => {
+                                      onFixLeanError()
+                                      backToEditor(e.currentTarget)
+                                    }}
+                                  >
+                                    {T.panel.fixWithAi}
+                                  </button>
+                                )}
+                                <CopyButton text={err} className="copy-mini" />
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      )
+                    })()
                   ) : (
                     <div className="muted">{T.panel.relProofUnformal(unformal.map(label).join(T.common.sep))}</div>
                   )}
@@ -906,18 +1138,19 @@ export function SentencePanel(props: {
                 {T.panel.evalEvalBtn}
               </button>
             </div>
-            <textarea
-              className="eval-input"
-              rows={3}
-              placeholder={T.panel.evalPlaceholder}
+            <LeanCodeEditor
               value={evalCode}
-              onChange={(e) => setEvalCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (!isIme(e) && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault()
-                  void executeEval(evalCode)
-                }
-              }}
+              placeholder={T.panel.evalPlaceholder}
+              labelMap={labelMap}
+              chipLabelMap={chipLabelMap}
+              formalMap={formalMap}
+              readable={readable}
+              compact
+              expandable={false}
+              showHint={false}
+              onJump={jumpTo}
+              onChange={(next) => setEvalCode(next)}
+              onModEnter={(code) => void executeEval(code)}
             />
             <div className="eval-actions">
               <button
@@ -935,7 +1168,14 @@ export function SentencePanel(props: {
                 ) : (
                   evalResult.messages.map((m, i) => (
                     <div key={i} className={`eval-msg eval-${m.severity}`}>
-                      <LeanRichText text={m.text} labelMap={labelMap} readable={readable} onJump={jumpTo} />
+                      <LeanRichText
+                        text={m.text}
+                        labelMap={labelMap}
+                        chipLabelMap={chipLabelMap}
+                        formalMap={formalMap}
+                        readable={readable}
+                        onJump={jumpTo}
+                      />
                     </div>
                   ))
                 )}
