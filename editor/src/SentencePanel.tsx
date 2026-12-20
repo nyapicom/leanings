@@ -1,4 +1,4 @@
-// 右の欄の「選択中の文」：主張、形式化、親との関係、出てくる場所、前提の組と証明（前提なしを含む）、乗っているもの、土台にしているもの。
+// 右の欄の「選択中の文」：Lean 関連（形式化、前提の組と証明、関係の証明、Lean で試す）をメインに置き、依存（乗っているもの・土台）と構造（親との関係・同値・出てくる場所）は下の折りたたみサブ領域にまとめる（ADR 0135）。
 import { useMemo, useRef, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
@@ -106,6 +106,9 @@ export function SentencePanel(props: {
   const [evalCode, setEvalCode] = useState('')
   const [evalBusy, setEvalBusy] = useState(false)
   const [evalResult, setEvalResult] = useState<EvalResult | null>(null)
+  /** サブ領域の開閉（Lean 関連をメインにし、その他は既定で畳む。文を移動しても状態を保つ。ADR 0135） */
+  const [depsOpen, setDepsOpen] = useState(false)
+  const [structureOpen, setStructureOpen] = useState(false)
   /** 空の証明枠が h_ID 参照で組へ昇格した直後にフォーカスを引き継ぐ先 */
   const promotedFocusRef = useRef<{ sentenceId: string; groupIdx: number; offset: number } | null>(null)
   /** 各 Lean エディタへの操作ハンドル（前提挿入・エラー箇所ジャンプ用。ADR 0134） */
@@ -469,80 +472,6 @@ export function SentencePanel(props: {
               </div>
             </div>
           )}
-        </div>
-      </div>
-      <div className="panel-group">
-        {cur.parent && relValue && (
-          <div className="froms">
-            <div className="sub" title={T.panel.parentTitle(label(cur.parent))}>{T.panel.relation}</div>
-            <select
-              value={relValue}
-              onChange={(e) => {
-                setRel(e.target.value as 'premise' | ItemKind)
-                backToEditor(e.target)
-              }}
-            >
-              {/* ⌥1〜⌥7 と同じ順：その他、組み込みの関係、順序、宣言した関係（ADR 0099・0109） */}
-              <option value="•">{relLabels['•']}</option>
-              {(Object.keys(relLabels) as ('premise' | ItemKind)[]).filter((k) => k !== '•').map((k) => (
-                <option key={k} value={k}>
-                  {relLabels[k as keyof typeof relLabels]}
-                </option>
-              ))}
-              {allRelations(o).filter((r) => r.name === 'order').map((r) => (
-                <option key={r.name} value={relationKind(r.name)}>
-                  {`${r.symbol} ${r.label}`}
-                </option>
-              ))}
-              {allRelations(o).filter((r) => r.name !== 'order').map((r) => (
-                <option key={r.name} value={relationKind(r.name)}>
-                  {`${r.symbol} ${r.label}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {equiv.length > 0 && (
-          <div className="froms">
-            <div className="sub" title={T.panel.equivTitle}>
-              {T.panel.equiv}
-            </div>
-            {equiv.map((x) => (
-              <button
-                key={x}
-                className="from place"
-                onClick={() => {
-                  store.jump({ id: x, offset: 0 })
-                  editor.commands.focus()
-                }}
-              >
-                {label(x)}
-              </button>
-            ))}
-            {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
-              <div className="proved">
-                {T.panel.equivProved(established.has(sel.id))}
-              </div>
-            ) : (
-              <div className="muted">{T.panel.equivWritten}</div>
-            )}
-          </div>
-        )}
-        <div className="froms">
-          <div className="sub">{T.panel.places}</div>
-          {places.length === 0 && <div className="muted">{T.panel.root}</div>}
-          {places.map((pl, i) => (
-            <button
-              key={i}
-              className="from place"
-              onClick={() => {
-                store.jump({ id: sel.id, parent: pl.parent, offset: 0 })
-                editor.commands.focus()
-              }}
-            >
-              {T.panel.placeOf(label(pl.parent), pl.sym)}
-            </button>
-          ))}
         </div>
       </div>
       <div className="panel-group">
@@ -1184,9 +1113,120 @@ export function SentencePanel(props: {
           </details>
         </div>
       )}
-      <div className="panel-group">
-        <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
-        <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
+      <div className="panel-secondary">
+        <div className={`panel-sub-section${depsOpen ? ' open' : ''}`}>
+          <button
+            type="button"
+            className="panel-sub-toggle"
+            aria-expanded={depsOpen}
+            onClick={() => setDepsOpen((v) => !v)}
+          >
+            <span className="panel-sub-label">
+              <span className="panel-sub-caret" aria-hidden>{depsOpen ? '▾' : '▸'}</span>
+              {T.panel.subDependencies}
+            </span>
+          </button>
+          {depsOpen && (
+            <div className="panel-sub-body">
+              <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
+              <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
+            </div>
+          )}
+        </div>
+        <div className={`panel-sub-section${structureOpen ? ' open' : ''}`}>
+          <button
+            type="button"
+            className="panel-sub-toggle"
+            aria-expanded={structureOpen}
+            onClick={() => setStructureOpen((v) => !v)}
+          >
+            <span className="panel-sub-label">
+              <span className="panel-sub-caret" aria-hidden>{structureOpen ? '▾' : '▸'}</span>
+              {T.panel.subStructure}
+            </span>
+            {(equiv.length > 0 || places.length > 1) && (
+              <span className="panel-sub-meta">
+                {[equiv.length > 0 ? '⇔' : '', places.length > 1 ? T.panel.placesCount(places.length) : ''].filter(Boolean).join(' · ')}
+              </span>
+            )}
+          </button>
+          {structureOpen && (
+            <div className="panel-sub-body">
+              {cur.parent && relValue && (
+                <div className="froms">
+                  <div className="sub" title={T.panel.parentTitle(label(cur.parent))}>{T.panel.relation}</div>
+                  <select
+                    value={relValue}
+                    onChange={(e) => {
+                      setRel(e.target.value as 'premise' | ItemKind)
+                      backToEditor(e.target)
+                    }}
+                  >
+                    {/* ⌥1〜⌥7 と同じ順：その他、組み込みの関係、順序、宣言した関係（ADR 0099・0109） */}
+                    <option value="•">{relLabels['•']}</option>
+                    {(Object.keys(relLabels) as ('premise' | ItemKind)[]).filter((k) => k !== '•').map((k) => (
+                      <option key={k} value={k}>
+                        {relLabels[k as keyof typeof relLabels]}
+                      </option>
+                    ))}
+                    {allRelations(o).filter((r) => r.name === 'order').map((r) => (
+                      <option key={r.name} value={relationKind(r.name)}>
+                        {`${r.symbol} ${r.label}`}
+                      </option>
+                    ))}
+                    {allRelations(o).filter((r) => r.name !== 'order').map((r) => (
+                      <option key={r.name} value={relationKind(r.name)}>
+                        {`${r.symbol} ${r.label}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {equiv.length > 0 && (
+                <div className="froms">
+                  <div className="sub" title={T.panel.equivTitle}>
+                    {T.panel.equiv}
+                  </div>
+                  {equiv.map((x) => (
+                    <button
+                      key={x}
+                      className="from place"
+                      onClick={() => {
+                        store.jump({ id: x, offset: 0 })
+                        editor.commands.focus()
+                      }}
+                    >
+                      {label(x)}
+                    </button>
+                  ))}
+                  {provedEquiv(store.layout.equiv, new Set(doc ? provedGroups(doc) : [])).has(sel.id) ? (
+                    <div className="proved">
+                      {T.panel.equivProved(established.has(sel.id))}
+                    </div>
+                  ) : (
+                    <div className="muted">{T.panel.equivWritten}</div>
+                  )}
+                </div>
+              )}
+              <div className="froms">
+                <div className="sub">{T.panel.places}</div>
+                {places.length === 0 && <div className="muted">{T.panel.root}</div>}
+                {places.map((pl, i) => (
+                  <button
+                    key={i}
+                    className="from place"
+                    onClick={() => {
+                      store.jump({ id: sel.id, parent: pl.parent, offset: 0 })
+                      editor.commands.focus()
+                    }}
+                  >
+                    {T.panel.placeOf(label(pl.parent), pl.sym)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </>
   )

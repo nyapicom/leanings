@@ -468,6 +468,9 @@ export const en: typeof ja = {
     insertSkeleton: 'Insert starter',
     panelResizerLabel: 'Resize side panel (double-click to reset)',
     sourceScrollToSel: 'Jump to selected',
+    subDependencies: 'Foundation & dependents',
+    subStructure: 'Relation & places',
+    placesCount: (n: number) => `${n} places`,
   },
   result: {
     placesHelp: 'Candidate destinations (best first). Use ↑↓ and press Enter or “Move here” to move the sentence under it (⌘Z undoes)',

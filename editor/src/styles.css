@@ -908,6 +908,79 @@ aside .badge {
 }
 aside .panel-group { display: flex; flex-direction: column; gap: 14px; margin-top: 18px; }
 aside .panel-group > .formal, aside .panel-group > .froms { margin-top: 0; }
+/* 右パネルのサブ領域（Lean 関連をメインに置き、依存・関係・場所は下に控えめに畳む。ADR 0135） */
+aside .panel-secondary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+aside .panel-sub-section {
+  display: flex;
+  flex-direction: column;
+}
+aside .panel-sub-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: calc(100% + 12px);
+  margin: 0 -6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--ease), background var(--ease);
+}
+aside .panel-sub-toggle:hover {
+  color: var(--fg-secondary);
+  background: var(--surface-hover);
+}
+aside .panel-sub-section.open > .panel-sub-toggle {
+  color: var(--fg-secondary);
+}
+aside .panel-sub-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+aside .panel-sub-caret {
+  display: inline-block;
+  width: 10px;
+  font-size: 10px;
+  text-align: center;
+  opacity: 0.8;
+}
+aside .panel-sub-meta {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--muted);
+  background: var(--surface-hover);
+  padding: 0 6px;
+  border-radius: 999px;
+  line-height: 1.55;
+}
+aside .panel-sub-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px 0 8px 10px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+aside .panel-sub-body > .froms {
+  margin-top: 0;
+}
 aside .proved { color: var(--proof); font-weight: 500; }
 aside .error { color: var(--error); font-size: 12px; white-space: pre-wrap; }
 aside .sub { font-size: 12px; font-weight: 600; color: var(--fg-secondary); margin-bottom: 2px; }

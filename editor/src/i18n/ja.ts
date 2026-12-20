@@ -466,6 +466,9 @@ export const ja = {
     insertSkeleton: '雛形を挿入',
     panelResizerLabel: '右パネルの幅を変える（ダブルクリックで既定に戻す）',
     sourceScrollToSel: '選択中の文へ',
+    subDependencies: '乗っているもの・土台',
+    subStructure: '関係・出てくる場所',
+    placesCount: (n: number) => `${n}か所`,
   },
   result: {
     placesHelp: '移す先の候補（上ほど良い）。↑↓ で選び、Enter か「ここへ移す」でその文の子に移す（⌘Z で戻せる）',
