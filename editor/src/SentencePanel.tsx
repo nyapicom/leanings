@@ -307,7 +307,7 @@ export function SentencePanel(props: {
           />
           {T.panel.claim} <kbd>⌘Enter</kbd>
         </label>
-        <span className="panel-id" title="ID">{sel.id}</span>
+        <span className="panel-id" title={T.panel.sentenceIdTitle}>{sel.id}</span>
       </div>
       {established.has(sel.id) && <div className="proved badge">{T.panel.theorem}</div>}
       {isRefuted && <div className="refuted badge">{T.panel.refutedBadge}</div>}
