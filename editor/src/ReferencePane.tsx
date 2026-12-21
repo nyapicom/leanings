@@ -17,6 +17,7 @@ import { get } from './ops.ts'
 import { provedGroups } from './leanResult.ts'
 import { foldedLabel, labelOf } from './editor/view.ts'
 import { inkOffset } from './editor/marks.ts'
+import { hideUrlPreview, openExternalUrl, scheduleHideUrlPreview, showUrlPreview, urlHost } from './urls.ts'
 import type { RefPaneState } from './splitPane.ts'
 
 export interface ReferencePaneProps {
@@ -88,7 +89,12 @@ export function ReferencePane({
           key={i}
           className="lean-link"
           data-link={p.target}
-          title={T.split.zoomLink}
+          title={get(outline, p.target)?.url ? undefined : T.split.zoomLink}
+          onMouseEnter={(e) => {
+            const target = get(outline, p.target)
+            if (target?.url) showUrlPreview(e.currentTarget, target.url, e.currentTarget.textContent ?? '')
+          }}
+          onMouseLeave={() => scheduleHideUrlPreview()}
           onClick={(e) => {
             e.stopPropagation()
             if (get(outline, p.target)) onZoom(p.target)
@@ -142,6 +148,22 @@ export function ReferencePane({
         <p className="ref-row">
           <span className="ref-row-text">{renderText(s)}</span>
           {isTypical(s) && <span className="row-badge typical">{T.editor.typical}</span>}
+          {s.url && (
+            <span
+              className="row-badge url-badge"
+              onMouseEnter={(e) => showUrlPreview(e.currentTarget, s.url!, label(s.id))}
+              onMouseLeave={() => scheduleHideUrlPreview()}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return
+                e.preventDefault()
+                e.stopPropagation()
+                hideUrlPreview()
+                openExternalUrl(s.url!)
+              }}
+            >
+              {`${urlHost(s.url)} ↗`}
+            </span>
+          )}
           {(collapsedRepeat || occ.opened) && (
             <span
               className={`fold-mark${occ.opened ? ' opened' : ''}`}

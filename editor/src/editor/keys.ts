@@ -3,8 +3,9 @@ import { Extension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import { Slice, type Node as PMNode } from '@tiptap/pm/model'
-import { update } from '../ops.ts'
+import { get, update } from '../ops.ts'
 import { store } from '../store.ts'
+import { fetchUrlMeta, getCachedUrlMeta, parseSingleUrl, scheduleHideUrlPreview, showUrlPreview } from '../urls.ts'
 import { isIme } from '../util.ts'
 import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
 import { crossing, selectedTops } from './selection.ts'
@@ -211,6 +212,56 @@ export const SentenceKeys = Extension.create({
               view.dispatch(view.state.tr.insertText(text.replace(/\s*\n\s*/g, ' ')))
               return true
             }
+            // 空の行（または段落全選択）に単一の URL を貼ったら、URL を文に結びつけてリンク先のタイトルを既定の本文にする（ADR 0137）
+            const singleUrl = !crossing(view.state) ? parseSingleUrl(text) : null
+            if (singleUrl) {
+              const c = currentOcc(editor)
+              const para = c?.node.firstChild
+              const sel = view.state.selection
+              const paraEmpty = para ? para.content.size === 0 : false
+              const paraAllSelected =
+                !!para &&
+                !sel.empty &&
+                sel.$from.parent === para &&
+                sel.$to.parent === para &&
+                sel.$from.parentOffset === 0 &&
+                sel.$to.parentOffset === para.content.size
+              if (c?.id && (paraEmpty || paraAllSelected)) {
+                pullTexts(editor)
+                const cur = get(store.outline, c.id)
+                if (cur && (!cur.url || paraAllSelected)) {
+                  const cachedTitle = getCachedUrlMeta(singleUrl)?.title || null
+                  const placeholder = cachedTitle ?? singleUrl
+                  const sentenceId = c.id
+                  store.commit(
+                    update(store.outline, sentenceId, (s) => {
+                      s.url = singleUrl
+                      s.text = placeholder
+                    }),
+                    { hint: { key: c.key, id: sentenceId, parent: c.parent, end: true } },
+                  )
+                  if (!cachedTitle) {
+                    void fetchUrlMeta(singleUrl, true).then((meta) => {
+                      const fetched = meta?.title?.trim()
+                      if (!fetched || fetched === placeholder) return
+                      afterComposing(editor, () => {
+                        pullTexts(editor)
+                        const latest = get(store.outline, sentenceId)
+                        // 貼った後に書き手が編集・取り消ししていなければ取得タイトルで差し替える
+                        if (!latest || latest.url !== singleUrl || latest.text !== placeholder) return
+                        store.commit(
+                          update(store.outline, sentenceId, (s) => {
+                            s.text = fetched
+                          }),
+                          { hint: hintHere(editor) },
+                        )
+                      })
+                    })
+                  }
+                  return true
+                }
+              }
+            }
             // 文の中から写した文字（項目ごと写した形で届く）は、中身（文字とリンク）だけを入れる。
             // そのまま貼ると、空の行では項目ごと置き換わり、構造の変更として止められていた
             const blocks: PMNode[] = []
@@ -250,6 +301,19 @@ export const SentenceKeys = Extension.create({
               const e = event as KeyboardEvent
               if (e.key !== 'ArrowDown') goalX = null
               if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') plainPasteUntil = Date.now() + 400
+              return false
+            },
+            // 文中の [[…]] リンク先が外部 URL 付きの文ならホバーで概要を出す（ADR 0137）
+            mouseover: (_view, event) => {
+              const el = (event.target as HTMLElement | null)?.closest?.('.lean-link') as HTMLElement | null
+              if (!el?.dataset.link) return false
+              const target = get(store.outline, el.dataset.link)
+              if (target?.url) showUrlPreview(el, target.url, el.textContent ?? '')
+              return false
+            },
+            mouseout: (_view, event) => {
+              const el = (event.target as HTMLElement | null)?.closest?.('.lean-link') as HTMLElement | null
+              if (el?.dataset.link) scheduleHideUrlPreview()
               return false
             },
             // 行頭の点（関係の記号）を押すと、その文にズームする（ADR 0039）

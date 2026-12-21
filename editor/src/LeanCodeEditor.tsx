@@ -768,8 +768,10 @@ export interface LeanCodeEditorProps {
   showHint?: boolean
   /** Lean が未同期・検証中か（鮮度インジケータ用。ADR 0134） */
   checking?: boolean
-  /** ⌘Enter / Ctrl+Enter で実行するコールバック（#eval 欄など用） */
+  /** ⌘Enter / Ctrl+Enter で確定するコールバック（設定の入力欄など用） */
   onModEnter?: (value: string) => void
+  /** ⌘R / Ctrl+R で実行するコールバック（#eval 欄用） */
+  onModR?: (value: string) => void
   /** マウント時に自動フォーカスして置くカーソル位置（昇格時や新規追加時のフォーカス維持） */
   autoFocusOffset?: number | null
   /** Lean のチェック完了のたびに増える連番（ゴールを再取得する） */
@@ -805,6 +807,7 @@ export const LeanCodeEditor = forwardRef<LeanCodeEditorHandle, LeanCodeEditorPro
     showHint = !compact,
     checking = false,
     onModEnter,
+    onModR,
     autoFocusOffset,
     checkSeq,
     diagnostics = [],
@@ -836,6 +839,8 @@ export const LeanCodeEditor = forwardRef<LeanCodeEditorHandle, LeanCodeEditorPro
   onJumpRef.current = onJump
   const onModEnterRef = useRef(onModEnter)
   onModEnterRef.current = onModEnter
+  const onModRRef = useRef(onModR)
+  onModRRef.current = onModR
   const queryInfoRef = useRef(queryInfo)
   queryInfoRef.current = queryInfo
   const queryHoverRef = useRef(queryHover)
@@ -944,6 +949,14 @@ export const LeanCodeEditor = forwardRef<LeanCodeEditorHandle, LeanCodeEditorPro
               run: (v) => {
                 if (!onModEnterRef.current) return false
                 onModEnterRef.current(v.state.doc.toString())
+                return true
+              },
+            },
+            {
+              key: 'Mod-r',
+              run: (v) => {
+                if (!onModRRef.current) return false
+                onModRRef.current(v.state.doc.toString())
                 return true
               },
             },

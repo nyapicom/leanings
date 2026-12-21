@@ -15,6 +15,7 @@ import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
 import type { PaletteItem } from '../Palette.tsx'
 import { definitionsOf, errorsOf, extraDiagnosticsOf, provedGroups, refsOf, usedOf, type ExtraDiagEntry } from '../leanResult.ts'
 import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
+import { cloneFoldState, emptyFoldState, foldStorageKey, parseFoldState, sameFoldState, serializeFoldState, type FoldState } from '../foldState.ts'
 import { canAutoReloadExternal, classifyExternalChanges } from '../externalSync.ts'
 import { baseName, dirName, joinPath, recall, remember, samePath } from '../util.ts'
 import { setPickWorkspace } from '../rank.ts'
@@ -128,6 +129,9 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const baselinesRef = useRef<FormalBaselines>({})
   const staleRef = useRef<StaleMap>({})
   const [staleMap, setStaleMap] = useState<StaleMap>({})
+  /** 折りたたみ状態の永続化（ADR 0136）。読み込み完了済みの通常ワークスペースだけを保存対象にする */
+  const loadedWorkspaceRef = useRef('')
+  const lastFoldRef = useRef<FoldState>(emptyFoldState())
 
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
@@ -381,6 +385,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     lastOutlineRef.current = store.outline
     const unsub = store.subscribe(() => {
       onTick()
+      const foldDir = loadedWorkspaceRef.current
+      if (foldDir) {
+        const nextFold = store.rootFoldState()
+        if (!sameFoldState(lastFoldRef.current, nextFold)) {
+          lastFoldRef.current = cloneFoldState(nextFold)
+          remember(foldStorageKey(foldDir), serializeFoldState(nextFold))
+        }
+      }
       if (store.outline === lastOutlineRef.current) return
       lastOutlineRef.current = store.outline
       clearTimeout(staleTimer.current)
@@ -417,6 +429,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       setBackup(mode)
       workspaceRef.current = dir
       setWorkspace(dir)
+      loadedWorkspaceRef.current = ''
+      lastFoldRef.current = emptyFoldState()
       isGuideRef.current = guide
       setIsGuide(guide)
       // ガイド表示は前回開いたワークスペースの記録を上書きしない
@@ -467,7 +481,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         lakeRoot.current = (await invoke<string | null>('doc_root', { path: list[0] ?? `${dir}/Main.lean` })) ?? dir
         if (!list.length) {
           const first: string = await invoke('new_doc_path', { dir })
-          store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} })
+          const savedFold = guide ? emptyFoldState() : parseFoldState(recall(foldStorageKey(dir)))
+          store.load({ header: '', sentences: [], rawAfter: {}, files: [{ path: first, header: 'import Leanings' }], home: {} }, new Map(), new Set(), savedFold)
+          if (!guide) {
+            const applied = cloneFoldState(store.rootFoldState())
+            loadedWorkspaceRef.current = dir
+            lastFoldRef.current = applied
+            if (!sameFoldState(savedFold, applied)) remember(foldStorageKey(dir), serializeFoldState(applied))
+          }
           cleanOutlineRef.current = store.outline
           baselinesRef.current = guide ? {} : parseBaselines(recall(`staleFormal:${dir}`))
           refreshStale(store.outline, dir)
@@ -491,7 +512,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         })
         if (workspaceRef.current !== dir) return
         const merged = mergeDocs(loaded.map((l) => l.doc))
-        store.load(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged))
+        const savedFold = guide ? emptyFoldState() : parseFoldState(recall(foldStorageKey(dir)))
+        store.load(outlineFromFiles(loaded), refsOf(merged), definitionsOf(merged), savedFold)
+        if (!guide) {
+          const applied = cloneFoldState(store.rootFoldState())
+          loadedWorkspaceRef.current = dir
+          lastFoldRef.current = applied
+          if (!sameFoldState(savedFold, applied)) remember(foldStorageKey(dir), serializeFoldState(applied))
+        }
         cleanOutlineRef.current = store.outline
         baselinesRef.current = guide ? {} : parseBaselines(recall(`staleFormal:${dir}`))
         refreshStale(store.outline, dir)

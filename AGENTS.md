@@ -14,7 +14,7 @@ A writing language and editor bridging natural language and formal language (Lea
 - Reference unit is the sentence; every sentence has an auto-assigned ID. No "note" unit (a title is just a sentence with children).
 - Body is a sequence of text and links (`[[…]]`). Links, citations, and inter-sentence relations use IDs (cycles allowed); claim references use Lean definitions (acyclic).
 - Unformalized sentences use `Stmt "…"`. Shared names use `sentence s_x ∷ Type` (ADR 0081); `structure`/`inductive`/`class`/`instance`/`abbrev` etc. use declaration blocks `sentence s_x ⦃ … ⦄` (ADR 0130). Proposition identity is determined solely by text and link targets. Formalization unit is a sentence with holes (nouns are also predicates). Sentence identity is by ID.
-- Sentences, relations, formalizations, and proofs are stored as `sentence` command records (ADR 0061). Relations can carry laws (`acyclic`, etc.) and Lean semantic predicates; counterexamples `-` and semantic relations are provable per pair (ADR 0131). Folding belongs to the display layer.
+- Sentences, relations, formalizations, and proofs are stored as `sentence` command records (ADR 0061). Sentences may carry an optional external URL (`↗ "…"`; ADR 0137). Relations can carry laws (`acyclic`, etc.) and Lean semantic predicates; counterexamples `-` and semantic relations are provable per pair (ADR 0131). Folding belongs to the display layer.
 - "Without exception" is Lean `→`. "Typically" excludes the exception predicate `abnormal% s x` (`例外 s x`) from conditions (ADR 0076).
 
 ## Editor Essentials

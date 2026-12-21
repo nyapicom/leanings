@@ -36,13 +36,32 @@ const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
  */
 export function rowsForExport(roots: PMNode[]): { text: string; html: string } {
   const lines: string[] = []
+  const labelWithUrl = (r: PMNode) => {
+    const label = rowLabel(r)
+    const url = typeof r.attrs.url === 'string' && r.attrs.url ? r.attrs.url : null
+    return { label, url }
+  }
   const walk = (r: PMNode, depth: number) => {
-    lines.push('\t'.repeat(depth) + '- ' + rowLabel(r))
+    const { label, url } = labelWithUrl(r)
+    const md = url ? `[${label || url}](${url})` : label
+    lines.push('\t'.repeat(depth) + '- ' + md)
     childRows(r).forEach((c) => walk(c, depth + 1))
   }
   roots.forEach((r) => walk(r, 0))
   const ul = (rs: PMNode[]): string =>
-    rs.length ? '<ul>' + rs.map((r) => `<li>${escapeHtml(rowLabel(r))}${ul(childRows(r))}</li>`).join('') + '</ul>' : ''
+    rs.length
+      ? '<ul>' +
+        rs
+          .map((r) => {
+            const { label, url } = labelWithUrl(r)
+            const body = url
+              ? `<a href="${escapeHtml(url)}">${escapeHtml(label || url)}</a>`
+              : escapeHtml(label)
+            return `<li>${body}${ul(childRows(r))}</li>`
+          })
+          .join('') +
+        '</ul>'
+      : ''
   return { text: lines.join('\n'), html: ul(roots) }
 }
 
@@ -124,7 +143,7 @@ export function pasteClip(editor: Editor): boolean {
   if (!ids.length) return true
   const s = get(o, c.id)!
   const replace =
-    s.text === '' && !s.froms.length && !s.items.length && (store.layout.occurrences.get(c.id)?.length ?? 0) <= 1
+    s.text === '' && !s.url && !s.froms.length && !s.items.length && (store.layout.occurrences.get(c.id)?.length ?? 0) <= 1
   let anchor = c.id
   for (const id of ids) {
     o = addRel(o, c.parent, c.rel, id, { id: anchor, after: true })

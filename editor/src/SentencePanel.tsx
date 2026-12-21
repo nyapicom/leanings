@@ -1,5 +1,5 @@
 // 右の欄の「選択中の文」：Lean 関連（形式化、前提の組と証明、関係の証明、Lean で試す）をメインに置き、依存（乗っているもの・土台）と構造（親との関係・同値・出てくる場所）は下の折りたたみサブ領域にまとめる（ADR 0135）。
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
 import { allRelations, displayText, emptySentence, establishedOf, exceptionRefs, isRelationKind, isTypical, newId, normalityOf, proofKey, relationKind, relationOf, relProofKey, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
@@ -26,6 +26,7 @@ import { LeanCodeEditor, LeanRichText, type LeanCodeEditorHandle, type LeanInfoR
 import type { EvalResult, LspCompletionItem } from './lsp.ts'
 import type { ExtraDiagWithSource, LeanDefinitionResult, LeanPosRequest } from './hooks/useWorkspace.ts'
 import { isIme } from './util.ts'
+import { fetchUrlMeta, openExternalUrl, parseSingleUrl } from './urls.ts'
 import { CopyButton } from './CopyButton.tsx'
 
 /** 親との関係の選び方（ADR 0006〜0010） */
@@ -109,6 +110,18 @@ export function SentencePanel(props: {
   /** サブ領域の開閉（Lean 関連をメインにし、その他は既定で畳む。文を移動しても状態を保つ。ADR 0135） */
   const [depsOpen, setDepsOpen] = useState(false)
   const [structureOpen, setStructureOpen] = useState(false)
+  /** 外部 URL の編集欄（ADR 0137） */
+  const [urlEditing, setUrlEditing] = useState(false)
+  const [urlDraft, setUrlDraft] = useState(sel.url ?? '')
+  const [urlError, setUrlError] = useState<string | null>(null)
+  const [urlFetching, setUrlFetching] = useState(false)
+  const urlInputRef = useRef<HTMLInputElement | null>(null)
+  useEffect(() => {
+    setUrlDraft(sel.url ?? '')
+    setUrlEditing(false)
+    setUrlError(null)
+    setUrlFetching(false)
+  }, [sel.id, sel.url])
   /** 空の証明枠が h_ID 参照で組へ昇格した直後にフォーカスを引き継ぐ先 */
   const promotedFocusRef = useRef<{ sentenceId: string; groupIdx: number; offset: number } | null>(null)
   /** 各 Lean エディタへの操作ハンドル（前提挿入・エラー箇所ジャンプ用。ADR 0134） */
@@ -261,7 +274,7 @@ export function SentencePanel(props: {
   }, [doc, sel.id, relProofsOfSel])
 
   const executeEval = async (code: string) => {
-    if (!runLeanEval || !code.trim()) return
+    if (!runLeanEval || evalBusy || !code.trim()) return
     setEvalBusy(true)
     try {
       const res = await runLeanEval(sel.id, code)
@@ -290,6 +303,71 @@ export function SentencePanel(props: {
     setNormalPrompt(null)
   }
 
+  /** 外部 URL を確定する（空なら外す。新規 URL で本文が空ならタイトルも自動取得する。ADR 0137） */
+  const commitUrl = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      setUrlError(null)
+      setUrlEditing(false)
+      if (sel.url) change((s) => void delete s.url)
+      return
+    }
+    const valid = parseSingleUrl(trimmed)
+    if (!valid) {
+      setUrlError(T.panel.urlInvalid)
+      return
+    }
+    setUrlError(null)
+    setUrlEditing(false)
+    if (valid === sel.url) return
+    const hadEmptyText = !sel.text.trim()
+    const targetId = sel.id
+    change((s) => {
+      s.url = valid
+      if (!s.text.trim()) s.text = valid
+    })
+    if (hadEmptyText) {
+      setUrlFetching(true)
+      void fetchUrlMeta(valid, true).then((meta) => {
+        setUrlFetching(false)
+        const fetched = meta?.title?.trim()
+        if (!fetched || fetched === valid) return
+        const latest = get(store.outline, targetId)
+        if (!latest || latest.url !== valid || latest.text !== valid) return
+        store.commit(
+          update(store.outline, targetId, (s) => {
+            s.text = fetched
+          }),
+          { hint: hintHere(editor) },
+        )
+      })
+    }
+  }
+
+  /** リンク先からタイトルを再取得して本文へ入れる */
+  const refetchUrlTitle = async () => {
+    const valid = parseSingleUrl(sel.url ?? '')
+    if (!valid || urlFetching) return
+    const targetId = sel.id
+    setUrlFetching(true)
+    try {
+      const meta = await fetchUrlMeta(valid, true)
+      const fetched = meta?.title?.trim()
+      if (!fetched) return
+      const latest = get(store.outline, targetId)
+      if (!latest || latest.url !== valid || latest.text === fetched) return
+      pullTexts(editor)
+      store.commit(
+        update(store.outline, targetId, (s) => {
+          s.text = fetched
+        }),
+        { hint: hintHere(editor) },
+      )
+    } finally {
+      setUrlFetching(false)
+    }
+  }
+
   return (
     <>
       {(store.locked.get(sel.id) ?? store.locked.get('*')) && (
@@ -307,8 +385,91 @@ export function SentencePanel(props: {
           />
           {T.panel.claim} <kbd>⌘Enter</kbd>
         </label>
-        <span className="panel-id" title={T.panel.sentenceIdTitle}>{sel.id}</span>
+        <div className="panel-top-right">
+          {!sel.url && !urlEditing && (
+            <button
+              type="button"
+              className="btn-ghost panel-url-add"
+              title={T.panel.urlAddTitle}
+              onClick={() => {
+                setUrlEditing(true)
+                setUrlDraft('')
+                setUrlError(null)
+                setTimeout(() => urlInputRef.current?.focus(), 0)
+              }}
+            >
+              {T.panel.urlAdd}
+            </button>
+          )}
+          <span className="panel-id" title={T.panel.sentenceIdTitle}>{sel.id}</span>
+        </div>
       </div>
+      {(sel.url || urlEditing) && (
+        <div className="panel-url">
+          <div className="panel-url-row">
+            <span className="panel-url-label">{T.panel.urlLabel}</span>
+            <input
+              ref={urlInputRef}
+              type="text"
+              className="panel-url-input"
+              value={urlDraft}
+              placeholder={T.panel.urlPlaceholder}
+              onChange={(e) => {
+                setUrlDraft(e.target.value)
+                if (urlError) setUrlError(null)
+              }}
+              onBlur={() => commitUrl(urlDraft)}
+              onKeyDown={(e) => {
+                if (isIme(e)) return
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  commitUrl(urlDraft)
+                  backToEditor(e.currentTarget)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setUrlDraft(sel.url ?? '')
+                  setUrlError(null)
+                  setUrlEditing(false)
+                  backToEditor(e.currentTarget)
+                }
+              }}
+            />
+            {sel.url && (
+              <>
+                <button
+                  type="button"
+                  className="btn-ghost panel-url-btn"
+                  title={T.panel.urlOpenTitle}
+                  onClick={() => openExternalUrl(sel.url!)}
+                >
+                  ↗
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost panel-url-btn"
+                  title={T.panel.urlFetchTitle}
+                  disabled={urlFetching}
+                  onClick={() => void refetchUrlTitle()}
+                >
+                  {urlFetching ? '…' : '↻'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost panel-url-btn"
+                  title={T.panel.urlRemoveTitle}
+                  onClick={(e) => {
+                    change((s) => void delete s.url)
+                    backToEditor(e.currentTarget)
+                  }}
+                >
+                  ×
+                </button>
+              </>
+            )}
+          </div>
+          {urlError && <div className="panel-url-error">{urlError}</div>}
+        </div>
+      )}
       {established.has(sel.id) && <div className="proved badge">{T.panel.theorem}</div>}
       {isRefuted && <div className="refuted badge">{T.panel.refutedBadge}</div>}
       <div className="panel-group">
@@ -1029,7 +1190,17 @@ export function SentencePanel(props: {
       )}
       {runLeanEval && (
         <div className="panel-group">
-          <details className="eval-section">
+          <details
+            className="eval-section"
+            onKeyDown={(e) => {
+              if (e.defaultPrevented) return
+              if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.code === 'KeyR') {
+                e.preventDefault()
+                e.stopPropagation()
+                void executeEval(evalCode)
+              }
+            }}
+          >
             <summary className="sub">{T.panel.evalTitle}</summary>
             <div className="eval-quick">
               <button
@@ -1079,7 +1250,7 @@ export function SentencePanel(props: {
               showHint={false}
               onJump={jumpTo}
               onChange={(next) => setEvalCode(next)}
-              onModEnter={(code) => void executeEval(code)}
+              onModR={(code) => void executeEval(code)}
             />
             <div className="eval-actions">
               <button

@@ -12,6 +12,7 @@ sentence s_5a6b7c "2番目に好きな茶碗"
 
 - `sentence <ID>` で文を1つ宣言する。ID はエディタが自動採番する。
 - 本文は文字列。`[[ID]]`・`[[ID|表示名]]` がリンク。
+- `↗ "URL"` は文に結びつけた外部 URL（出典・参考文献など。ADR 0137）。省略可。
 - 文は単体で存在し、親子（配置）は文の間の関係から決まる（ADR 0010）。関係はすべて親の側に書く。
 - `⊢` は筆者がこの文を主張していること。
 - `⇐ A B …` は「A かつ B … ならばこの文」を筆者が引き受けていること（Lean の `→`）。
@@ -70,6 +71,8 @@ def trMsg (ja en : String) : IO String := do
 structure SentenceEntry where
   id       : Name
   text     : String
+  /-- 文に結びつけた外部 URL（出典・参考文献など。ADR 0137） -/
+  url      : Option String := none
   claimed  : Bool
   /-- 前提の組。組ごとに「組の前提がすべて成り立てばこの文」 -/
   froms    : Array (Array Name)
@@ -285,17 +288,24 @@ syntax sentenceItem := (" ∋ " <|> " + " <|> " - " <|> " ∖ " <|> " \\ " <|> "
 /-- 書き手が宣言した関係の子：`⟨stage⟩ s_1`（ADR 0077） -/
 syntax relationItem := " ⟨" ident "⟩ " ident
 
+syntax sentenceUrl := " ↗ " str
+
 syntax (name := sentenceCmd)
-  "sentence " ident str (" ⊢")? (" ⇐" (ppSpace ident)+)* (ppSpace (sentenceItem <|> relationItem))* : command
+  "sentence " ident str (sentenceUrl)? (" ⊢")? (" ⇐" (ppSpace ident)+)* (ppSpace (sentenceItem <|> relationItem))* : command
 
 @[command_elab sentenceCmd] def elabSentence : CommandElab := fun stx => do
   let id := stx[1]
   let some text := stx[2].isStrLit? | throwErrorAt stx[2] "{← trMsg "本文は文字列で書く" "Sentence text must be a string literal"}"
-  let isClaimed := stx[3].getOptional?.isSome
+  let url ← match stx[3].getOptional? with
+    | none => pure none
+    | some u =>
+      let some s := u[1].isStrLit? | throwErrorAt u[1] "{← trMsg "URL は文字列で書く" "URL must be a string literal"}"
+      pure (some s)
+  let isClaimed := stx[4].getOptional?.isSome
   -- `(" ⇐" (ppSpace ident)+)*` は、組ごとに [⇐, 名前の並び] の node が並ぶ
-  let froms := stx[4].getArgs.map fun g => g[1].getArgs.map (·.getId)
+  let froms := stx[5].getArgs.map fun g => g[1].getArgs.map (·.getId)
   -- 子は [記号, 名前] の node
-  let items := stx[5].getArgs.map fun it =>
+  let items := stx[6].getArgs.map fun it =>
     -- `(sentenceItem <|> relationItem)` は選んだほうの node に包まれる
     let it := if it.getKind == `Leanings.relationItem || it.getKind == `Leanings.sentenceItem then it else it[0]
     if it.getKind == `Leanings.relationItem then ("⟨" ++ it[1].getId.toString ++ "⟩", it[3].getId)
@@ -309,7 +319,7 @@ syntax (name := sentenceCmd)
     elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => sentenceExt.addEntry env {
-    id := id.getId, text, claimed := isClaimed, froms, items
+    id := id.getId, text, url, claimed := isClaimed, froms, items
     startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 /-! ## 書き手が宣言する関係（ADR 0077）

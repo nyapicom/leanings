@@ -22,12 +22,12 @@ function normalizeBody(t: string): string {
 /** 書き換え案：形式化（≝）・証明（:=）・組の証明（⇐ … :=） */
 export type Edit =
   /** 本文（ADR 0030）。claimed・froms・items は足す関係（ADR 0031）。文書にない ID なら新しい文 */
-  | { kind: 'text'; id: string; text: string; claimed?: boolean; froms?: string[][]; items?: Item[] }
+  | { kind: 'text'; id: string; text: string; url?: string; claimed?: boolean; froms?: string[][]; items?: Item[] }
   /**
    * 子の並び（ADR 0034）：文の関係（⇐・∋・+・•）をこの並びに置き換える。今ある文の本文と ⊢ は変えない。
    * 文書にない ID なら新しい文（text が本文）。retext：本文も変えてよいとき（ADR 0101）は今ある文の本文も text に替える
    */
-  | { kind: 'arrange'; id: string; text: string; claimed: boolean; froms: string[][]; items: Item[]; retext?: boolean }
+  | { kind: 'arrange'; id: string; text: string; url?: string; claimed: boolean; froms: string[][]; items: Item[]; retext?: boolean }
   | { kind: 'formal'; id: string; text: string }
   | { kind: 'proof'; id: string; text: string }
   | { kind: 'groupProof'; id: string; group: string[]; text: string }
@@ -128,15 +128,16 @@ export function parseEdits(answer: string, scopes: EditScope[] = ['text', 'child
       const f = c.match(/^\s*sentence\s+(\S+)\s*≝\s*([\s\S]*)$/) ?? c.match(/^\s*sentence\s+(\S+)\s*(∷\s*[\s\S]*)$/)
       const g = c.match(/^\s*sentence\s+(\S+)\s*⇐\s*([^:]*?)\s*:=\s*([\s\S]*)$/)
       const p = c.match(/^\s*sentence\s+(\S+)\s*:=\s*([\s\S]*)$/)
-      const t = c.match(/^\s*sentence\s+(\S+)\s*"((?:[^"\\]|\\.)*)"([^]*)$/)
-      const rel = t ? parseRelations(t[3]) : null
+      const t = c.match(/^\s*sentence\s+(\S+)\s*"((?:[^"\\]|\\.)*)"(?:\s*↗\s*"((?:[^"\\]|\\.)*)")?([^]*)$/)
+      const rel = t ? parseRelations(t[4]) : null
+      const url = t?.[3] ? unescapeLean(t[3]).trim() : undefined
       let e: Edit | null = null
       if (t && rel && scopes.includes('arrange')) {
         // 子の並びを置き換えてよいときは、本文の行を子の並びの案として読む（ADR 0034）
         // 本文も変えてよいときは、今ある文の本文も替える（ADR 0101）
-        e = { kind: 'arrange', id: t[1], text: unescapeLean(t[2]).trim(), ...rel, ...(scopes.includes('text') && { retext: true }) }
+        e = { kind: 'arrange', id: t[1], text: unescapeLean(t[2]).trim(), ...(url && { url }), ...rel, ...(scopes.includes('text') && { retext: true }) }
       } else if (t && rel) {
-        e = { kind: 'text', id: t[1], text: unescapeLean(t[2]).trim() }
+        e = { kind: 'text', id: t[1], text: unescapeLean(t[2]).trim(), ...(url && { url }) }
         // 子を足してよいときだけ関係を読む（ADR 0031）
         if (scopes.includes('children') && (rel.claimed || rel.froms.length || rel.items.length)) e = { ...e, ...rel }
         if (!scopes.includes('text') && !scopes.includes('children')) e = null
@@ -244,6 +245,7 @@ export function currentOf(o: Outline, e: Edit): string | null {
 /** 本文の案を今の文に重ねる：本文を替え、関係を足す（今ある関係は残す。今の組を含む組は置き換える） */
 function mergeLine(s: Sentence, e: Extract<Edit, { kind: 'text' }>): void {
   s.text = e.text
+  if (e.url) s.url = e.url
   if (e.claimed) s.claimed = true
   for (const g of e.froms ?? []) {
     if (s.froms.some((x) => sameGroup(x, g))) continue
@@ -307,6 +309,7 @@ export function applyEdits(o: Outline, edits: Edit[]): Outline {
         // 新しい文は本文と ⊢ も入れる。今ある文の本文は、本文も変えてよいときだけ替える（ADR 0101）
         if (fresh.has(e.id)) {
           s.text = e.text
+          if (e.url) s.url = e.url
           s.claimed = e.claimed
         } else if (e.retext) s.text = e.text
         arrangeLine(s, e)

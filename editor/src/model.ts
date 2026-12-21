@@ -82,6 +82,8 @@ export interface Item {
 export interface SentenceJson {
   id: string
   text: string
+  /** 文に結びつけた外部 URL（ADR 0137） */
+  url?: string | null
   claimed: boolean
   froms: string[][]
   items: { kind: string; id: string }[]
@@ -133,6 +135,8 @@ export interface DocJson {
 export interface Sentence {
   id: string
   text: string // `[[ID]]`・`[[ID|表示名]]` を含む本文
+  /** 文に結びつけた外部 URL（出典・参考文献など。ADR 0137） */
+  url?: string
   claimed: boolean
   /** 前提の組（ADR 0009）。組ごとに「組の前提がすべて成り立てばこの文」 */
   froms: Groups
@@ -481,6 +485,7 @@ export function outlineFromLean(source: string, doc: DocJson): Outline {
             return p ? dedent(p.text) : null
           })(),
         }
+        if (s.url) base.url = s.url
         if (relProofEntries.length) base.relProofs = Object.fromEntries(relProofEntries)
         return base
       },
@@ -508,6 +513,7 @@ export function leanString(s: string): string {
 
 export function sentenceCommand(s: Sentence): string {
   let line = `sentence ${s.id} ${leanString(s.text)}`
+  if (s.url?.trim()) line += ` ↗ ${leanString(s.url.trim())}`
   if (s.claimed) line += ' ⊢'
   for (const g of s.froms) if (g.length) line += ' ⇐ ' + g.join(' ')
   for (const i of s.items) line += ` ${i.kind} ${i.id}`

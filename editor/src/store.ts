@@ -1,6 +1,7 @@
 // 文書のモデル（正本の中身）を持つ。エディタ（ProseMirror）はここから作った配置を表示するだけで、
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
 import { T } from './i18n/index.ts'
+import { emptyFoldState, pruneFoldState, type FoldState } from './foldState.ts'
 import { ancestry, flatten, layout, type Layout, type Occ, type Refs } from './layout.ts'
 import type { Outline } from './model.ts'
 import { resolveCycles, splitLarge, withHomes } from './workspace.ts'
@@ -46,6 +47,8 @@ class DocStore {
   shown = new Set<string>()
   /** 一般の子（支え以外）を畳んでいる出現の鍵（表示だけの状態。取り消しの単位にしない。ADR 0120） */
   collapsed = new Set<string>()
+  /** 全体表示（focus === null）での折りたたみ・展開状態の控え。ズーム中はここを保ち、戻ったら復元する（ADR 0136） */
+  private rootFold: FoldState = emptyFoldState()
   /** ズームしている文（その文を根にして、その下だけを出す。表示だけの状態。ADR 0038） */
   focus: string | null = null
   /** ズームしている文の祖先（入ってきた道。根から親まで。パンくずと、1段戻るときに使う） */
@@ -81,10 +84,35 @@ class DocStore {
   /** 配置を作る（切り取り中で親のなくなった文は出さない） */
   private relayout() {
     // ズームしている文が消えたら、ズームをやめる
-    if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) this.focus = null
+    if (this.focus && (!this.outline.sentences.some((s) => s.id === this.focus) || this.hiddenIds()?.has(this.focus))) {
+      this.switchFocus(null)
+    }
     if (!this.focus) this.trail = []
     else this.trail = this.trail.filter((id) => this.outline.sentences.some((s) => s.id === id))
     this.layout = layout(this.outline, this.hiddenIds(), this.open, this.shown, this.focus, this.refs, this.collapsed)
+  }
+
+  /** 全体表示（focus === null）の折りたたみ・展開状態（保存用。ADR 0136） */
+  rootFoldState(): FoldState {
+    return this.focus === null ? { open: this.open, shown: this.shown, collapsed: this.collapsed } : this.rootFold
+  }
+
+  /** ズーム先を切り替え、全体表示の折りたたみ状態を退避・復元する（ADR 0038・0136） */
+  private switchFocus(nextFocus: string | null) {
+    if (nextFocus === this.focus) return
+    if (this.focus === null) {
+      this.rootFold = { open: new Set(this.open), shown: new Set(this.shown), collapsed: new Set(this.collapsed) }
+    }
+    this.focus = nextFocus
+    if (nextFocus === null) {
+      this.open = new Set(this.rootFold.open)
+      this.shown = new Set(this.rootFold.shown)
+      this.collapsed = new Set(this.rootFold.collapsed)
+    } else {
+      this.open = new Set()
+      this.shown = new Set()
+      this.collapsed = new Set()
+    }
   }
 
   private hiddenIds() {
@@ -108,11 +136,8 @@ class DocStore {
   setFocus(id: string | null, hint?: Hint, trail?: string[]) {
     if (id === this.focus) return
     this.remember()
-    this.focus = id
+    this.switchFocus(id)
     this.trail = id ? (trail ?? this.ancestry(id) ?? []) : []
-    this.open = new Set()
-    this.shown = new Set()
-    this.collapsed = new Set()
     this.relayout()
     this.reveal(hint)
     this.renderer?.(hint)
@@ -134,11 +159,8 @@ class DocStore {
     let hit = find(flatten(this.fullLayout().roots))
     if (!hit && this.focus) {
       // ズームの外の文へ行くときは、ズームをやめる（ADR 0038）
-      this.focus = null
+      this.switchFocus(null)
       this.trail = []
-      this.open = new Set()
-      this.shown = new Set()
-      this.collapsed = new Set()
       this.relayout()
       if (find(flatten(this.layout.roots))) return
       hit = find(flatten(this.fullLayout().roots))
@@ -201,12 +223,7 @@ class DocStore {
     while ((p = from.pop()) && ((p.focus && !exists(p.focus)) || (p.at && !exists(p.at.id))));
     if (!p) return false
     to.push(this.here())
-    if (p.focus !== this.focus) {
-      this.open = new Set()
-      this.shown = new Set()
-      this.collapsed = new Set()
-    }
-    this.focus = p.focus
+    this.switchFocus(p.focus)
     this.trail = p.trail
     this.relayout()
     this.reveal(p.at)
@@ -356,15 +373,18 @@ class DocStore {
     this.notify()
   }
 
-  load(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set()) {
+  load(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set(), fold?: FoldState) {
     this.outline = o
     this.refs = refs
     this.definitions = definitions
     this.clip = null
-    this.open = new Set()
-    this.shown = new Set()
-    this.collapsed = new Set()
+    const init = fold ? pruneFoldState(fold, o) : emptyFoldState()
+    this.open = new Set(init.open)
+    this.shown = new Set(init.shown)
+    this.collapsed = new Set(init.collapsed)
+    this.rootFold = { open: new Set(init.open), shown: new Set(init.shown), collapsed: new Set(init.collapsed) }
     this.focus = null
+    this.trail = []
     this.backPlaces = []
     this.forwardPlaces = []
     this.relayout()
@@ -386,6 +406,11 @@ class DocStore {
     this.clip = null
     this.history = []
     this.future = []
+    this.rootFold = pruneFoldState(this.rootFold, o)
+    const pruned = pruneFoldState({ open: this.open, shown: this.shown, collapsed: this.collapsed }, o)
+    this.open = new Set(pruned.open)
+    this.shown = new Set(pruned.shown)
+    this.collapsed = new Set(pruned.collapsed)
     this.relayout()
     const keepHint = at && o.sentences.some((s) => s.id === at.id) ? { id: at.id, offset: at.offset } : undefined
     this.renderer?.(keepHint)

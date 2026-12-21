@@ -27,13 +27,14 @@ Build distributables with `npm run app` on macOS (run automatically by `.githook
 - `⌥↑` / `⌥↓` reorders a line (with descendants) among siblings under the same parent; premises stay within their set (ADR 0015).
 - On 2nd+ occurrences, `⋯` or `⌘↓` unfolds one level in place; `▴` or `⌘↑` folds it (ADR 0016). On other lines, they fold/unfold or jump to end/start.
 - Unestablished premises appear in a box above sentences with premise sets (omitted under `∵` children; multiple sets separated by "or"; if a proved path exists, only that set is green; ADR 0080, 0084, 0088, 0110). Connector lines lead to the conclusion symbol below (0106). Click text to edit (`→` jumps to the sentence; 0093). Used definitions appear on folded children with a gray line (`▸` if no `∵`/`+`; 0104, 0106).
-- Premises and supports start folded with counts at line end (`∵2 +1`). Regular children fold with `⌘↑` or `▴` (`▸N`) and unfold with `⌘↓` or click (`⌘↓`: 2nd+ occurrence → regular children → supports; `⌘↑`: supports → regular children → nearest parent). Palette supports expand/collapse all and level 1–3 view. Navigating to a hidden sentence auto-unfolds it (ADR 0035, 0120).
+- Premises and supports start folded with counts at line end (`∵2 +1`). Regular children fold with `⌘↑` or `▴` (`▸N`) and unfold with `⌘↓` or click (`⌘↓`: 2nd+ occurrence → regular children → supports; `⌘↑`: supports → regular children → nearest parent). Palette supports expand/collapse all and level 1–3 view. Navigating to a hidden sentence auto-unfolds it. Folding and expansion state is remembered per workspace and preserved across zoom (ADR 0035, 0120, 0136).
 - Across multi-line selections, `Backspace`, `Delete`, `⌘X`/`⌘C`/`⌘V`, `Tab`, `Shift+Tab`, and `⌥1`–`⌥7` apply to the topmost selected lines with their descendants (ADR 0013).
 - Multi-line `⌘C`/`⌘X` copies selected lines and visible descendants as a bulleted list for external apps (ADR 0033).
 - `Backspace` on an empty sentence removes that occurrence (and deletes the sentence if unused elsewhere; formalization references count as usage; ADR 0087).
 - With no selection, `⌘X` moves a sentence (unpasted cuts are deleted on the next `⌘X`/`⌘C`; sentences referenced by formalizations/proofs remain at root), `⌘C` creates a reference. `⌘V` places next (or in place if empty) with the same relation. Pasting external Markdown (headings/lists) or multi-line text expands hierarchy (`⇧⌘V` joins to one line; ADR 0119). `⌘Z` / `⇧⌘Z` undo/redo (ADR 0091).
 - `⌘⇧M` moves under a chosen sentence; `⌘⇧R` places a reference under it (keeps relation; premise becomes Other; ADR 0078).
 - Paste (`⌘V`) or drop an image onto a line to attach it (0098); `✕` removes, `⌘Z` restores (`images/`, `html/`; 0109).
+- Paste a single `http(s)://` URL onto an empty line to attach it to the sentence (`↗ "…"`) and fetch the page title as its default text; click the end-of-line `domain ↗` badge to open in the browser, hover the badge (or `[[…]]` links to it) to preview its OGP summary, and edit/refetch/remove URLs in the side panel (ADR 0137).
 - `[[` opens sentence link completion (unmatched text offers "New sentence"); clicking jumps to the target (ADR 0094).
 - `⌘Enter` toggles whether the sentence at the cursor is claimed.
 - `⌘F` searches the document (`⌥⌘F` includes replace; "Lean" searches formalizations too). Stops at each sentence's first occurrence. `Enter`/`⌘G` next, `⇧Enter`/`⇧⌘G` previous, `Esc` close (ADR 0024, 0121).
@@ -56,7 +57,7 @@ Rust (`src-tauri/src/`):
 - `lsp.rs`: `lake serve` lifecycle and LSP message relay
 - `workspace.rs`: document listing and atomic read/write, new workspace creation, isolated guide workspace (`src-tauri/samples/`), workspace AI commands (`.leanings/commands/*.md`)
 - `lean.rs`: locating the Lake project root, verifying rewrite proposals via `lake env lean`
-- `ai.rs`: AI CLI runner. `env.rs`: external binary lookup. `library.rs`: bundled library & Lean setup (0066). `images.rs`: images (0098). `views.rs`: HTML serving (0114). `mathlib.rs`: Mathlib management (0069–0071). `watcher.rs`: external file watching (0125)
+- `ai.rs`: AI CLI runner. `env.rs`: external binary lookup. `library.rs`: bundled library & Lean setup (0066). `images.rs`: images (0098). `urls.rs`: URL metadata fetch & browser open (0137). `views.rs`: HTML serving (0114). `mathlib.rs`: Mathlib management (0069–0071). `watcher.rs`: external file watching (0125)
 
 Frontend (`src/`):
 

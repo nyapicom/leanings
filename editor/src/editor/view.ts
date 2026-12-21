@@ -124,6 +124,7 @@ function occToJSON(o: Outline, occ: Occ): JSONContent {
       formal: !!s.formal?.trim(),
       definition: store.definitions.has(s.id),
       typical: isTypical(s),
+      url: s.url ?? null,
       // 使った定義の子は灰色の線でまとめ、最初の行の上に「定義」（ADR 0106）
       symbol: occ.rel.kind === 'def' ? T.editor.defMark : (decl?.symbol ?? null),
       relStyle: decl?.style ?? null,

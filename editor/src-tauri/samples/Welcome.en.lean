@@ -15,10 +15,11 @@ sentence s_w0521 ≝ ∀ x, s_w0504 x → s_w0502 x
 sentence s_w0522 ≝ ∀ x, s_w0504 x → ¬ 例外 s_w0510 x
 
 sentence s_w0000 "Welcome to Leanings. This is a standalone guide—edit freely to try things out (changes are not saved; reopening or “Reset guide” above restores it. Use “Back to previous workspace” or “Open the guide (introduction)” in ⌘⇧P to switch anytime)" • s_w0100 • s_w0200 • s_w0300 • s_w0400 • s_w0500 • s_w0600
-sentence s_w0100 "Writing: each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above. Pasting Markdown headings or lists (⌘V) expands them into a hierarchy (⇧⌘V pastes as a single line)" • s_w0101 • s_w0102 • s_w0103
+sentence s_w0100 "Writing: each line is one sentence. Enter writes the next sentence; Tab makes it a child of the one above. Pasting Markdown headings or lists (⌘V) expands them into a hierarchy (⇧⌘V pastes as a single line)" • s_w0101 • s_w0102 • s_w0103 • s_w0104
 sentence s_w0101 "You don’t need to think about which file to write in. ⌘P finds a sentence (← / → browses parents and children); ⌘F searches and ⌥⌘F opens replace (“Lean” includes formalizations)"
 sentence s_w0102 "Type “[” twice to link to another sentence (e.g. [[s_w0200]])"
 sentence s_w0103 "Overview: ⌘↑ folds children (▸N at the end of the line) and ⌘↓ expands them (⌘⇧P shows up to level 1–3). ⌘. zooms in (⌘⇧. goes back), and ⌘\\ toggles the reference pane to view another section while inserting links or adding premises (⌘⇧\\ opens the current sentence there)"
+sentence s_w0104 "Lean website (paste a URL onto an empty line to fetch its title as text; click the badge to open, hover to preview)" ↗ "https://lean-lang.org/"
 sentence s_w0200 "Relations: the symbol at the left of a line is its relation to the parent. Change it with ⌥1–⌥7 or the side panel (⌥⌘B)" • s_w0201 • s_w0210 • s_w0220 • s_w0230 • s_w0240 • s_w0250 • s_w0260 • s_w0270 • s_w0280 • s_w0290
 sentence s_w0201 "∵ premise, + support, ∋ example, − counter, ∖ exception, dot for other. ∵ and + start folded; click the count at the end of the line or press ⌘↓ to show them"
 sentence s_w0210 "e.g. The ground is wet (two ∵ groups; either one is enough)" ⊢ ⇐ s_w0211 ⇐ s_w0212 + s_w0213 - s_w0214

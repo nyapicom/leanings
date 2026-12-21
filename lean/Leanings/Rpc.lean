@@ -51,6 +51,8 @@ structure ItemJson where
 structure SentenceJson where
   id       : String
   text     : String
+  /-- 文に結びつけた外部 URL（ADR 0137） -/
+  url      : Option String := none
   claimed  : Bool
   froms    : Array (Array String)
   items    : Array ItemJson
@@ -320,7 +322,7 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
       | some f =>
         if f.isBlock && !f.decls.contains e.id then true
         else ((env.find? e.id).map (!·.type.isProp)).getD false
-    { id := e.id.toString, text := e.text
+    { id := e.id.toString, text := e.text, url := e.url
       claimed := e.claimed, froms := e.froms.map (·.map (·.toString))
       items := e.items.map fun (k, c) => { kind := k, id := c.toString }
       formal := fm.map (·.text)

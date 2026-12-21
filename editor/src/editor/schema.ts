@@ -63,6 +63,8 @@ export const SentenceItem = ListItem.extend({
       definition: dataAttr('definition', false),
       /** 限定（∖）の子を持つ：例外なくではなく典型的に言える（ADR 0049） */
       typical: dataAttr('typical', false),
+      /** 文に結びつけた外部 URL（出典・参考文献など。ADR 0137） */
+      url: dataAttr('url'),
       /** 書き手が宣言した関係の子：記号・描き方（tree・order・aside）・列の中の番号（ADR 0077） */
       symbol: {
         ...dataAttr('symbol'),

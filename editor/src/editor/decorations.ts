@@ -11,6 +11,7 @@ import { provedEquiv } from '../layout.ts'
 import { displayText, isUnusedPremise } from '../model.ts'
 import { foundation } from '../foundation.ts'
 import { get, update } from '../ops.ts'
+import { hideUrlPreview, openExternalUrl, scheduleHideUrlPreview, showUrlPreview, urlHost } from '../urls.ts'
 import { hintHere, pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
@@ -23,11 +24,36 @@ function rowBadge(cls: string, text: string): HTMLElement {
   return b
 }
 
+/** 行末に添える外部 URL バッジ（押すとブラウザで開き、ホバーで概要プレビューを出す。ADR 0137） */
+function urlBadge(url: string, fallbackTitle: string): HTMLElement {
+  const b = document.createElement('span')
+  b.className = 'row-badge url-badge'
+  b.textContent = `${urlHost(url)} ↗`
+  b.contentEditable = 'false'
+  b.onmousedown = (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    hideUrlPreview()
+    openExternalUrl(url)
+  }
+  b.onmouseenter = () => showUrlPreview(b, url, fallbackTitle)
+  b.onmouseleave = () => scheduleHideUrlPreview()
+  return b
+}
+
 /** 行末の印を作る（押すと切り替える）。エディタの外から押しても、続けてキーで操作できるようにする */
 function mark(editor: Editor, cls: string, text: string, title: string, onPress: () => void): HTMLElement {
   const b = document.createElement('span')
   b.className = 'fold-mark ' + cls
-  b.textContent = text
+  if (cls === 'supports-shown') {
+    // 幅 0 の inline-block の外へ描くため、内側に実幅を持つ span を置いて WKWebView でもホバー・押下を確実に拾う
+    const inner = document.createElement('span')
+    inner.textContent = text
+    b.append(inner)
+  } else {
+    b.textContent = text
+  }
   b.title = title
   b.contentEditable = 'false'
   b.onmousedown = (e) => {
@@ -77,6 +103,11 @@ export const FoldMarks = Extension.create({
               const add = (k: string, f: () => HTMLElement) =>
                 decos.push(Decoration.widget(end, f, { side: 1, ignoreSelection: true, key: `${key}|${k}` }))
               if (a.typical) add('typical', () => rowBadge('typical', T.editor.typical))
+              if (typeof a.url === 'string' && a.url) {
+                const url = a.url
+                const fallback = displayText(get(store.outline, id)?.text ?? '', (x) => get(store.outline, x)?.text)
+                add(`url:${url}`, () => urlBadge(url, fallback))
+              }
               if (a.collapsed || a.opened)
                 add(a.opened ? 'opened' : 'collapsed', () =>
                   mark(editor, a.opened ? 'opened' : '', a.opened ? ' ▴' : ' ⋯', a.opened ? T.editor.fold : T.editor.openHere, () =>
