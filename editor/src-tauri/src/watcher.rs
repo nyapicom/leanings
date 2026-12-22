@@ -7,12 +7,23 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, State};
 
 /// ファイルの更新判定キー（バイト長と更新時刻のナノ秒）
 type FileStamp = (u64, u128);
+
+fn file_stamp(p: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(p).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
 
 /// 画面へ送る変更イベント
 #[derive(Clone, Serialize)]
@@ -21,15 +32,30 @@ pub struct WorkspaceChanged {
     pub paths: Vec<String>,
 }
 
-/// 監視スレッドの世代管理（世代が変わると古い監視スレッドは自動で止まる）
+/// 監視スレッドの世代管理とスナップショット共有（自己保存の誤検知を抑止し、focus 復帰時の軽量差分判定にも使う）
 #[derive(Default)]
 pub struct WatcherState {
     gen: Arc<AtomicU64>,
+    watched_dir: Arc<Mutex<Option<String>>>,
+    snapshot: Arc<Mutex<BTreeMap<String, FileStamp>>>,
+    own_writes: Arc<Mutex<BTreeMap<String, FileStamp>>>,
 }
 
 impl WatcherState {
     pub fn shutdown(&self) {
         self.gen.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// エディタ自身が書き込んだファイルのスタンプを記録し、直後の監視ループでの誤発火を防ぐ
+    pub fn record_own_write(&self, p: &Path) {
+        let Some(stamp) = file_stamp(p) else { return };
+        let key = p.to_string_lossy().into_owned();
+        if let Ok(mut own) = self.own_writes.lock() {
+            own.insert(key.clone(), stamp);
+        }
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.insert(key, stamp);
+        }
     }
 }
 
@@ -95,12 +121,26 @@ pub(crate) fn diff_snapshots(
 pub fn watch_workspace(app: AppHandle, state: State<WatcherState>, dir: Option<String>) {
     let next_gen = state.gen.fetch_add(1, Ordering::SeqCst) + 1;
     let Some(dir) = dir.filter(|d| !d.is_empty()) else {
+        if let Ok(mut d) = state.watched_dir.lock() {
+            *d = None;
+        }
         return;
     };
+    let root = std::path::PathBuf::from(&dir);
+    let initial = snapshot_lean_files(&root);
+    if let Ok(mut d) = state.watched_dir.lock() {
+        *d = Some(dir.clone());
+    }
+    if let Ok(mut snap) = state.snapshot.lock() {
+        *snap = initial;
+    }
+    if let Ok(mut own) = state.own_writes.lock() {
+        own.clear();
+    }
     let gen = Arc::clone(&state.gen);
+    let snapshot = Arc::clone(&state.snapshot);
+    let own_writes = Arc::clone(&state.own_writes);
     std::thread::spawn(move || {
-        let root = std::path::PathBuf::from(&dir);
-        let mut prev = snapshot_lean_files(&root);
         // 1.5 秒ごとに確認（250ms 刻みで世代を確認し、切替・終了時にすぐ止める）
         while gen.load(Ordering::SeqCst) == next_gen {
             for _ in 0..6 {
@@ -110,9 +150,8 @@ pub fn watch_workspace(app: AppHandle, state: State<WatcherState>, dir: Option<S
                 }
             }
             let curr = snapshot_lean_files(&root);
-            let paths = diff_snapshots(&prev, &curr);
+            let paths = diff_and_update(&snapshot, &own_writes, curr);
             if !paths.is_empty() {
-                prev = curr;
                 let _ = app.emit(
                     "workspace-files-changed",
                     WorkspaceChanged {
@@ -123,6 +162,55 @@ pub fn watch_workspace(app: AppHandle, state: State<WatcherState>, dir: Option<S
             }
         }
     });
+}
+
+/// スナップショット差分を計算しつつ、自己保存と一致したパスを除外してスナップショットを更新する
+fn diff_and_update(
+    snapshot: &Mutex<BTreeMap<String, FileStamp>>,
+    own_writes: &Mutex<BTreeMap<String, FileStamp>>,
+    curr: BTreeMap<String, FileStamp>,
+) -> Vec<String> {
+    let mut snap = match snapshot.lock() {
+        Ok(g) => g,
+        Err(_) => return Vec::new(),
+    };
+    let raw = diff_snapshots(&snap, &curr);
+    if raw.is_empty() {
+        return raw;
+    }
+    let mut own = own_writes.lock().ok();
+    let mut external = Vec::new();
+    for p in raw {
+        let is_own = own
+            .as_deref()
+            .and_then(|m| m.get(&p))
+            .is_some_and(|st| curr.get(&p) == Some(st));
+        if is_own {
+            if let Some(m) = own.as_deref_mut() {
+                m.remove(&p);
+            }
+        } else {
+            external.push(p);
+        }
+    }
+    *snap = curr;
+    external
+}
+
+/// ウィンドウ復帰時などにメタデータだけで外部変更を即座に確認する（中身は読まない）
+#[tauri::command]
+pub fn check_workspace_changes(state: State<WatcherState>, dir: String) -> Vec<String> {
+    let same_dir = state
+        .watched_dir
+        .lock()
+        .ok()
+        .and_then(|d| d.clone())
+        .is_some_and(|w| w == dir);
+    if !same_dir {
+        return Vec::new();
+    }
+    let curr = snapshot_lean_files(Path::new(&dir));
+    diff_and_update(&state.snapshot, &state.own_writes, curr)
 }
 
 #[cfg(test)]
@@ -172,6 +260,14 @@ mod tests {
         let s2 = snapshot_lean_files(&d);
         let d2 = diff_snapshots(&s1, &s2);
         assert_eq!(d2, vec![b.to_string_lossy().into_owned()]);
+
+        // 自己書き込みは外部変更として通知しない
+        let state = WatcherState::default();
+        *state.snapshot.lock().unwrap() = snapshot_lean_files(&d);
+        fs::write(&a, "import Leanings\n-- self write\n").unwrap();
+        state.record_own_write(&a);
+        let after_self = diff_and_update(&state.snapshot, &state.own_writes, snapshot_lean_files(&d));
+        assert!(after_self.is_empty());
 
         let _ = fs::remove_dir_all(&d);
     }

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { T } from './i18n/index.ts'
 import type { Editor } from '@tiptap/react'
-import { allRelations, displayText, emptySentence, establishedOf, exceptionRefs, isRelationKind, isTypical, newId, normalityOf, proofKey, relationKind, relationOf, relProofKey, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence } from './model.ts'
+import { allRelations, displayText, emptySentence, establishedOf, exceptionRefs, isRelationKind, isTypical, newId, normalityOf, proofKey, relationKind, relationOf, relProofKey, type BuiltinKind, type DocJson, type ItemKind, type Outline, type Sentence, type SentenceJson } from './model.ts'
 import type { StaleInfo } from './staleFormal.ts'
 import { addSentence, dropUnusedPremises, get, removeRel, update } from './ops.ts'
 import { store } from './store.ts'
@@ -57,6 +57,10 @@ export function SentencePanel(props: {
   checkSeq?: number
   /** 未同期・Lean 検証中か（ADR 0134） */
   checking?: boolean
+  /** 親（App）で計算済みのラベル・形式化辞書（重複計算を避ける） */
+  labelMap?: ReadonlyMap<string, string>
+  chipLabelMap?: ReadonlyMap<string, string>
+  formalMap?: ReadonlyMap<string, string>
   /** チップ表示モード（App 全体で共有。ADR 0122・0134） */
   readable: boolean
   onToggleReadable: () => void
@@ -88,6 +92,9 @@ export function SentencePanel(props: {
     onAddPremise,
     checkSeq,
     checking = false,
+    labelMap: propLabelMap,
+    chipLabelMap: propChipLabelMap,
+    formalMap: propFormalMap,
     readable,
     onToggleReadable: toggleReadable,
     queryLeanInfo,
@@ -130,9 +137,12 @@ export function SentencePanel(props: {
   const groupEditorRefs = useRef(new Map<number, LeanCodeEditorHandle>())
   const relEditorRefs = useRef(new Map<string, LeanCodeEditorHandle>())
 
-  const labelMap = useMemo(() => buildLabelMap(o), [o])
-  const chipLabelMap = useMemo(() => buildChipLabelMap(labelMap), [labelMap])
-  const formalMap = useMemo(() => buildFormalMap(o), [o])
+  const fallbackLabelMap = useMemo(() => (propLabelMap ? null : buildLabelMap(o)), [propLabelMap, o])
+  const labelMap = propLabelMap ?? fallbackLabelMap!
+  const fallbackChipLabelMap = useMemo(() => (propChipLabelMap ? null : buildChipLabelMap(labelMap)), [propChipLabelMap, labelMap])
+  const chipLabelMap = propChipLabelMap ?? fallbackChipLabelMap!
+  const fallbackFormalMap = useMemo(() => (propFormalMap ? null : buildFormalMap(o)), [propFormalMap, o])
+  const formalMap = propFormalMap ?? fallbackFormalMap!
   const formalPropIds = useMemo(
     () =>
       o.sentences
@@ -177,10 +187,15 @@ export function SentencePanel(props: {
   })
   const label = (id: string) => labelOf(o, id) || id
   const formalOf = (id: string) => !!get(o, id)?.formal?.trim()
-  const established = doc ? establishedOf(doc) : new Set<string>()
+  const docSentenceMap = useMemo(() => {
+    const m = new Map<string, SentenceJson>()
+    for (const s of doc?.sentences ?? []) m.set(s.id, s)
+    return m
+  }, [doc])
+  const established = useMemo(() => (doc ? establishedOf(doc) : new Set<string>()), [doc])
   /** 前提のうち、確立していない文（ADR 0020） */
   const unestablished = (premises: string[]) => premises.filter((p) => !established.has(p))
-  const proofsOf = (id: string) => doc?.sentences.find((s) => s.id === id)?.proofs ?? []
+  const proofsOf = (id: string) => docSentenceMap.get(id)?.proofs ?? []
 
   /** 文を変える（本文の入力を先にモデルへ写す） */
   const change = (f: (s: Sentence) => void, opts: { render?: boolean } = {}) => {
@@ -197,13 +212,16 @@ export function SentencePanel(props: {
   const setRel = (kind: 'premise' | ItemKind) => setRelation(editor, kind)
 
   /** この文が出てくる場所（親と関係）。逆向きにたどる */
-  const places: { parent: string; sym: string }[] = []
-  for (const s of o.sentences) {
-    s.froms.forEach((g) => g.includes(sel.id) && places.push({ parent: s.id, sym: '∵' }))
-    s.items.forEach((it) => it.id === sel.id && places.push({ parent: s.id, sym: it.kind === '-' ? '−' : it.kind }))
-  }
+  const places = useMemo(() => {
+    const out: { parent: string; sym: string }[] = []
+    for (const s of o.sentences) {
+      for (const g of s.froms) if (g.includes(sel.id)) out.push({ parent: s.id, sym: '∵' })
+      for (const it of s.items) if (it.id === sel.id) out.push({ parent: s.id, sym: it.kind === '-' ? '−' : it.kind })
+    }
+    return out
+  }, [o, sel.id])
 
-  const usedMap = usedOf(doc)
+  const usedMap = useMemo(() => usedOf(doc), [doc])
 
   /** 組の証明（ADR 0011・0115）の状態 */
   const groupStatus = (group: string[]) => {
@@ -252,7 +270,7 @@ export function SentencePanel(props: {
     return out
   }, [o, sel.items])
 
-  const relProofsOfSel = doc?.sentences.find((s) => s.id === sel.id)?.relProofs ?? []
+  const relProofsOfSel = docSentenceMap.get(sel.id)?.relProofs ?? []
   const isRefuted = provableRelItems.some(
     (it) =>
       it.kind === '-' &&
@@ -545,7 +563,7 @@ export function SentencePanel(props: {
                   }}
                 />
                 {(() => {
-                  const decls = (doc?.sentences.find((s) => s.id === sel.id)?.decls ?? []).filter(
+                  const decls = (docSentenceMap.get(sel.id)?.decls ?? []).filter(
                     (d) => d !== sel.id && !d.startsWith('inst'),
                   )
                   if (!decls.length) return null
@@ -1299,8 +1317,8 @@ export function SentencePanel(props: {
           </button>
           {depsOpen && (
             <div className="panel-sub-body">
-              <Foundation o={o} id={sel.id} doc={doc} established={established} label={label} editor={editor} />
-              <Dependents o={o} id={sel.id} doc={doc} label={label} editor={editor} />
+              <Foundation o={o} id={sel.id} docSentenceMap={docSentenceMap} usedMap={usedMap} established={established} label={label} editor={editor} />
+              <Dependents o={o} id={sel.id} usedMap={usedMap} label={label} editor={editor} />
             </div>
           )}
         </div>
@@ -1404,15 +1422,28 @@ export function SentencePanel(props: {
 }
 
 /** この文が乗っているもの（ADR 0045）：前提をたどって、確立していない土台を示す */
-function Foundation(props: { o: Outline; id: string; doc: DocJson | null; established: Set<string>; label: (id: string) => string; editor: Editor }) {
-  const { o, id, doc, established, label, editor } = props
-  const f = foundation(
-    o,
-    id,
-    established,
-    (x) => (doc?.sentences.find((s) => s.id === x)?.proofs ?? []).filter((p) => p.done).map((p) => p.used ?? p.premises),
-    usedOf(doc),
-    store.refs,
+function Foundation(props: {
+  o: Outline
+  id: string
+  docSentenceMap: ReadonlyMap<string, SentenceJson>
+  usedMap: ReadonlyMap<string, string[]>
+  established: Set<string>
+  label: (id: string) => string
+  editor: Editor
+}) {
+  const { o, id, docSentenceMap, usedMap, established, label, editor } = props
+  const refs = store.refs
+  const f = useMemo(
+    () =>
+      foundation(
+        o,
+        id,
+        established,
+        (x) => (docSentenceMap.get(x)?.proofs ?? []).filter((p) => p.done).map((p) => p.used ?? p.premises),
+        usedMap,
+        refs,
+      ),
+    [o, id, established, docSentenceMap, usedMap, refs],
   )
   const go = (x: string) => {
     store.jump({ id: x, end: true })
@@ -1430,7 +1461,7 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
       </>
     )
   const roots = f.assumed.length + f.unformal.length + f.unproven.length
-  const self = o.sentences.find((s) => s.id === id)
+  const self = get(o, id)
   const exceptions = (self?.items ?? []).filter((i) => i.kind === '∖').map((i) => label(i.id) || T.common.empty)
   const normalOf = self ? normalityOf(self).map((x) => label(x) || x) : []
   return (
@@ -1470,11 +1501,11 @@ function Foundation(props: { o: Outline; id: string; doc: DocJson | null; establ
 }
 
 /** この文を土台にしているもの（ADR 0048）：この文が崩れたら倒れる文・別の組で残る文・裏付けが減る文 */
-function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label: (id: string) => string; editor: Editor }) {
-  const { o, id, doc, label, editor } = props
-  const d = dependents(o, id, usedOf(doc))
-  const users = definedUsers(o, id, store.refs)
-  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+function Dependents(props: { o: Outline; id: string; usedMap: ReadonlyMap<string, string[]>; label: (id: string) => string; editor: Editor }) {
+  const { o, id, usedMap, label, editor } = props
+  const refs = store.refs
+  const d = useMemo(() => dependents(o, id, usedMap), [o, id, usedMap])
+  const users = useMemo(() => definedUsers(o, id, refs), [o, id, refs])
   // カーソルを乗せている間、本文の行にも印を付ける（表示の層だけ）
   const mark = (marks: Record<string, string>) => editor.view.dispatch(editor.state.tr.setMeta(highlightKey, marks))
   const marksOf = (ids: string[], cls: string) => Object.fromEntries(ids.map((x) => [x, cls]))
@@ -1490,7 +1521,7 @@ function Dependents(props: { o: Outline; id: string; doc: DocJson | null; label:
         <div className="muted">{title}</div>
         {ids.map((x) => (
           <button key={x} className={`from place ${cls}`} onClick={() => go(x)} onMouseEnter={() => mark({ [x]: cls, [id]: 'hl-origin' })} onMouseLeave={() => mark({ ...marksOf(ids, cls), [id]: 'hl-origin' })}>
-            {byId.get(x)?.claimed && '⊢ '}
+            {get(o, x)?.claimed && '⊢ '}
             {label(x) || T.common.empty}
           </button>
         ))}

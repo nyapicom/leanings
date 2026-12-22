@@ -18,6 +18,45 @@ pub fn default_doc_path() -> Option<String> {
     Some(p.to_string_lossy().into_owned())
 }
 
+/// ファイル先頭の import 節だけを読んで `import Leanings` の有無を判定する（巨大ファイルの全文読込を避ける）
+fn has_leanings_import(p: &Path) -> bool {
+    use std::io::{BufRead, BufReader};
+    let Ok(f) = std::fs::File::open(p) else {
+        return false;
+    };
+    let reader = BufReader::new(f);
+    let mut block_depth: usize = 0;
+    for line in reader.lines().map_while(Result::ok) {
+        let t = line.trim();
+        if block_depth > 0 {
+            if t.contains("/-") {
+                block_depth += t.matches("/-").count();
+            }
+            if t.contains("-/") {
+                block_depth = block_depth.saturating_sub(t.matches("-/").count());
+            }
+            continue;
+        }
+        if t.is_empty() || t.starts_with("--") {
+            continue;
+        }
+        if t.starts_with("/-") {
+            block_depth += t.matches("/-").count();
+            block_depth = block_depth.saturating_sub(t.matches("-/").count());
+            continue;
+        }
+        if t == "import Leanings" {
+            return true;
+        }
+        if t.starts_with("import ") || t.starts_with("prelude") || t.starts_with("module") || t.starts_with("public import ") || t.starts_with("meta import ") {
+            continue;
+        }
+        // Lean では import 節より後に import は書けないのでここで打ち切る
+        return false;
+    }
+    false
+}
+
 /// ワークスペース（フォルダ）の中の Leanings の文書（`import Leanings` を含む .lean ファイル）。
 /// 隠しフォルダと `.lake` などは見ない
 #[tauri::command]
@@ -37,12 +76,8 @@ pub fn list_docs(dir: String) -> Result<Vec<String>, String> {
             }
             if p.is_dir() {
                 walk(&p, out, depth + 1);
-            } else if name.ends_with(".lean") {
-                if let Ok(text) = std::fs::read_to_string(&p) {
-                    if text.lines().any(|l| l.trim() == "import Leanings") {
-                        out.push(p.to_string_lossy().into_owned());
-                    }
-                }
+            } else if name.ends_with(".lean") && has_leanings_import(&p) {
+                out.push(p.to_string_lossy().into_owned());
             }
         }
     }
@@ -263,19 +298,30 @@ fn atomic_write(p: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn write_file(path: String, content: String, workspace: Option<String>) -> Result<(), String> {
-    let p = Path::new(&path);
+fn write_file_core(path: &str, content: &str, workspace: Option<&str>) -> Result<(), String> {
+    let p = Path::new(path);
     // 書き手のファイルを空にしない（空にしてよいのは、エディタが作った `f_…` のファイルだけ。ADR 0075・0097）
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if content.is_empty() && !name.starts_with("f_") && std::fs::metadata(p).is_ok_and(|m| m.len() > 0) {
         return Err(tr(&format!("書き手のファイルを空にしようとしたので止めた：{path}"), &format!("Refused to empty a file you wrote: {path}")));
     }
     if let Some(ws) = workspace {
-        crate::backup::before_write(Path::new(&ws), p);
+        crate::backup::before_write(Path::new(ws), p);
     }
     // 大きなファイルを分けると、元のファイルと同じ名前のフォルダに書く（ADR 0095）
-    atomic_write(p, &content)
+    atomic_write(p, content)
+}
+
+#[tauri::command]
+pub fn write_file(
+    watcher: tauri::State<crate::watcher::WatcherState>,
+    path: String,
+    content: String,
+    workspace: Option<String>,
+) -> Result<(), String> {
+    write_file_core(&path, &content, workspace.as_deref())?;
+    watcher.record_own_write(Path::new(&path));
+    Ok(())
 }
 
 /// ワークスペースのコマンド（ADR 0026）：`<dir>/.leanings/commands/*.md`。（ファイル名, 中身）
@@ -473,7 +519,7 @@ mod workspace_tests {
         let _ = std::fs::remove_dir_all(&d);
         let user_file = d.join("Notes/MyDoc.lean");
         let p = user_file.to_string_lossy().into_owned();
-        write_file(p.clone(), "import Leanings\n".into(), None).unwrap();
+        write_file_core(&p, "import Leanings\n", None).unwrap();
         assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "import Leanings\n");
         // 一時ファイルが残っていないこと
         let leftovers: Vec<_> = std::fs::read_dir(user_file.parent().unwrap())
@@ -483,13 +529,13 @@ mod workspace_tests {
             .collect();
         assert!(leftovers.is_empty());
         // 書き手のファイルを空にしようとすると拒否される
-        assert!(write_file(p.clone(), "".into(), None).is_err());
+        assert!(write_file_core(&p, "", None).is_err());
         assert_eq!(std::fs::read_to_string(&user_file).unwrap(), "import Leanings\n");
         // エディタが作った f_ ファイルは空にできる
         let split = d.join("Notes/f_abc.lean");
         let sp = split.to_string_lossy().into_owned();
-        write_file(sp.clone(), "import Leanings\n".into(), None).unwrap();
-        write_file(sp, "".into(), None).unwrap();
+        write_file_core(&sp, "import Leanings\n", None).unwrap();
+        write_file_core(&sp, "", None).unwrap();
         assert_eq!(std::fs::read_to_string(&split).unwrap(), "");
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -501,5 +547,19 @@ mod workspace_tests {
         for bad in ["", "   ", ".", "..", ".hidden", "../escape", "a/b", "a\\b", "foo:bar", "a|b", "a\nb"] {
             assert!(command_path("/ws", bad).is_err(), "should reject {bad:?}");
         }
+    }
+
+    #[test]
+    fn has_leanings_import_checks_header_only() {
+        let d = std::env::temp_dir().join(format!("leanings-imp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ok = d.join("ok.lean");
+        std::fs::write(&ok, "/- comment -/\nimport Mathlib.Data.Nat.Basic\nimport Leanings\nsentence s_1 \"hi\"\n").unwrap();
+        assert!(has_leanings_import(&ok));
+        let fake = d.join("fake.lean");
+        std::fs::write(&fake, "def x := 1\n-- import Leanings\nimport Leanings\n").unwrap();
+        assert!(!has_leanings_import(&fake));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

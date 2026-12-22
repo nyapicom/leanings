@@ -185,10 +185,11 @@ pub(crate) fn fix_workspace_with(dir: &Path, lib: &Path) -> Result<FixResult, St
     }
 
     let from_version = recorded.unwrap_or(0);
-    let has_docs = crate::workspace::list_docs(root.to_string_lossy().into_owned())
-        .map(|v| !v.is_empty())
-        .unwrap_or(false);
-    let need_migrate = has_docs && from_version < FORMAT_VERSION;
+    // すでに最新版なら起動時の無駄な list_docs 全文走査を省く
+    let need_migrate = from_version < FORMAT_VERSION
+        && crate::workspace::list_docs(root.to_string_lossy().into_owned())
+            .map(|v| !v.is_empty())
+            .unwrap_or(false);
     let tc_path = root.join("lean-toolchain");
     let next_tc = std::fs::read(lib.join("lean-toolchain")).ok();
     let toolchain_changed = next_tc.as_deref().is_some_and(|tc| std::fs::read(&tc_path).ok().as_deref() != Some(tc));

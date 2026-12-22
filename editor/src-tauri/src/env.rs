@@ -108,56 +108,62 @@ fn home() -> String {
     }
 }
 
-/// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す
+/// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す（プロセス内でキャッシュ）
 pub(crate) fn full_path() -> String {
-    #[cfg(windows)]
-    {
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        let h = home();
-        if !h.is_empty() {
-            let hp = Path::new(&h);
-            dirs.push(hp.join(".elan").join("bin"));
-            dirs.push(hp.join(".local").join("bin"));
-            dirs.push(hp.join(".claude").join("local"));
-        }
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            if !appdata.is_empty() {
-                dirs.push(Path::new(&appdata).join("npm"));
+    use std::sync::OnceLock;
+    static CACHED: OnceLock<String> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            #[cfg(windows)]
+            {
+                let mut dirs: Vec<PathBuf> = Vec::new();
+                let h = home();
+                if !h.is_empty() {
+                    let hp = Path::new(&h);
+                    dirs.push(hp.join(".elan").join("bin"));
+                    dirs.push(hp.join(".local").join("bin"));
+                    dirs.push(hp.join(".claude").join("local"));
+                }
+                if let Ok(appdata) = std::env::var("APPDATA") {
+                    if !appdata.is_empty() {
+                        dirs.push(Path::new(&appdata).join("npm"));
+                    }
+                }
+                if let Ok(local) = std::env::var("LOCALAPPDATA") {
+                    if !local.is_empty() {
+                        dirs.push(Path::new(&local).join("Programs").join("Git").join("cmd"));
+                    }
+                }
+                if let Ok(pf) = std::env::var("ProgramFiles") {
+                    if !pf.is_empty() {
+                        dirs.push(Path::new(&pf).join("Git").join("cmd"));
+                    }
+                }
+                if let Some(base) = std::env::var_os("PATH") {
+                    dirs.extend(std::env::split_paths(&base));
+                }
+                std::env::join_paths(dirs)
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
             }
-        }
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            if !local.is_empty() {
-                dirs.push(Path::new(&local).join("Programs").join("Git").join("cmd"));
+            #[cfg(not(windows))]
+            {
+                use std::process::Stdio;
+                let h = home();
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+                let login = Command::new(&shell)
+                    .args(["-lc", "printf %s \"$PATH\""])
+                    .stdin(Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                    .unwrap_or_default();
+                let base = std::env::var("PATH").unwrap_or_default();
+                format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
             }
-        }
-        if let Ok(pf) = std::env::var("ProgramFiles") {
-            if !pf.is_empty() {
-                dirs.push(Path::new(&pf).join("Git").join("cmd"));
-            }
-        }
-        if let Some(base) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&base));
-        }
-        std::env::join_paths(dirs)
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
-    }
-    #[cfg(not(windows))]
-    {
-        use std::process::Stdio;
-        let h = home();
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let login = Command::new(&shell)
-            .args(["-lc", "printf %s \"$PATH\""])
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        let base = std::env::var("PATH").unwrap_or_default();
-        format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
-    }
+        })
+        .clone()
 }
 
 pub(crate) fn which(bin: &str, path: &str) -> Option<PathBuf> {

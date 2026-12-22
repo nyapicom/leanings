@@ -166,6 +166,7 @@ pub fn run() {
             backup::restore_backup,
             backup::git_autocommit,
             watcher::watch_workspace,
+            watcher::check_workspace_changes,
             i18n::set_lang
         ])
         .build(tauri::generate_context!())

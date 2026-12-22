@@ -25,7 +25,7 @@ function rowBadge(cls: string, text: string): HTMLElement {
 }
 
 /** 行末に添える外部 URL バッジ（押すとブラウザで開き、ホバーで概要プレビューを出す。ADR 0137） */
-function urlBadge(url: string, fallbackTitle: string): HTMLElement {
+function urlBadge(url: string, getFallbackTitle: () => string): HTMLElement {
   const b = document.createElement('span')
   b.className = 'row-badge url-badge'
   b.textContent = `${urlHost(url)} ↗`
@@ -37,7 +37,7 @@ function urlBadge(url: string, fallbackTitle: string): HTMLElement {
     hideUrlPreview()
     openExternalUrl(url)
   }
-  b.onmouseenter = () => showUrlPreview(b, url, fallbackTitle)
+  b.onmouseenter = () => showUrlPreview(b, url, getFallbackTitle())
   b.onmouseleave = () => scheduleHideUrlPreview()
   return b
 }
@@ -87,11 +87,13 @@ export const FoldMarks = Extension.create({
   name: 'foldMarks',
   addProseMirrorPlugins() {
     const editor = this.editor
+    let cache: { doc: PMNode; set: DecorationSet } | null = null
     return [
       new Plugin({
         key: new PluginKey('foldMarks'),
         props: {
           decorations(state) {
+            if (cache && cache.doc === state.doc) return cache.set
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
@@ -105,8 +107,9 @@ export const FoldMarks = Extension.create({
               if (a.typical) add('typical', () => rowBadge('typical', T.editor.typical))
               if (typeof a.url === 'string' && a.url) {
                 const url = a.url
-                const fallback = displayText(get(store.outline, id)?.text ?? '', (x) => get(store.outline, x)?.text)
-                add(`url:${url}`, () => urlBadge(url, fallback))
+                add(`url:${url}`, () =>
+                  urlBadge(url, () => displayText(get(store.outline, id)?.text ?? '', (x) => get(store.outline, x)?.text)),
+                )
               }
               if (a.collapsed || a.opened)
                 add(a.opened ? 'opened' : 'collapsed', () =>
@@ -139,7 +142,9 @@ export const FoldMarks = Extension.create({
                 )
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, set }
+            return set
           },
         },
       }),
@@ -155,6 +160,7 @@ export const statusKey = new PluginKey<Record<string, string>>('status')
 export const Status = Extension.create({
   name: 'status',
   addProseMirrorPlugins() {
+    let cache: { doc: PMNode; errors: Record<string, string>; set: DecorationSet } | null = null
     return [
       new Plugin<Record<string, string>>({
         key: statusKey,
@@ -165,6 +171,11 @@ export const Status = Extension.create({
         props: {
           decorations(state) {
             const errors = statusKey.getState(state) ?? {}
+            if (cache && cache.doc === state.doc && cache.errors === errors) return cache.set
+            if (!Object.keys(errors).length) {
+              cache = { doc: state.doc, errors, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name === 'listItem' && errors[n.attrs.id]) {
@@ -172,7 +183,9 @@ export const Status = Extension.create({
               }
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, errors, set }
+            return set
           },
         },
       }),
@@ -191,6 +204,7 @@ export const provedKey = new PluginKey<ProvedState>('proved')
 export const Proved = Extension.create({
   name: 'proved',
   addProseMirrorPlugins() {
+    let cache: { doc: PMNode; st: ProvedState | undefined; structVer: number; equiv: unknown; refs: unknown; set: DecorationSet } | null = null
     return [
       new Plugin<ProvedState>({
         key: provedKey,
@@ -201,9 +215,15 @@ export const Proved = Extension.create({
         props: {
           decorations(state) {
             const st = provedKey.getState(state)
+            const structVer = store.structureVersion
+            const eqMap = store.layout.equiv
+            if (cache && cache.doc === state.doc && cache.st === st && cache.structVer === structVer && cache.equiv === eqMap && cache.refs === store.refs) {
+              return cache.set
+            }
             const done = new Set(st?.done ?? [])
             const est = new Set(st?.established ?? [])
-            const equiv = provedEquiv(store.layout.equiv, done)
+            const equiv = provedEquiv(eqMap, done)
+            const bMap = basisMap(st)
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
@@ -234,7 +254,7 @@ export const Proved = Extension.create({
               if (n.attrs.id && est.has(n.attrs.id)) cls.push('established')
               // 前提から導いた（ADR 0085・0108）：定理でも主張でもなく、前提の欄の前提からこの文まで途中がすべて証明済みの文。
               // 左に緑の →（欄も緑）。自分の組だけ済んだ文は欄と同じく青い →
-              else if (n.attrs.id && !n.attrs.claimed && basisMap(st).get(n.attrs.id)?.proved)
+              else if (n.attrs.id && !n.attrs.claimed && bMap.get(n.attrs.id)?.proved)
                 cls.push('follows-proved')
               if (n.attrs.rel === '⇔' && equiv.has(n.attrs.id)) cls.push('equiv-proved')
               // 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾
@@ -251,7 +271,9 @@ export const Proved = Extension.create({
               if (cls.length) decos.push(Decoration.node(pos, pos + n.nodeSize, { class: cls.join(' ') }))
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, st, structVer, equiv: eqMap, refs: store.refs, set }
+            return set
           },
         },
       }),
@@ -266,18 +288,32 @@ export const Proved = Extension.create({
  */
 /** proved：結論から欄の前提（groups のいずれかの組）まで、途中もすべて Lean で導いてある（欄を緑にする。ADR 0107・0110） */
 type BasisOf = { groups: string[][]; proved: boolean }
-let basisCache: { o: unknown; st: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
+let basisCache: { structVer: number; st: unknown; refs: unknown; map: Map<string, BasisOf> } | null = null
 function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
+  const structVer = store.structureVersion
+  if (basisCache && basisCache.structVer === structVer && basisCache.st === st && basisCache.refs === store.refs) return basisCache.map
   const o = store.outline
-  if (basisCache && basisCache.o === o && basisCache.st === st && basisCache.refs === store.refs) return basisCache.map
   const est = new Set(st?.established ?? [])
-  const done = st?.done ?? []
-  const used = new Map(Object.entries(st?.used ?? {}))
-  const doneGroups = (x: string) => {
-    const out = done.filter((k) => k.startsWith(x + '|')).map((k) => k.slice(x.length + 1).split(' ').filter(Boolean))
-    for (const [k, u] of used) if (k.startsWith(x + '|')) out.push(u)
-    return out
+  const doneById = new Map<string, string[][]>()
+  for (const k of st?.done ?? []) {
+    const bar = k.indexOf('|')
+    if (bar < 0) continue
+    const x = k.slice(0, bar)
+    const ps = k.slice(bar + 1).split(' ').filter(Boolean)
+    const list = doneById.get(x)
+    if (list) list.push(ps)
+    else doneById.set(x, [ps])
   }
+  const used = new Map(Object.entries(st?.used ?? {}))
+  for (const [k, u] of used) {
+    const bar = k.indexOf('|')
+    if (bar < 0) continue
+    const x = k.slice(0, bar)
+    const list = doneById.get(x)
+    if (list) list.push(u)
+    else doneById.set(x, [u])
+  }
+  const doneGroups = (x: string) => doneById.get(x) ?? []
   const map = new Map<string, BasisOf>()
   for (const s of o.sentences)
     if (s.froms.some((g) => g.length)) {
@@ -285,7 +321,7 @@ function basisMap(st: ProvedState | undefined): Map<string, BasisOf> {
       const f = foundation(o, s.id, est, doneGroups, used, store.refs)
       if (f.basisGroups.length) map.set(s.id, { groups: f.basisGroups, proved: f.proved })
     }
-  basisCache = { o, st, refs: store.refs, map }
+  basisCache = { structVer, st, refs: store.refs, map }
   return map
 }
 
@@ -423,15 +459,20 @@ export const Basis = Extension.create({
   name: 'basis',
   addProseMirrorPlugins() {
     const editor = this.editor
+    let cache: { doc: PMNode; o: unknown; st: ProvedState | undefined; map: Map<string, BasisOf>; set: DecorationSet } | null = null
     return [
       new Plugin({
         key: new PluginKey('basis'),
         props: {
           decorations(state) {
-            const map = basisMap(provedKey.getState(state))
-            if (!map.size) return DecorationSet.empty
+            const st = provedKey.getState(state)
+            const map = basisMap(st)
             const o = store.outline
-            const label = (x: string) => get(o, x)?.text ?? x
+            if (cache && cache.doc === state.doc && cache.o === o && cache.st === st && cache.map === map) return cache.set
+            if (!map.size) {
+              cache = { doc: state.doc, o, st, map, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const seen = new Set<string>()
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
@@ -446,54 +487,61 @@ export const Basis = Extension.create({
               // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
               const groups = bo?.groups ?? []
               if (!groups.length) return true
-              const box = document.createElement('div')
-              box.className = bo?.proved ? 'basis proved' : 'basis'
-              box.contentEditable = 'false'
-              box.dataset.key = n.attrs.key
               const key = n.attrs.key as string
-              const head = document.createElement('div')
-              head.className = 'basis-head'
-              const headText = document.createElement('span')
-              headText.textContent = T.editor.basis
-              const add = document.createElement('button')
-              add.type = 'button'
-              add.className = 'basis-add'
-              add.textContent = '+'
-              add.title = T.editor.basisAdd
-              add.onmousedown = (e) => {
-                e.preventDefault()
-                basisActions.add(id)
-              }
-              head.append(headText, add)
-              box.append(head)
-              groups.forEach((g, gi) => {
-                if (gi > 0) {
-                  const or = document.createElement('div')
-                  or.className = 'basis-or'
-                  or.textContent = T.editor.basisOr
-                  box.append(or)
-                }
-                for (const x of g) box.append(basisRow(editor, x, id, key))
-              })
+              const proved = !!bo?.proved
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
               const allIds = [...new Set(groups.flat())]
               const texts = allIds.map((x) => get(o, x)?.text ?? '').join('\u0000')
               const directSig = allIds.map((x) => (isDirectPremise(o, id, x) ? '1' : '0')).join('')
               const gsig = groups.map((g) => g.join(' ')).join('/')
+              // DOM 生成は遅延工場関数にして、キー一致時の無駄な createElement を完全に省く
+              const makeBox = () => {
+                const box = document.createElement('div')
+                box.className = proved ? 'basis proved' : 'basis'
+                box.contentEditable = 'false'
+                box.dataset.key = key
+                const head = document.createElement('div')
+                head.className = 'basis-head'
+                const headText = document.createElement('span')
+                headText.textContent = T.editor.basis
+                const add = document.createElement('button')
+                add.type = 'button'
+                add.className = 'basis-add'
+                add.textContent = '+'
+                add.title = T.editor.basisAdd
+                add.onmousedown = (e) => {
+                  e.preventDefault()
+                  basisActions.add(id)
+                }
+                head.append(headText, add)
+                box.append(head)
+                groups.forEach((g, gi) => {
+                  if (gi > 0) {
+                    const or = document.createElement('div')
+                    or.className = 'basis-or'
+                    or.textContent = T.editor.basisOr
+                    box.append(or)
+                  }
+                  for (const x of g) box.append(basisRow(editor, x, id, key))
+                })
+                return box
+              }
               decos.push(
-                Decoration.widget(pos, box, {
+                Decoration.widget(pos, makeBox, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${bo?.proved ? 1 : 0}`,
+                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${proved ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),
                 // 欄の縦線を結論の行の記号へ下ろし、欄がどの文の前提かを示す（ADR 0106）
-                Decoration.node(pos, pos + n.nodeSize, { class: bo?.proved ? 'has-basis basis-proved' : 'has-basis' }),
+                Decoration.node(pos, pos + n.nodeSize, { class: proved ? 'has-basis basis-proved' : 'has-basis' }),
               )
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, o, st, map, set }
+            return set
           },
         },
       }),
@@ -529,6 +577,7 @@ function lockedParagraphs(doc: PMNode, lines: Record<string, string>): { from: n
 export const Running = Extension.create({
   name: 'running',
   addProseMirrorPlugins() {
+    let cache: { doc: PMNode; run: RunningState | undefined; set: DecorationSet } | null = null
     return [
       new Plugin<RunningState>({
         key: runningKey,
@@ -558,7 +607,11 @@ export const Running = Extension.create({
         props: {
           decorations(state) {
             const run = runningKey.getState(state)
-            if (!run || (!Object.keys(run.lines).length && !run.labels.length)) return DecorationSet.empty
+            if (cache && cache.doc === state.doc && cache.run === run) return cache.set
+            if (!run || (!Object.keys(run.lines).length && !run.labels.length)) {
+              cache = { doc: state.doc, run, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const decos: Decoration[] = []
             const labeled = new Set<string>()
             state.doc.descendants((n, pos) => {
@@ -596,7 +649,9 @@ export const Running = Extension.create({
                 }
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, run, set }
+            return set
           },
         },
       }),
@@ -610,6 +665,7 @@ export const highlightKey = new PluginKey<Record<string, string>>('highlight')
 export const Highlight = Extension.create({
   name: 'highlight',
   addProseMirrorPlugins() {
+    let cache: { doc: PMNode; marks: Record<string, string>; set: DecorationSet } | null = null
     return [
       new Plugin<Record<string, string>>({
         key: highlightKey,
@@ -620,7 +676,11 @@ export const Highlight = Extension.create({
         props: {
           decorations(state) {
             const marks = highlightKey.getState(state) ?? {}
-            if (!Object.keys(marks).length) return DecorationSet.empty
+            if (cache && cache.doc === state.doc && cache.marks === marks) return cache.set
+            if (!Object.keys(marks).length) {
+              cache = { doc: state.doc, marks, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
@@ -628,7 +688,9 @@ export const Highlight = Extension.create({
               if (cls) decos.push(Decoration.node(pos + 1, pos + 1 + n.firstChild!.nodeSize, { class: cls }))
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, marks, set }
+            return set
           },
         },
       }),
@@ -646,6 +708,7 @@ export const staleFormalActions: { open: (id: string) => void } = { open: () => 
 export const StaleFormal = Extension.create({
   name: 'staleFormal',
   addProseMirrorPlugins() {
+    let cache: { doc: PMNode; map: StaleMap | undefined; set: DecorationSet } | null = null
     return [
       new Plugin<StaleMap>({
         key: staleFormalKey,
@@ -656,7 +719,11 @@ export const StaleFormal = Extension.create({
         props: {
           decorations(state) {
             const map = staleFormalKey.getState(state)
-            if (!map || !Object.keys(map).length) return DecorationSet.empty
+            if (cache && cache.doc === state.doc && cache.map === map) return cache.set
+            if (!map || !Object.keys(map).length) {
+              cache = { doc: state.doc, map, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const o = store.outline
             const label = (x: string) => get(o, x)?.text ?? x
             const decos: Decoration[] = []
@@ -693,7 +760,9 @@ export const StaleFormal = Extension.create({
               )
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, map, set }
+            return set
           },
         },
       }),

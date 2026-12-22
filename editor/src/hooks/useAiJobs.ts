@@ -280,6 +280,19 @@ export function useAiJobs({
         .filter((d) => d.severity === 1)
         .map((d) => describeError(keys, { line: d.range.start.line, message: d.message }))
     })
+    // 単一ファイルで LSP が最新ソースの診断をすでに持っていれば、変更前ベースラインの lean_check 起動を省く
+    let baseErrors: Set<string> | undefined
+    if (initial.paths.length === 1) {
+      const fp = initial.paths[0]
+      if (lastTexts.current.get(fp) === source && fileDiags.current.has(fp)) {
+        const keys = commandKeys(source)
+        baseErrors = new Set(
+          (fileDiags.current.get(fp) ?? [])
+            .filter((d) => d.severity === 1)
+            .map((d) => `${keys[d.range.start.line]}\u0000${d.message}`),
+        )
+      }
+    }
     const title = job.result.title
     const id = job.id
     const ws = workspaceRef.current
@@ -295,6 +308,7 @@ export function useAiJobs({
       toSource,
       currentModules: curMathlib,
       getAvailableModules: curMathlib !== null ? () => invoke<string[]>('mathlib_modules', { dir: ws }) : undefined,
+      baseErrors,
     }, ids)
     await new Promise((r) => setTimeout(r, 0))
     const done = jobsRef.current.find((j) => j.id === id)

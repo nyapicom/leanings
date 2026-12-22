@@ -55,6 +55,8 @@ export interface RunDeps {
   currentModules?: readonly string[] | null
   /** ワークスペースで使える Mathlib のモジュール一覧（提案があったときだけ呼ぶ。存在確認と近い候補に使う） */
   getAvailableModules?: () => Promise<readonly string[]>
+  /** すでに LSP で検証済みの変更前エラー集合（`${cmdKey}\u0000${message}`）。渡せば変更前 source の leanCheck を省ける */
+  baseErrors?: ReadonlySet<string>
 }
 
 /**
@@ -128,9 +130,10 @@ export async function runAiCommand(
   let available: readonly string[] | null = null
   let availableSet: Set<string> | null = null
   try {
-    // 入れる前のエラー（案で新しく出たものだけを見るため）
-    const base = await leanCheck(source)
-    const old = new Set(base.filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
+    // 入れる前のエラー（案で新しく出たものだけを見るため）。LSP 診断があれば変更前のコールドスタート検証を省く
+    const old: ReadonlySet<string> = deps.baseErrors
+      ? deps.baseErrors
+      : new Set((await leanCheck(source)).filter((m) => m.severity === 'error').map((m) => `${srcKeys[m.line]}\u0000${m.message}`))
     for (let round = 0; ; round++) {
       // 提案されたモジュールがワークスペースの Mathlib に実在するか確かめる（ADR 0113）
       if (modules.length && !availableSet && deps.getAvailableModules) {

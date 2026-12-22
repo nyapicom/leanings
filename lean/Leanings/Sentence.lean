@@ -139,6 +139,13 @@ structure ProofEntry where
 initialize formalExt : SimplePersistentEnvExtension FormalEntry (Array FormalEntry) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
 
+/-- 形式化済みの文 ID の集合（import 先も含む）。証明コマンドごとの全件走査を避ける（O(1) 参照） -/
+initialize formalIdExt : SimplePersistentEnvExtension Name (Std.HashSet Name) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun s n => s.insert n
+    addImportedFn := fun arrs => arrs.foldl (fun s a => a.foldl (fun s n => s.insert n) s) {}
+  }
+
 initialize proofExt : SimplePersistentEnvExtension ProofEntry (Array ProofEntry) ←
   registerSimplePersistentEnvExtension { addEntryFn := Array.push, addImportedFn := fun _ => #[] }
 
@@ -157,9 +164,11 @@ syntax (name := sentenceFormalCmd) "sentence " ident " ≝ " term : command
   let t : Term := ⟨stx[3]⟩
   elabCommand (← `(def $idStx := $t))
   let range := stx.getRange?.getD ⟨0, 0⟩
-  modifyEnv fun env => formalExt.addEntry env {
-    id := idStx.getId, text := sourceOf stx[3]
-    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  modifyEnv fun env =>
+    let env := formalIdExt.addEntry env idStx.getId
+    formalExt.addEntry env {
+      id := idStx.getId, text := sourceOf stx[3]
+      startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 /--
 名前を置く文（ADR 0081）：`sentence s_x ∷ 型` は、中身の分からない定数 `s_x : 型` を置く（`opaque`。axiom ではなく、
@@ -173,9 +182,11 @@ syntax (name := sentenceDeclCmd) "sentence " ident " ∷ " term : command
   let t : Term := ⟨stx[3]⟩
   elabCommand (← `(opaque $idStx : $t))
   let range := stx.getRange?.getD ⟨0, 0⟩
-  modifyEnv fun env => formalExt.addEntry env {
-    id := idStx.getId, text := "∷ " ++ sourceOf stx[3]
-    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  modifyEnv fun env =>
+    let env := formalIdExt.addEntry env idStx.getId
+    formalExt.addEntry env {
+      id := idStx.getId, text := "∷ " ++ sourceOf stx[3]
+      startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 /--
 宣言ブロックの形式化（ADR 0130）：`sentence s_x ⦃ ... ⦄` は、文 `s_x` に結びつく任意の Lean 4 コマンド
@@ -222,9 +233,11 @@ private def newTopDecls (before after : PHashMap Name ConstantInfo) : Array Name
     | _, _ => pure (sourceOf stx[3])
   -- ブロック外側の先頭・末尾の空行だけ外す（先頭行の2文字字下げも含め、行単位で dedent できるよう整える）
   let body := (body.dropWhile (· == '\n') |>.dropEndWhile (fun c => c == ' ' || c == '\t' || c == '\n' || c == '\r')).toString
-  modifyEnv fun env => formalExt.addEntry env {
-    id := idStx.getId, text := body, isBlock := true, decls
-    startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
+  modifyEnv fun env =>
+    let env := formalIdExt.addEntry env idStx.getId
+    formalExt.addEntry env {
+      id := idStx.getId, text := body, isBlock := true, decls
+      startPos := range.start.byteIdx, stopPos := range.stop.byteIdx }
 
 /-- import した文書（先祖のスコープ。ADR 0063）の記録 -/
 def importedEntries {α : Type} [Inhabited α] (ext : SimplePersistentEnvExtension α (Array α)) (env : Environment) : Array α :=
@@ -249,7 +262,7 @@ private def elabSentenceProofWith (idStx : Ident) (ps : Array Ident) (t : Term) 
     unless env.contains p.getId do
       record .anonymous
       throwErrorAt p "{if en then s!"Sentence {p.getId} does not exist" else s!"文 {p.getId} がない"}"
-  let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+  let formal : Std.HashSet Name := formalIdExt.getState env
   let err ← runTermElabM fun _ => do
     let shown (c : Name) (e : Expr) : MetaM Expr := do
       if formal.contains c then return (← Meta.unfoldDefinition? e).getD e else return e
@@ -313,10 +326,22 @@ syntax (name := sentenceCmd)
       let k := (firstAtom it[0]).getD ""
       (if k == "\\" then "∖" else k, it[1].getId)
   let idStx : Ident := ⟨id⟩
-  let textStx : StrLit := ⟨stx[2]⟩
-  -- 形式化（`sentence <ID> ≝ …`）が前にあれば、定数はもうある
+  -- 形式化（`sentence <ID> ≝ …`）が前にあれば、定数はもうある。
+  -- 未形式化文はマクロ展開・TermElab を通さず直接 def を追加し、多数文での elaboration コストを抑える
   unless (← getEnv).contains idStx.getId do
-    elabCommand (← `(def $idStx : Prop := Leanings.Stmt (Leanings.parseText $textStx)))
+    let declName := idStx.getId
+    let val := mkApp (mkConst ``Leanings.Stmt) (mkApp (mkConst ``Leanings.parseText) (.lit (.strVal text)))
+    liftCoreM do
+      let env ← getEnv
+      addDecl (.defnDecl {
+        name := declName
+        levelParams := []
+        type := .sort .zero
+        value := val
+        hints := .regular (getMaxHeight env val + 1)
+        safety := .safe
+      })
+      addDeclarationRangesFromSyntax declName stx idStx
   let range := stx.getRange?.getD ⟨0, 0⟩
   modifyEnv fun env => sentenceExt.addEntry env {
     id := id.getId, text, url, claimed := isClaimed, froms, items
@@ -427,7 +452,7 @@ private def elabRelProofWith (parentStx : Ident) (relKind : String) (relName? : 
   unless env.contains childId do
     record .anonymous
     throwErrorAt childStx "{if en then s!"Sentence {childId} does not exist" else s!"文 {childId} がない"}"
-  let formal : Std.HashSet Name := (importedEntries formalExt env ++ formalExt.getState env).foldl (fun s f => s.insert f.id) {}
+  let formal : Std.HashSet Name := formalIdExt.getState env
   let meaningTerm? : Option Term ← match relName? with
     | none => pure none
     | some rStx =>

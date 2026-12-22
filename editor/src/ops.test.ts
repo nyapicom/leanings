@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { dropUnusedPremises, get, placeUnder, setRels, unusedPremises } from './ops.ts'
+import { dropUnusedPremises, get, placeUnder, setRels, unusedPremises, update } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -66,4 +66,14 @@ test('文を選んだ文の子に移す・参照を置く（ADR 0078）', () => 
   assert.deepEqual(get(r, 'Q')!.items, [{ kind: '•', id: 'x' }, { kind: '+', id: 'b' }])
   // 同じ親へ移すのは何もしない
   assert.deepEqual(placeUnder(o, [{ id: 'x', parent: 'Q', rel: { kind: '•' } }], 'Q', 'move'), o)
+})
+
+test('update は対象文だけを複製し、他の文は参照を共有して元を破壊しない', () => {
+  const o = doc(s('A', { items: [{ kind: '•', id: 'B' }] }), s('B'), s('C'))
+  const n = update(o, 'B', (x) => void (x.text = 'updated'))
+  assert.equal(get(o, 'B')!.text, 'B')
+  assert.equal(get(n, 'B')!.text, 'updated')
+  assert.notEqual(get(o, 'B'), get(n, 'B'))
+  assert.equal(get(o, 'A'), get(n, 'A'))
+  assert.equal(get(o, 'C'), get(n, 'C'))
 })

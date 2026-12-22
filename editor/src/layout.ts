@@ -376,6 +376,22 @@ export function ancestry(roots: Occ[], id: string): string[] | null {
     .map((p) => p.slice(p.indexOf(':') + 1))
 }
 
+/**
+ * すべての文の祖先（根から親まで）を 1 パス O(N) で求める（⌘P などの一覧生成用）。
+ * 各文 ID の最初の非 mirror 出現の祖先配列を返す
+ */
+export function ancestryMap(roots: Occ[]): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  const walk = (occ: Occ, path: string[]) => {
+    if (!occ.mirror && !out.has(occ.id)) out.set(occ.id, path)
+    if (!occ.children.length) return
+    const next = [...path, occ.id]
+    for (const c of occ.children) walk(c, next)
+  }
+  for (const r of roots) walk(r, [])
+  return out
+}
+
 /** 表示の順に並べた出現 */
 export function flatten(roots: Occ[]): Occ[] {
   const out: Occ[] = []

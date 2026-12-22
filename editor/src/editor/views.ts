@@ -2,6 +2,7 @@
 // 中身は views.ts の viewFrame（sandbox の iframe）。付ける・外すの保存は App が行い、ここには viewsKey で渡す
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
+import type { Node as PMNode } from '@tiptap/pm/model'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { T } from '../i18n/index.ts'
 import type { AttachedImage } from '../store.ts'
@@ -95,6 +96,7 @@ export const Views = Extension.create({
       const folded = fold ? [...st.folded, id] : st.folded.filter((x) => x !== id)
       editor.view.dispatch(editor.state.tr.setMeta(viewsKey, { ...st, folded }))
     }
+    let cache: { doc: PMNode; st: ViewsState | undefined; set: DecorationSet } | null = null
     return [
       new Plugin<ViewsState>({
         key: viewsKey,
@@ -105,7 +107,11 @@ export const Views = Extension.create({
         props: {
           decorations(state) {
             const st = viewsKey.getState(state)
-            if (!st || (!Object.keys(st.views).length && !Object.keys(st.images).length)) return DecorationSet.empty
+            if (cache && cache.doc === state.doc && cache.st === st) return cache.set
+            if (!st || (!Object.keys(st.views).length && !Object.keys(st.images).length)) {
+              cache = { doc: state.doc, st, set: DecorationSet.empty }
+              return DecorationSet.empty
+            }
             const seen = new Set<string>()
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
@@ -175,7 +181,9 @@ export const Views = Extension.create({
               )
               return true
             })
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            cache = { doc: state.doc, st, set }
+            return set
           },
         },
       }),

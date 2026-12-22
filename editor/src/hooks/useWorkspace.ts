@@ -24,6 +24,8 @@ import { dropUnshown, hintHere, provedKey, pullTexts, render, staleFormalKey, st
 const DEBOUNCE_MS = 400
 // 形式化ズレ検知のデバウンス（毎打鍵での全走査を避ける。ADR 0126）
 const STALE_DEBOUNCE_MS = 350
+// インクリメンタル診断の連続到着をまとめるバッチ間隔
+const DIAG_BATCH_MS = 40
 // 書くのが止まってから自動コミットするまで（ADR 0097）
 const AUTOCOMMIT_MS = 5 * 60 * 1000
 // 初回読み込み時に言語サーバーへ並列投入する上限（LRU 上限以下に抑える）
@@ -106,6 +108,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   const version = useRef(1)
   const timer = useRef<number | undefined>(undefined)
   const staleTimer = useRef<number | undefined>(undefined)
+  const diagTimer = useRef<number | undefined>(undefined)
   const lastOutlineRef = useRef<Outline>(store.outline)
 
   // バックアップの方式と、自動コミットを待つ時計（ADR 0097）
@@ -202,6 +205,9 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
 
   /** ファイルごとの Lean の結果をまとめて画面に反映する */
   const applyAll = useCallback(() => {
+    clearTimeout(diagTimer.current)
+    diagTimer.current = undefined
+    setDiags([...fileDiags.current].flatMap(([path, ds]) => ds.map((x) => ({ path, d: x }))))
     const files = [...fileDocs.current.entries()]
     const doc = mergeDocs(files.map(([, d]) => d))
     lastDoc.current = doc
@@ -296,16 +302,22 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       setChecking(true)
       setStatus(T.app.checking)
       try {
-        for (const [p, text] of changed) {
-          lastTexts.current.set(p, text)
-          // ガイド表示中の一時編集はディスクへ保存せず、LSP 上のメモリ変更だけで確かめる（ADR 0127）
-          if (!isGuideRef.current) {
-            await invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })
-          }
+        for (const [p, text] of changed) lastTexts.current.set(p, text)
+        // ガイド表示中の一時編集はディスクへ保存せず、LSP 上のメモリ変更だけで確かめる（ADR 0127）
+        if (!isGuideRef.current) {
+          await Promise.all(
+            [...changed].map(([p, text]) => invoke('write_file', { path: p, content: text, workspace: workspaceRef.current })),
+          )
         }
         await Promise.all([...changed].filter(([p]) => !reopen.has(p)).map(([p, text]) => check(p, text)))
-        const order = [...reopen].sort((a, b) => dependentsOf(imports, [b]).size - dependentsOf(imports, [a]).size)
-        for (const p of order) await check(p, lastTexts.current.get(p) ?? '', true)
+        // 依存先ファイルはトポロジカル層ごとに並列で reopen する（依存先が済んだファイルどうしを同時にチェック）
+        const pendingReopen = new Set(reopen)
+        while (pendingReopen.size > 0) {
+          const wave = [...pendingReopen].filter((p) => !(imports.get(p) ?? []).some((dep) => pendingReopen.has(dep)))
+          const batch = wave.length ? wave : [[...pendingReopen][0]]
+          await Promise.all(batch.map((p) => check(p, lastTexts.current.get(p) ?? '', true)))
+          for (const p of batch) pendingReopen.delete(p)
+        }
         cleanOutlineRef.current = store.outline
       } catch (e) {
         return setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
@@ -410,10 +422,18 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   useEffect(() => {
     lean.current.onDiagnostics = (p, d) => {
       fileDiags.current.set(p, d)
-      setDiags([...fileDiags.current].flatMap(([path, ds]) => ds.map((d) => ({ path, d }))))
-      if (lastDoc.current) applyAll()
+      clearTimeout(diagTimer.current)
+      diagTimer.current = window.setTimeout(() => {
+        diagTimer.current = undefined
+        setDiags([...fileDiags.current].flatMap(([path, ds]) => ds.map((x) => ({ path, d: x }))))
+        if (lastDoc.current) applyAll()
+      }, DIAG_BATCH_MS)
     }
     lean.current.onExit = () => setStatus(T.lsp.exited)
+    return () => {
+      clearTimeout(diagTimer.current)
+      diagTimer.current = undefined
+    }
   }, [applyAll, setStatus])
 
   /** ワークスペースを開く（開き直す）。書きかけは先に保存する */
@@ -625,11 +645,38 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       }
       checkingExternalRef.current = true
       try {
-        const list: string[] = await invoke('list_docs', { dir })
-        if (workspaceRef.current !== dir) return
-        const entries = await mapLimit(list, LOAD_CONCURRENCY, async (p) => [p, await invoke<string>('read_file', { path: p })] as const)
-        if (workspaceRef.current !== dir) return
-        const diskDocs = new Map<string, string>(entries)
+        let diskDocs: Map<string, string>
+        // 監視イベントで既知の文書ファイルだけが通知されたときは、該当ファイルだけを読んで全件走査を省く
+        const allKnownDocs =
+          notifiedPaths.length > 0 && notifiedPaths.every((p) => lastTexts.current.has(p))
+        if (allKnownDocs) {
+          let fallbackFull = false
+          const next = new Map(lastTexts.current)
+          await mapLimit(notifiedPaths, LOAD_CONCURRENCY, async (p) => {
+            try {
+              const content = await invoke<string>('read_file', { path: p })
+              if (content.split('\n').some((l) => l.trim() === 'import Leanings')) next.set(p, content)
+              else fallbackFull = true
+            } catch {
+              fallbackFull = true
+            }
+          })
+          if (fallbackFull) {
+            const list: string[] = await invoke('list_docs', { dir })
+            if (workspaceRef.current !== dir) return
+            const entries = await mapLimit(list, LOAD_CONCURRENCY, async (p) => [p, await invoke<string>('read_file', { path: p })] as const)
+            if (workspaceRef.current !== dir) return
+            diskDocs = new Map<string, string>(entries)
+          } else {
+            diskDocs = next
+          }
+        } else {
+          const list: string[] = await invoke('list_docs', { dir })
+          if (workspaceRef.current !== dir) return
+          const entries = await mapLimit(list, LOAD_CONCURRENCY, async (p) => [p, await invoke<string>('read_file', { path: p })] as const)
+          if (workspaceRef.current !== dir) return
+          diskDocs = new Map<string, string>(entries)
+        }
         const { docChanged, auxChanged } = classifyExternalChanges(lastTexts.current, diskDocs, notifiedPaths)
         if (!docChanged.length && !auxChanged.length) {
           if (externalPendingRef.current) setExternalBoth(null)
@@ -679,7 +726,16 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       () => {},
     )
     const onFocus = () => {
-      if (workspaceRef.current) void checkExternalRef.current([])
+      const dir = workspaceRef.current
+      if (!dir || loadingRef.current || isGuideRef.current) return
+      // まずメタデータだけで差分を確認し、変化がなければ全ファイル読み込みを省く
+      void invoke<string[]>('check_workspace_changes', { dir })
+        .then((paths) => {
+          if (paths.length > 0 && workspaceRef.current === dir) {
+            void checkExternalRef.current(paths)
+          }
+        })
+        .catch(() => {})
     }
     window.addEventListener('focus', onFocus)
     return () => {

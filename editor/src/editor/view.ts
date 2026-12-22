@@ -1,7 +1,7 @@
 // 出現（項目）とモデルの対応：カーソルのある出現、モデルからの描き直し、打った本文のモデルへの写し。
 // 1つの項目が1つの出現。同じ文は何か所にも出る（展開するのは最初の1か所だけ）。
 import type { Editor, JSONContent } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
+import { TextSelection, type Transaction } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { isTypical, parsePieces, relationOf, piecesToText, type Outline, type Piece, type Sentence } from '../model.ts'
 import type { Occ, Rel } from '../layout.ts'
@@ -196,29 +196,68 @@ let pendingOccSync = false
 
 /**
  * エディタで打った本文をモデルへ写す。同じ文の他の出現と、その文へのリンクの表示も合わせる。
- * 日本語の変換中は他の出現を書き換えない（変換が終わった後の入力で合わせる）
+ * 日本語の変換中は他の出現を書き換えない（変換が終わった後の入力で合わせる）。
+ * tr が渡された場合は変更範囲と重なる行だけを見て O(変更行数) で済ませる
  */
-export function pullTexts(editor: Editor) {
+export function pullTexts(editor: Editor, tr?: Transaction) {
   if (store.rendering) return
   const changed = new Map<string, string>()
-  const here = currentOcc(editor)
-  // カーソルのある出現を優先する（ソートせずに先頭だけ先に見る）
-  if (here && here.id) {
-    const t = paragraphText(here.node.firstChild)
-    const s = get(store.outline, here.id)
-    if (s && s.text !== t) changed.set(here.id, t)
-  }
-  for (const r of rows(editor.state.doc)) {
-    const id = r.node.attrs.id as string | null
-    if (!id || changed.has(id)) continue
-    const t = paragraphText(r.node.firstChild)
+  const checkNode = (node: PMNode) => {
+    const id = node.attrs.id as string | null
+    if (!id || changed.has(id)) return
+    const t = paragraphText(node.firstChild)
     const s = get(store.outline, id)
     if (s && s.text !== t) changed.set(id, t)
+  }
+  const here = currentOcc(editor)
+  // カーソルのある出現を優先する（ソートせずに先頭だけ先に見る）
+  if (here && here.id) checkNode(here.node)
+  if (tr) {
+    if (tr.docChanged) {
+      const doc = editor.state.doc
+      const checkedPos = new Set<number>()
+      if (here) checkedPos.add(here.pos)
+      const checkAt = (pos: number) => {
+        const clamped = Math.max(0, Math.min(pos, doc.content.size))
+        const $p = doc.resolve(clamped)
+        for (let d = $p.depth; d > 0; d--) {
+          const n = $p.node(d)
+          if (n.type.name === 'listItem') {
+            const p = $p.before(d)
+            if (!checkedPos.has(p)) {
+              checkedPos.add(p)
+              checkNode(n)
+            }
+            break
+          }
+        }
+      }
+      for (let i = 0; i < tr.steps.length; i++) {
+        const tail = tr.mapping.slice(i + 1)
+        tr.steps[i].getMap().forEach((_oldFrom, _oldTo, newFrom, newTo) => {
+          const from = Math.max(0, Math.min(tail.map(newFrom, -1), doc.content.size))
+          const to = Math.max(from, Math.min(tail.map(newTo, 1), doc.content.size))
+          checkAt(from)
+          if (to > from) {
+            checkAt(to)
+            doc.nodesBetween(from, to, (n, pos) => {
+              if (n.type.name === 'listItem' && !checkedPos.has(pos)) {
+                checkedPos.add(pos)
+                checkNode(n)
+              }
+              return true
+            })
+          }
+        })
+      }
+    }
+  } else {
+    for (const r of rows(editor.state.doc)) checkNode(r.node)
   }
   if (changed.size) {
     let o = store.outline
     for (const [id, t] of changed) o = update(o, id, (s) => void (s.text = t))
-    store.commit(o, { typing: true })
+    store.commit(o, { typing: true, textOnly: true })
     pendingOccSync = true
   }
   if (!editor.view.composing && pendingOccSync) {

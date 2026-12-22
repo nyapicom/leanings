@@ -134,9 +134,13 @@ export function scopeNeeds(o: Outline): ScopeNeed[] {
   const owners = nameOwnersOf(o.sentences)
   const firstPath = o.files?.[0]?.path
   const out: ScopeNeed[] = []
+  const seen = new Set<string>()
   const addFile = (from: string | undefined, to: string | undefined, by: string, uses: string) => {
-    if (from && to && from !== to && !out.some((n) => n.from === from && n.to === to && n.uses === uses && n.by === by))
-      out.push({ from, to, by, uses })
+    if (!from || !to || from === to) return
+    const key = `${from}\u0000${to}\u0000${by}\u0000${uses}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ from, to, by, uses })
   }
   const add = (by: string, uses: string) => addFile(home[by], home[uses], by, uses)
   for (const s of o.sentences) {
@@ -221,12 +225,31 @@ export function fileOutlines(
   mathlib: readonly string[] = [],
 ): { files: Map<string, Outline>; imports: Map<string, string[]>; cycles: ScopeNeed[] } {
   const { imports, cycles } = scopeGraph(o)
-  const modules = new Set((o.files ?? []).map((f) => moduleOf(f.path, root)))
+  const fileList = o.files ?? []
+  const home = homesOf(o)
+  const sentencesByFile = new Map<string, Outline['sentences']>(fileList.map((f) => [f.path, []]))
+  const rawAfterByFile = new Map<string, Record<string, string>>(fileList.map((f) => [f.path, {}]))
+  for (const s of o.sentences) {
+    const bucket = sentencesByFile.get(home[s.id])
+    if (bucket) bucket.push(s)
+  }
+  for (const [id, raw] of Object.entries(o.rawAfter)) {
+    const p = home[id] ?? o.home?.[id]
+    if (!p) continue
+    const bucket = rawAfterByFile.get(p)
+    if (bucket) bucket[id] = raw
+  }
+  const modules = new Set(fileList.map((f) => moduleOf(f.path, root)))
+  const firstPath = fileList[0]?.path
   const files = new Map<string, Outline>()
-  for (const f of o.files ?? []) {
-    const part = fileOutline(o, f.path)
+  for (const f of fileList) {
     const mods = (imports.get(f.path) ?? []).map((p) => moduleOf(p, root))
-    files.set(f.path, { ...part, header: headerWithMathlib(headerWithImports(part.header, mods, modules), mathlib) })
+    files.set(f.path, {
+      ...(f.path === firstPath && o.relations?.length ? { relations: o.relations } : {}),
+      header: headerWithMathlib(headerWithImports(f.header, mods, modules), mathlib),
+      sentences: sentencesByFile.get(f.path) ?? [],
+      rawAfter: rawAfterByFile.get(f.path) ?? {},
+    })
   }
   return { files, imports, cycles }
 }

@@ -2,7 +2,7 @@
 // 構造の操作はすべてここの Outline を変えてから描き直す（ADR 0010）。
 import { T } from './i18n/index.ts'
 import { emptyFoldState, pruneFoldState, type FoldState } from './foldState.ts'
-import { ancestry, flatten, layout, type Layout, type Occ, type Refs } from './layout.ts'
+import { ancestryMap, flatten, layout, type Layout, type Occ, type Refs } from './layout.ts'
 import type { Outline } from './model.ts'
 import { resolveCycles, splitLarge, withHomes } from './workspace.ts'
 
@@ -57,6 +57,17 @@ class DocStore {
   refs: Refs = new Map()
   /** 定義の文（形式化の型が Prop でない。Lean の結果。ADR 0105） */
   definitions: ReadonlySet<string> = new Set()
+  /** 本文テキスト以外の構造（関係・形式化・証明・追加削除など）が変わるたびに増える連番 */
+  structureVersion = 0
+  private fullLayoutCache: {
+    outline: Outline
+    clip: Clip | null
+    open: Set<string>
+    focus: string | null
+    refs: Refs
+    layout: Layout
+  } | null = null
+  private ancestryCache: { outline: Outline; clip: Clip | null; map: Map<string, string[]> } | null = null
   /** 描き直し中（ProseMirror の変更を、構造の変更として止めない） */
   rendering = false
   /** 描き直す関数（editor.ts が登録する） */
@@ -119,14 +130,29 @@ class DocStore {
     return this.clip?.mode === 'move' ? new Set(this.clip.ids) : undefined
   }
 
-  /** 支えを畳まない配置（検索や、隠れた文を出すときに使う） */
+  /** 支えを畳まない配置（検索や、隠れた文を出すときに使う。同じ入力ならキャッシュを返す） */
   fullLayout(): Layout {
-    return layout(this.outline, this.hiddenIds(), this.open, undefined, this.focus, this.refs)
+    const c = this.fullLayoutCache
+    if (c && c.outline === this.outline && c.clip === this.clip && c.open === this.open && c.focus === this.focus && c.refs === this.refs) {
+      return c.layout
+    }
+    const res = layout(this.outline, this.hiddenIds(), this.open, undefined, this.focus, this.refs)
+    this.fullLayoutCache = { outline: this.outline, clip: this.clip, open: this.open, focus: this.focus, refs: this.refs, layout: res }
+    return res
+  }
+
+  /** ズームしない、支えも畳まない配置での全 ID の祖先マップ（1 パス O(N) で求めキャッシュ） */
+  ancestryAll(): Map<string, string[]> {
+    const c = this.ancestryCache
+    if (c && c.outline === this.outline && c.clip === this.clip) return c.map
+    const map = ancestryMap(layout(this.outline, this.hiddenIds()).roots)
+    this.ancestryCache = { outline: this.outline, clip: this.clip, map }
+    return map
   }
 
   /** ズームしない、支えも畳まない配置での、文の祖先（根から親まで。ADR 0038） */
   ancestry(id: string): string[] | null {
-    return ancestry(layout(this.outline, this.hiddenIds()).roots, id)
+    return this.ancestryAll().get(id) ?? null
   }
 
   /**
@@ -375,6 +401,7 @@ class DocStore {
 
   load(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set(), fold?: FoldState) {
     this.outline = o
+    this.structureVersion++
     this.refs = refs
     this.definitions = definitions
     this.clip = null
@@ -401,6 +428,7 @@ class DocStore {
   reloadExternal(o: Outline, refs: Refs = new Map(), definitions: ReadonlySet<string> = new Set()) {
     const at = this.locator?.()
     this.outline = o
+    this.structureVersion++
     this.refs = refs
     this.definitions = definitions
     this.clip = null
@@ -419,9 +447,10 @@ class DocStore {
 
   /**
    * 文書を変える。typing なら続けて打った変更を1つの取り消し単位にまとめる。
-   * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）
+   * render なら描き直す（本文の入力はエディタにもう出ているので描き直さない）。
+   * textOnly なら構造・関係は変わっていないので、警告がない限りレイアウト再計算と構造連番更新を省く
    */
-  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean; clip?: Clip | null } = {}): boolean {
+  commit(next: Outline, opts: { hint?: Hint; typing?: boolean; render?: boolean; clip?: Clip | null; textOnly?: boolean } = {}): boolean {
     if (next === this.outline && opts.clip === undefined) return true
     if (this.refuse(next)) return false
     const now = Date.now()
@@ -432,7 +461,7 @@ class DocStore {
     this.lastTyping = opts.typing ? now : 0
     this.future = []
     if (opts.clip !== undefined) this.clip = opts.clip
-    this.restore({ outline: next, clip: this.clip, attach: this.attach }, opts.render ?? !opts.typing, opts.hint)
+    this.restore({ outline: next, clip: this.clip, attach: this.attach }, opts.render ?? !opts.typing, opts.hint, !!opts.textOnly && opts.clip === undefined)
     return true
   }
 
@@ -505,8 +534,9 @@ class DocStore {
     return { outline: this.outline, clip: this.clip?.mode === 'move' ? this.clip : null, attach: this.attach, at }
   }
 
-  private restore(s: Snapshot, render: boolean, hint?: Hint) {
+  private restore(s: Snapshot, render: boolean, hint?: Hint, textOnly = false) {
     this.outline = s.outline
+    if (!textOnly) this.structureVersion++
     if (s.attach !== this.attach) {
       const prev = this.attach
       this.attach = s.attach
@@ -514,7 +544,8 @@ class DocStore {
     }
     // 写し（⌘C）は取り消しに関わらず残す
     if (s.clip || this.clip?.mode === 'move') this.clip = s.clip
-    this.relayout()
+    // 本文テキストのみの変更で警告もなければ木構造は一切変わらないので relayout() を省く
+    if (!textOnly || this.layout.warnings.length > 0) this.relayout()
     if (render) this.reveal(hint)
     if (render) this.renderer?.(hint)
     this.notify()

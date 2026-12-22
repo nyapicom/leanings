@@ -307,3 +307,28 @@ test('setFoldDepth と reveal：深さ指定で一括折りたたみでき、ジ
   store.setFoldDepth(null)
   assert.equal(store.collapsed.size, 0)
 })
+
+test('ancestryAll は全 ID の祖先を 1 パスで返し、textOnly コミットは警告なしなら relayout を省く', async () => {
+  const { store } = await import('./store.ts')
+  const o = doc(
+    s('R', { items: [{ kind: '•', id: 'M' }] }),
+    s('M', { items: [{ kind: '•', id: 'L' }] }),
+    s('L'),
+  )
+  store.load(o)
+  const map = store.ancestryAll()
+  assert.deepEqual(map.get('R'), [])
+  assert.deepEqual(map.get('M'), ['R'])
+  assert.deepEqual(map.get('L'), ['R', 'M'])
+  assert.deepEqual(store.ancestry('L'), ['R', 'M'])
+
+  const prevLayout = store.layout
+  const prevStructVer = store.structureVersion
+  const next: Outline = {
+    ...o,
+    sentences: o.sentences.map((x) => (x.id === 'L' ? { ...x, text: '書き換え' } : x)),
+  }
+  store.commit(next, { typing: true, textOnly: true })
+  assert.equal(store.layout, prevLayout)
+  assert.equal(store.structureVersion, prevStructVer)
+})

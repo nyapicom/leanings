@@ -624,20 +624,51 @@ export function formalRefs(term: string, ids: Set<string>): string[] {
  */
 export function formalOrder(sentences: Sentence[]): { kind: 'formal' | 'sentence'; s: Sentence }[] {
   const owners = nameOwnersOf(sentences)
-  const formal = new Map(sentences.filter((s) => s.formal?.trim()).map((s) => [s.id, s]))
-  const refs = new Map([...formal.values()].map((s) => [s.id, termOwnerRefs(s.formal!, owners).filter((r) => r !== s.id)]))
+  const formal = new Map<string, Sentence>()
+  for (const s of sentences) if (s.formal?.trim()) formal.set(s.id, s)
+  const refs = new Map<string, string[]>()
+  const referenced = new Set<string>()
+  for (const s of formal.values()) {
+    const rs = termOwnerRefs(s.formal!, owners).filter((r) => r !== s.id)
+    refs.set(s.id, rs)
+    for (const r of rs) referenced.add(r)
+  }
   // 頭に出すもの：形式化と、形式化から参照される未形式化の文
-  const nodes = sentences.filter((s) => formal.has(s.id) || [...refs.values()].some((r) => r.includes(s.id)))
-  const deps = (s: Sentence) => (formal.has(s.id) ? refs.get(s.id)! : [])
+  const nodes = sentences.filter((s) => formal.has(s.id) || referenced.has(s.id))
+  const nodeIndex = new Map(nodes.map((s, i) => [s.id, i]))
+  const n = nodes.length
+  const inDeg = new Int32Array(n)
+  const dependents: number[][] = Array.from({ length: n }, () => [])
+  for (let i = 0; i < n; i++) {
+    const s = nodes[i]
+    if (!formal.has(s.id)) continue
+    let deg = 0
+    for (const d of refs.get(s.id)!) {
+      const di = nodeIndex.get(d)
+      if (di !== undefined) {
+        deg++
+        dependents[di].push(i)
+      }
+    }
+    inDeg[i] = deg
+  }
+  const done = new Uint8Array(n)
   const out: { kind: 'formal' | 'sentence'; s: Sentence }[] = []
-  const done = new Set<string>()
-  const rest = [...nodes]
-  while (rest.length) {
-    let i = rest.findIndex((s) => deps(s).every((d) => done.has(d)))
-    if (i < 0) i = 0
-    const [s] = rest.splice(i, 1)
-    done.add(s.id)
+  let firstUndone = 0
+  for (let step = 0; step < n; step++) {
+    while (firstUndone < n && done[firstUndone]) firstUndone++
+    let pick = -1
+    for (let i = firstUndone; i < n; i++) {
+      if (!done[i] && inDeg[i] === 0) {
+        pick = i
+        break
+      }
+    }
+    if (pick < 0) pick = firstUndone
+    done[pick] = 1
+    const s = nodes[pick]
     out.push({ kind: formal.has(s.id) ? 'formal' : 'sentence', s })
+    for (const dep of dependents[pick]) inDeg[dep]--
   }
   return out
 }

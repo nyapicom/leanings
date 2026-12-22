@@ -3,18 +3,22 @@
 import { coversGroup, groupsRemove, proofKey, type ItemKind, type Outline, type Sentence } from './model.ts'
 import { equivClasses, type Rel } from './layout.ts'
 
+function cloneSentence(s: Sentence): Sentence {
+  return {
+    ...s,
+    froms: s.froms.map((g) => [...g]),
+    items: s.items.map((i) => ({ ...i })),
+    proofs: { ...s.proofs },
+    ...(s.relProofs ? { relProofs: { ...s.relProofs } } : {}),
+  }
+}
+
 export function clone(o: Outline): Outline {
   return {
     ...o,
     header: o.header,
     rawAfter: { ...o.rawAfter },
-    sentences: o.sentences.map((s) => ({
-      ...s,
-      froms: s.froms.map((g) => [...g]),
-      items: s.items.map((i) => ({ ...i })),
-      proofs: { ...s.proofs },
-      ...(s.relProofs ? { relProofs: { ...s.relProofs } } : {}),
-    })),
+    sentences: o.sentences.map(cloneSentence),
   }
 }
 
@@ -36,53 +40,64 @@ export function get(o: Outline, id: string): Sentence | undefined {
 
 /** 文を足す。anchor の後ろ（before なら前）に置く。anchor がなければ末尾 */
 export function addSentence(o: Outline, s: Sentence, anchor?: string | null, before = false): Outline {
-  const n = clone(o)
-  const i = anchor ? n.sentences.findIndex((x) => x.id === anchor) : -1
-  if (i < 0) n.sentences.push(s)
-  else n.sentences.splice(before ? i : i + 1, 0, s)
-  return n
+  const sentences = o.sentences.slice()
+  const i = anchor ? sentences.findIndex((x) => x.id === anchor) : -1
+  if (i < 0) sentences.push(s)
+  else sentences.splice(before ? i : i + 1, 0, s)
+  return { ...o, sentences }
 }
 
 /** 文を消し、他の文の関係からも外す */
 export function deleteSentence(o: Outline, id: string): Outline {
-  const n = clone(o)
-  n.sentences = n.sentences.filter((s) => s.id !== id)
-  for (const s of n.sentences) {
-    s.froms = groupsRemove(s.froms, id)
-    s.items = s.items.filter((i) => i.id !== id)
+  const sentences: Sentence[] = []
+  for (const s of o.sentences) {
+    if (s.id === id) continue
+    const hasFrom = s.froms.some((g) => g.includes(id))
+    const hasItem = s.items.some((i) => i.id === id)
+    if (!hasFrom && !hasItem) {
+      sentences.push(s)
+      continue
+    }
+    const copy = cloneSentence(s)
+    if (hasFrom) copy.froms = groupsRemove(copy.froms, id)
+    if (hasItem) copy.items = copy.items.filter((i) => i.id !== id)
+    sentences.push(copy)
   }
-  return n
+  return { ...o, sentences }
 }
 
 export function update(o: Outline, id: string, f: (s: Sentence) => void): Outline {
-  const n = clone(o)
-  const s = get(n, id)
-  if (s) f(s)
-  return n
+  const idx = o.sentences.findIndex((x) => x.id === id)
+  if (idx < 0) return o
+  const copy = cloneSentence(o.sentences[idx])
+  f(copy)
+  const sentences = o.sentences.slice()
+  sentences[idx] = copy
+  return { ...o, sentences }
 }
 
 /** 文の順を変える：id を anchor の後ろへ */
 export function moveAfter(o: Outline, id: string, anchor: string): Outline {
   if (id === anchor) return o
-  const n = clone(o)
-  const s = get(n, id)
-  if (!s) return o
-  n.sentences = n.sentences.filter((x) => x.id !== id)
-  const i = n.sentences.findIndex((x) => x.id === anchor)
-  n.sentences.splice(i < 0 ? n.sentences.length : i + 1, 0, s)
-  return n
+  const idx = o.sentences.findIndex((x) => x.id === id)
+  if (idx < 0) return o
+  const s = o.sentences[idx]
+  const sentences = o.sentences.filter((x) => x.id !== id)
+  const i = sentences.findIndex((x) => x.id === anchor)
+  sentences.splice(i < 0 ? sentences.length : i + 1, 0, s)
+  return { ...o, sentences }
 }
 
 /** 文の順を変える：id を anchor の前へ */
 export function moveBefore(o: Outline, id: string, anchor: string): Outline {
   if (id === anchor) return o
-  const n = clone(o)
-  const s = get(n, id)
-  if (!s) return o
-  n.sentences = n.sentences.filter((x) => x.id !== id)
-  const i = n.sentences.findIndex((x) => x.id === anchor)
-  n.sentences.splice(i < 0 ? 0 : i, 0, s)
-  return n
+  const idx = o.sentences.findIndex((x) => x.id === id)
+  if (idx < 0) return o
+  const s = o.sentences[idx]
+  const sentences = o.sentences.filter((x) => x.id !== id)
+  const i = sentences.findIndex((x) => x.id === anchor)
+  sentences.splice(i < 0 ? 0 : i, 0, s)
+  return { ...o, sentences }
 }
 
 /** どこかの文の子（前提・∋・+・•）になっているか */

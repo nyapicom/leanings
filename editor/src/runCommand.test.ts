@@ -203,3 +203,16 @@ test('Mathlib のモジュール追加提案（ADR 0113）：モジュールの�
   })
   assert.equal(ui2.get().modules, undefined)
 })
+
+test('baseErrors が渡されていれば変更前ソースの leanCheck を省く', async () => {
+  const checked: string[] = []
+  const ui = panel()
+  await runAiCommand(cmd, outline, outlineToLean(outline), '最初', '題', 'AI', {
+    ...ui.deps,
+    ask: async () => '```leanings-edits\nsentence s_a ≝ True\n```',
+    leanCheck: async (text) => (checked.push(text), []),
+    baseErrors: new Set<string>(),
+  })
+  assert.equal(checked.length, 1)
+  assert.equal(ui.get().edits?.[0].status, 'ok')
+})

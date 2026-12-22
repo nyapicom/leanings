@@ -1,7 +1,18 @@
 // この文は何に乗っているか（ADR 0045）と、何がこの文に乗っているか（ADR 0048）。ADR 0045 は前提の組をたどり、
 // 確立していない土台を分けて示す。表示の層だけ（正本に書かない）。
-import { isTypical, normalityOf, proofKey, type Outline } from './model.ts'
+import { isTypical, normalityOf, proofKey, type Outline, type Sentence } from './model.ts'
 import type { Refs } from './layout.ts'
+
+/** sentences 配列ごとの ID→Sentence 索引キャッシュ（呼び出しごとの O(N) Map 生成を避ける） */
+const byIdCache = new WeakMap<readonly Sentence[], { len: number; map: Map<string, Sentence> }>()
+function sentenceMapOf(o: Outline): Map<string, Sentence> {
+  const hit = byIdCache.get(o.sentences)
+  if (hit && hit.len === o.sentences.length) return hit.map
+  const map = new Map<string, Sentence>()
+  for (const s of o.sentences) map.set(s.id, s)
+  byIdCache.set(o.sentences, { len: o.sentences.length, map })
+  return map
+}
 
 /** 済んだ証明が使った前提の絞り込み（キーは `"<ID>|"` または `"<ID>|<proofKey>"`）。不要な前提のない組は持たない */
 export type Used = ReadonlyMap<string, string[]>
@@ -127,7 +138,8 @@ export function foundation(
   used: Used = new Map(),
   refs: Refs = new Map(),
 ): Foundation {
-  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const byId = sentenceMapOf(o)
+  const hasId = (x: string) => byId.has(x)
   const out: Foundation = {
     established: established.has(id),
     assumed: [],
@@ -143,7 +155,7 @@ export function foundation(
     defs: [],
     basis: [],
   }
-  if (out.established) return withDefs(out, id, [id], refs, byIdHas(o))
+  if (out.established) return withDefs(out, id, [id], refs, hasId)
   const allGroupsOf = (cur: string): string[][] => {
     const s = byId.get(cur)
     if (!s) return []
@@ -199,12 +211,7 @@ export function foundation(
       out.basisGroups = expandBasisGroups(id, allGroupsOf, allGroupsOf, established, false)
     }
   }
-  return withDefs(out, id, [id, ...seen], refs, byIdHas(o))
-}
-
-const byIdHas = (o: Outline) => {
-  const ids = new Set(o.sentences.map((s) => s.id))
-  return (x: string) => ids.has(x)
+  return withDefs(out, id, [id, ...seen], refs, hasId)
 }
 
 /** この文が直接使った定義を defs に入れ、basis の頭に置く（ADR 0081・0102）。from はたどった文（前提の文は defs にしない） */
@@ -233,7 +240,7 @@ export interface Dependents {
  * 逆にたどり、すべての組に崩れた文を含む文を「倒れる」とする。表示の層だけ
  */
 export function dependents(o: Outline, id: string, used: Used = new Map()): Dependents {
-  const byId = new Map(o.sentences.map((s) => [s.id, s]))
+  const byId = sentenceMapOf(o)
   const groupsOf = new Map<string, string[][]>()
   for (const s of o.sentences) {
     const gs = traceGroups(s.froms, s.id, used)

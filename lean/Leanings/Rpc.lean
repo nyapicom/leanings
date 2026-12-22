@@ -211,19 +211,62 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
             s!"関係「{r.label}」は単一の親（unique_parent）だが、{c} が複数の親に付いている"
             s!"Relation “{r.label}” requires a unique parent, but {c} has multiple parents")
     if r.laws.contains "acyclic" then
+      -- Tarjan の強連結成分で閉路に含まれる頂点を O(V + E) で検出する
+      let mut index := 0
+      let mut idx : Std.HashMap Name Nat := {}
+      let mut low : Std.HashMap Name Nat := {}
+      let mut stack : Array Name := #[]
+      let mut onStack : Std.HashSet Name := {}
+      let mut inCycle : Std.HashSet Name := {}
+      -- 非再帰 Tarjan DFS（深いグラフでもスタック溢れしない）
+      for start in allEntries do
+        let sId := start.id
+        if idx.contains sId then continue
+        let mut callStack : Array (Name × Nat) := #[(sId, 0)]
+        idx := idx.insert sId index
+        low := low.insert sId index
+        index := index + 1
+        stack := stack.push sId
+        onStack := onStack.insert sId
+        while !callStack.isEmpty do
+          let (v, ni) := callStack.back!
+          callStack := callStack.pop
+          let nbrs := adj.getD v #[]
+          if h : ni < nbrs.size then
+            callStack := callStack.push (v, ni + 1)
+            let w := nbrs[ni]
+            if w == v then
+              inCycle := inCycle.insert v
+            if !idx.contains w then
+              idx := idx.insert w index
+              low := low.insert w index
+              index := index + 1
+              stack := stack.push w
+              onStack := onStack.insert w
+              callStack := callStack.push (w, 0)
+            else if onStack.contains w then
+              let lv := low.getD v 0
+              let iw := idx.getD w 0
+              if iw < lv then low := low.insert v iw
+          else
+            if low.getD v 0 == idx.getD v 0 then
+              let mut comp : Array Name := #[]
+              while !stack.isEmpty do
+                let w := stack.back!
+                stack := stack.pop
+                onStack := onStack.erase w
+                comp := comp.push w
+                if w == v then break
+              if comp.size > 1 then
+                for w in comp do inCycle := inCycle.insert w
+            if !callStack.isEmpty then
+              let (p, _) := callStack.back!
+              let lp := low.getD p 0
+              let lv := low.getD v 0
+              if lv < lp then low := low.insert p lv
       let mut reported : Std.HashSet Name := {}
       for e in entries do
-        let mut stack := adj.getD e.id #[]
-        let mut visited : Std.HashSet Name := {}
-        let mut hasCycle := false
-        while !stack.isEmpty do
-          let v := stack.back!
-          stack := stack.pop
-          if v == e.id then hasCycle := true; break
-          if visited.contains v then continue
-          visited := visited.insert v
-          for nxt in adj.getD v #[] do stack := stack.push nxt
-        if hasCycle && !reported.contains e.id then
+        if inCycle.contains e.id && !reported.contains e.id then
           reported := reported.insert e.id
           problems := problems.push (tr
             s!"関係「{r.label}」は非巡回（acyclic）だが、{e.id} を含む循環がある"
@@ -240,21 +283,25 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
       cur := cur.getPrefix
     return none
   -- 書き手が Lean で直接置いた中身のない名前（opaque・axiom）：∷ の文にするよう知らせる（ADR 0082）。
-  -- 宣言ブロック内の opaque は文に紐づくので除外し、axiom は常に知らせる（ADR 0002）
-  for (n, ci) in env.constants.map₂.toList.toArray.qsort (·.1.toString < ·.1.toString) do
+  -- 宣言ブロック内の opaque は文に紐づくので除外し、axiom は常に知らせる（ADR 0002）。
+  -- 該当する問題だけ集めてからソートし、正常時の全定数ソートを避ける
+  let mut declProblems : Array (String × String) := #[]
+  for (n, ci) in env.constants.map₂.toList do
     if n.isInternal then continue
     match ci with
     | .opaqueInfo _ =>
       if (sentenceOf n).isNone then
-        problems := problems.push (tr
+        declProblems := declProblems.push (n.toString, tr
           s!"{n} は Lean で直接置いた名前（opaque）。「sentence s_x ∷ 型」の文にすると、使う文に依存が出て、ほかのファイルの名前とも衝突しない"
           s!"{n} is declared directly in Lean (opaque). Use a sentence `sentence s_x ∷ Type` so dependencies are tracked and names do not clash across files")
     | .axiomInfo _ =>
       if !ids.contains n && !ids.contains n.getPrefix then
-        problems := problems.push (tr
+        declProblems := declProblems.push (n.toString, tr
           s!"{n} は axiom。仮定（引数）か「sentence s_x ∷ 型」の文にする（ADR 0002）"
           s!"{n} is an axiom. Use a hypothesis (argument) or `sentence s_x ∷ Type` (ADR 0002)")
     | _ => pure ()
+  for (_, msg) in declProblems.qsort (·.1 < ·.1) do
+    problems := problems.push msg
   let extra : Array ExtraJson :=
     formals.map (fun f => { id := f.id.toString, kind := "formal", block := f.isBlock, range := rangeOf f.startPos f.stopPos }) ++
     proofs.map (fun p => { id := p.id.toString, kind := "proof", premises := p.premises.map (·.toString), range := rangeOf p.startPos p.stopPos }) ++
@@ -285,38 +332,60 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
         | _ => #[]
       ci.type.getUsedConstants ++ v ++ ctors
     | none => #[]
+  -- 形式化・証明・関係証明を文 ID ごとに索引化（O(N²) の線形走査を O(N) に）
+  let formalById : Std.HashMap Name FormalEntry :=
+    formals.foldl (fun m f => if m.contains f.id then m else m.insert f.id f) {}
+  let proofsById : Std.HashMap Name (Array ProofEntry) :=
+    proofs.foldl (fun m p => m.insert p.id ((m.getD p.id #[]).push p)) {}
+  let relProofsById : Std.HashMap Name (Array RelProofEntry) :=
+    relProofs.foldl (fun m rp => m.insert rp.id ((m.getD rp.id #[]).push rp)) {}
   -- 書き手が Lean で直接書いた定義（このファイルの def）は中までたどる（その定義が使う文も依存として出す。ADR 0082）
   let isUserDef (c : Name) : Bool := (sentenceOf c).isNone && ((env.constants.map₂.find? c).map (·.isDefinition)).getD false
-  let constsOf (n : Name) (_ : Bool) : Array Name := Id.run do
+  -- ユーザー定義が間接に参照する定数集合をメモ化
+  let userDefCache : Std.HashMap Name (Array Name) := Id.run do
+    let mut cache : Std.HashMap Name (Array Name) := {}
+    for (n, ci) in env.constants.map₂.toList do
+      if ci.isDefinition && (sentenceOf n).isNone then
+        let mut out := #[]
+        let mut todo := #[n]
+        let mut seenC : Std.HashSet Name := {}
+        while h : todo.size > 0 do
+          let c := todo.back; todo := todo.pop
+          if seenC.contains c then continue
+          seenC := seenC.insert c
+          for d in constsOf1 c do
+            out := out.push d
+            if isUserDef d && !seenC.contains d then todo := todo.push d
+        cache := cache.insert n out
+    return cache
+  let constsOf (n : Name) : Array Name := Id.run do
     let mut out := #[]
-    let mut todo := #[n]
-    let mut seenC : Std.HashSet Name := {}
-    while h : todo.size > 0 do
-      let c := todo.back; todo := todo.pop
-      if seenC.contains c then continue
-      seenC := seenC.insert c
-      for d in constsOf1 c do
-        out := out.push d
-        if isUserDef d && !seenC.contains d then todo := todo.push d
+    for d in constsOf1 n do
+      out := out.push d
+      if let some extraCs := userDefCache.get? d then
+        out := out ++ extraCs
     return out
   let refsOf (e : SentenceEntry) : Array String := Id.run do
     let mut out : Array Name := #[]
-    let add (out : Array Name) (cs : Array Name) (skip : Array Name) : Array Name :=
-      cs.foldl (fun o c => match sentenceOf c with
-        | some x => if x == e.id || skip.contains x || o.contains x then o else o.push x
-        | none => o) out
-    if let some f := formals.find? (·.id == e.id) then
-      out := add out (constsOf e.id true) #[]
+    let mut outSet : Std.HashSet Name := {}
+    let add (state : Array Name × Std.HashSet Name) (cs : Array Name) (skip : Array Name) : Array Name × Std.HashSet Name :=
+      cs.foldl (fun (o, oSet) c => match sentenceOf c with
+        | some x =>
+          if x == e.id || skip.contains x || oSet.contains x then (o, oSet)
+          else (o.push x, oSet.insert x)
+        | none => (o, oSet)) state
+    if let some f := formalById.get? e.id then
+      (out, outSet) := add (out, outSet) (constsOf e.id) #[]
       for d in f.decls do
-        if d != e.id then out := add out (constsOf d true) #[]
-    for p in proofs.filter (·.id == e.id) do
-      unless p.thm.isAnonymous do out := add out (constsOf p.thm true) p.premises
-    for rp in relProofs.filter (·.id == e.id) do
-      unless rp.thm.isAnonymous do out := add out (constsOf rp.thm true) #[rp.child]
+        if d != e.id then (out, outSet) := add (out, outSet) (constsOf d) #[]
+    for p in proofsById.getD e.id #[] do
+      unless p.thm.isAnonymous do (out, outSet) := add (out, outSet) (constsOf p.thm) p.premises
+    for rp in relProofsById.getD e.id #[] do
+      unless rp.thm.isAnonymous do (out, outSet) := add (out, outSet) (constsOf rp.thm) #[rp.child]
     return out.map (·.toString)
   let sentences := entries.map fun e =>
     let r : Lsp.Range := rangeOf e.startPos e.stopPos
-    let fm := formals.find? (·.id == e.id)
+    let fm := formalById.get? e.id
     let isDef := match fm with
       | none => false
       | some f =>
@@ -326,13 +395,13 @@ def buildDoc (env : Environment) (text : FileMap) (en : Bool := false) : DocJson
       claimed := e.claimed, froms := e.froms.map (·.map (·.toString))
       items := e.items.map fun (k, c) => { kind := k, id := c.toString }
       formal := fm.map (·.text)
-      proofs := (proofs.filter (·.id == e.id)).map fun p =>
+      proofs := (proofsById.getD e.id #[]).map fun p =>
         let (isDone, u) := proofInfo p
         { premises := p.premises.map (·.toString), text := p.text, done := isDone, used := u }
       refs := refsOf e
       definition := isDef
       decls := fm.map (fun f => f.decls.map (·.toString)) |>.getD #[]
-      relProofs := (relProofs.filter (·.id == e.id)).map fun rp =>
+      relProofs := (relProofsById.getD e.id #[]).map fun rp =>
         { kind := rp.relKind, child := rp.child.toString, text := rp.text, done := relProofDone rp }
       range := r : SentenceJson }
   let relations := (relationExt.getState env).map fun r =>

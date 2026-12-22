@@ -227,6 +227,7 @@ export const searchKey = new PluginKey<SearchState>('search')
 export const Search = Extension.create({
   name: 'search',
   addProseMirrorPlugins() {
+    let decoCache: { doc: PMNode; query: string; current: string | null; set: DecorationSet | null } | null = null
     return [
       new Plugin<SearchState>({
         key: searchKey,
@@ -237,13 +238,23 @@ export const Search = Extension.create({
         props: {
           decorations(state) {
             const st = searchKey.getState(state)
-            if (!st?.query) return null
+            const query = st?.query ?? ''
+            const current = st?.current ?? null
+            if (decoCache && decoCache.doc === state.doc && decoCache.query === query && decoCache.current === current) {
+              return decoCache.set
+            }
+            if (!query) {
+              decoCache = { doc: state.doc, query, current, set: null }
+              return null
+            }
             const decos: Decoration[] = []
-            for (const h of searchHits(state.doc, st.query)) {
-              const cls = h.id === st.current ? 'search-hit current' : 'search-hit'
+            for (const h of searchHits(state.doc, query)) {
+              const cls = h.id === current ? 'search-hit current' : 'search-hit'
               for (const r of h.ranges) decos.push(Decoration.inline(r.from, r.to, { class: cls }))
             }
-            return DecorationSet.create(state.doc, decos)
+            const set = DecorationSet.create(state.doc, decos)
+            decoCache = { doc: state.doc, query, current, set }
+            return set
           },
         },
       }),

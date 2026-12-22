@@ -116,6 +116,7 @@ export default function App() {
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const searchOpen = useRef(false)
+  const lastSelSig = useRef('')
 
   // 行頭の記号の縦位置を、使っている書体で測って合わせる（ADR 0086）
   useEffect(() => {
@@ -126,11 +127,17 @@ export default function App() {
   const editor = useEditor({
     extensions,
     content: initialContent,
-    onUpdate: ({ editor }) => {
-      if (!store.rendering) pullTexts(editor)
+    onUpdate: ({ editor, transaction }) => {
+      if (!store.rendering) pullTexts(editor, transaction)
       if (searchOpen.current) setTick((t) => t + 1)
     },
-    onSelectionUpdate: () => setTick((t) => t + 1),
+    onSelectionUpdate: ({ editor }) => {
+      const c = currentOcc(editor)
+      const sig = `${c?.key ?? ''}|${c?.id ?? ''}|${c?.parent ?? ''}|${c?.rel.kind ?? ''}|${editor.state.selection.empty ? 0 : 1}`
+      if (sig === lastSelSig.current) return
+      lastSelSig.current = sig
+      setTick((t) => t + 1)
+    },
   })
 
   // 開発時はブラウザから操作して確かめられるように
@@ -363,10 +370,11 @@ export default function App() {
   const sentenceItems = (): PaletteItem[] => {
     const rank = ranker(o, label)
     const steps = argumentSteps(o)
+    const ancMap = store.ancestryAll()
     return o.sentences
       .filter((s) => s.text.trim())
       .map((s) => {
-        const up = store.ancestry(s.id) ?? []
+        const up = ancMap.get(s.id) ?? []
         const t = label(s.id)
         return {
           key: `sentence:${s.id}`,
@@ -564,7 +572,9 @@ export default function App() {
   }
   const noDoc = ws.workspace ? undefined : T.common.notOpen
 
-  const commands: Command[] = [
+  const commands: Command[] =
+    palette === 'commands'
+      ? [
     ...[
       { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
       { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void ws.chooseWorkspace() },
@@ -821,12 +831,17 @@ export default function App() {
       },
     ].map((c) => ({ ...c, group: T.cmdGroups.navigate })),
   ]
-  const docItems: PaletteItem[] = palette === 'docs' ? sentenceItems() : []
+      : []
+  const docItems: PaletteItem[] = useMemo(() => (palette === 'docs' ? sentenceItems() : []), [palette, o])
 
   const otherDiags = ws.diags.filter((x) => x.d.severity === 1)
   const diagLabelMap = useMemo(() => buildLabelMap(o), [o])
   const chipLabelMap = useMemo(() => buildChipLabelMap(diagLabelMap), [diagLabelMap])
   const formalMap = useMemo(() => buildFormalMap(o), [o])
+  const cycleFixes = useMemo(
+    () => (panelOpen && ws.cycles.length ? ws.cycles.map((c) => cycleFix(o, c, '')) : []),
+    [panelOpen, o, ws.cycles],
+  )
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
   const problemCount = ws.problems.length + otherDiags.length + store.layout.warnings.length + ws.cycles.length
   const statusIsError = isErrorStatus(status, {
@@ -1181,6 +1196,9 @@ export default function App() {
                     onAddPremise={(id, group) => pickPremiseFor(id, group)}
                     checkSeq={ws.checkSeq}
                     checking={ws.checking}
+                    labelMap={diagLabelMap}
+                    chipLabelMap={chipLabelMap}
+                    formalMap={formalMap}
                     readable={leanReadable}
                     onToggleReadable={toggleLeanReadable}
                     queryLeanInfo={ws.queryLeanInfo}
@@ -1209,7 +1227,7 @@ export default function App() {
                   </div>
                 ))}
                 {ws.cycles.map((c, i) => {
-                  const fix = cycleFix(o, c, '')
+                  const fix = cycleFixes[i]
                   return (
                     <div key={`c${i}`} className="problem">
                       {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
