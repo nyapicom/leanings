@@ -32,6 +32,7 @@ import { usedOf } from './leanResult.ts'
 import { aiLabel } from './ai.ts'
 import { baseName, isErrorStatus, isIme, recall, relativeTo, remember } from './util.ts'
 import { CopyButton } from './CopyButton.tsx'
+import { LeanLoadingView, SetupErrorView } from './SetupCard.tsx'
 import {
   basisActions,
   currentOcc,
@@ -1083,21 +1084,30 @@ export default function App() {
                 <span className="here">{short(label(store.focus), 24)}</span>
               </nav>
             )}
-            {ws.loading && !ws.needLean && (
-              <div className="empty-state loading-state" role="status" aria-live="polite">
-                <span className="spinner" aria-hidden />
-                <div>
-                  <p>{T.app.loadingTitle(baseName(ws.workspace))}</p>
-                  <p className="muted">{status}</p>
-                </div>
-              </div>
+            {ws.loading && (
+              <LeanLoadingView
+                title={T.app.loadingTitle(baseName(ws.workspace))}
+                status={status}
+                progress={ws.leanSetupProgress}
+              />
             )}
-            {(!ws.workspace || ws.needLean) && !ws.loading && (
+            {!ws.loading && ws.setupError && (
+              <SetupErrorView
+                error={ws.setupError}
+                onRetry={() => void ws.retrySetup()}
+                onOpenOther={() => void ws.chooseWorkspace()}
+              />
+            )}
+            {!ws.loading && !ws.setupError && (!ws.workspace || ws.needLean) && (
               <div className="empty-state">
                 <p>{ws.needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
+                {ws.needLean && <p className="setup-hint">{T.app.noLeanNote}</p>}
                 <div className="settings-actions">
                   {ws.needLean ? (
-                    <button className="btn-primary" onClick={() => void ws.installLean()}>{T.app.installLean}</button>
+                    <>
+                      <button className="btn-primary" onClick={() => void ws.installLean()}>{T.app.installLean}</button>
+                      <button onClick={() => void ws.chooseWorkspace()}>{T.app.leanSetup.openOther}</button>
+                    </>
                   ) : (
                     <>
                       <button className="btn-primary" onClick={() => void ws.newWorkspace()}>{T.cmd.newWorkspace}</button>
@@ -1108,7 +1118,10 @@ export default function App() {
                 </div>
               </div>
             )}
-            <div className={`editor-wrap${store.focus ? ' zoomed' : ''}`} style={ws.loading ? { display: 'none' } : undefined}>
+            <div
+              className={`editor-wrap${store.focus ? ' zoomed' : ''}`}
+              style={ws.loading || ws.setupError || !ws.workspace || ws.needLean ? { display: 'none' } : undefined}
+            >
               <EditorContent editor={editor} className="editor" />
             </div>
           </div>

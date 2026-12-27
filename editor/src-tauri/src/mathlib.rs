@@ -296,6 +296,19 @@ pub(crate) fn set_mathlib_with(lib: &Path, dir: &str, on: bool, progress: impl F
     }
 }
 
+/// `follow_toolchain` が実際に Mathlib の再取得を行う必要があるか
+pub(crate) fn needs_toolchain_update(root: &Path) -> bool {
+    let lakefile = root.join("lakefile.toml");
+    let Ok(text) = std::fs::read_to_string(&lakefile) else { return false };
+    if !uses_mathlib(&text) {
+        return false;
+    }
+    let Some(rev) = std::fs::read_to_string(root.join("lean-toolchain")).ok().and_then(|t| mathlib_rev(&t)) else {
+        return false;
+    };
+    with_mathlib(&text, &rev) != text
+}
+
 /// Leanings の版が変わって Lean の版が変わったら、Mathlib の版も合わせて取ってき直す（ADR 0069）
 pub(crate) fn follow_toolchain(root: &Path) -> Result<(), String> {
     let lakefile = root.join("lakefile.toml");

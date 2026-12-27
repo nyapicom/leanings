@@ -12,6 +12,15 @@ import { cycleFix, dependentsOf, fileOutlines, isSplitFile, mergeDocs, optimizeS
 import { store } from '../store.ts'
 import { BACKUP_MODES, type BackupMode } from '../Settings.tsx'
 import { mathlibProgressText, type MathlibProgress } from '../mathlib.ts'
+import {
+  classifySetupError,
+  extractToolchainFromError,
+  formatBytes,
+  shortToolchainVersion,
+  type LeanSetupProgress,
+  type SetupError,
+  type SetupStage,
+} from '../leanSetup.ts'
 import type { PaletteItem } from '../Palette.tsx'
 import { definitionsOf, errorsOf, extraDiagnosticsOf, provedGroups, refsOf, usedOf, type ExtraDiagEntry } from '../leanResult.ts'
 import { markChecked, parseBaselines, sameStaleMap, staleFormals, syncBaselines, type FormalBaselines, type StaleMap } from '../staleFormal.ts'
@@ -51,6 +60,26 @@ interface FixResult {
   toolchain_changed: boolean
   newer_app_needed: boolean
   app_version: number
+  toolchain: string
+}
+
+export function leanSetupProgressText(p: LeanSetupProgress): string {
+  const ph = T.app.leanSetup.phase
+  const ver = shortToolchainVersion(p.toolchain)
+  switch (p.phase) {
+    case 'elan_install':
+      return ph.elan_install()
+    case 'check':
+      return ph.check()
+    case 'download':
+      return ph.download(ver, formatBytes(p.downloaded_bytes))
+    case 'unpack':
+      return ph.unpack(ver)
+    case 'retry':
+      return ph.retry(p.attempt, p.max_attempts)
+    case 'mathlib':
+      return ph.mathlib()
+  }
 }
 
 export interface ExternalPending {
@@ -138,6 +167,10 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
 
   /** Lean（elan）が入っていない（ADR 0066）。入れるボタンを出す */
   const [needLean, setNeedLean] = useState(false)
+  /** Lean / elan の準備中の進捗と、失敗時の復旧案内 */
+  const [leanSetupProgress, setLeanSetupProgress] = useState<LeanSetupProgress | null>(null)
+  const [setupError, setSetupError] = useState<SetupError | null>(null)
+  const toolchainRef = useRef('')
   /** 読み込み中（Lean の用意・ファイルを確かめる・Mathlib を取ってくる） */
   const [loading, setLoading] = useState(false)
   const loadingRef = useRef(false)
@@ -471,14 +504,18 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
       setExternalBoth(null)
       checkQueuedRef.current = null
       setNeedLean(false)
+      setSetupError(null)
+      setLeanSetupProgress(null)
       setLoadingBoth(true)
       setStatus(T.app.loadingWorkspace)
       const t0 = performance.now()
       let upgradeNote = ''
+      let stage: SetupStage = 'open'
       try {
         const fix = await invoke<FixResult | null>('fix_workspace', { dir }).catch((e) => {
           throw e
         })
+        if (fix?.toolchain) toolchainRef.current = fix.toolchain
         if (fix?.newer_app_needed) {
           upgradeNote = T.app.workspaceNewerApp(fix.from_version, fix.app_version)
         } else if (fix?.migrated) {
@@ -488,14 +525,25 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         }
         mathlibRef.current = await invoke<string[] | null>('workspace_mathlib', { dir })
         setMathlib(mathlibRef.current)
+        stage = 'lean'
         setStatus(T.app.preparingLean)
+        const offSetup = await listen<LeanSetupProgress>('lean-setup-progress', (e) => {
+          if (workspaceRef.current !== dir) return
+          if (e.payload.toolchain) toolchainRef.current = e.payload.toolchain
+          setLeanSetupProgress(e.payload)
+          setStatus(leanSetupProgressText(e.payload))
+        }).catch(() => undefined)
         try {
           await invoke('prepare_lean', { dir })
         } catch (e) {
           if (e !== 'NO_ELAN') throw e
           setNeedLean(true)
           return setStatus(T.app.noLean)
+        } finally {
+          offSetup?.()
+          setLeanSetupProgress(null)
         }
+        stage = 'open'
         setStatus(T.app.checking)
         const list: string[] = await invoke('list_docs', { dir })
         lakeRoot.current = (await invoke<string | null>('doc_root', { path: list[0] ?? `${dir}/Main.lean` })) ?? dir
@@ -547,7 +595,14 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
         void invoke('watch_workspace', { dir: guide ? null : dir }).catch(() => {})
         setStatus(upgradeNote || `✓ ${Math.round(performance.now() - t0)} ms`)
       } catch (e) {
-        setStatus(T.common.error(typeof e === 'string' ? e : JSON.stringify(e)))
+        const raw = typeof e === 'string' ? e : JSON.stringify(e)
+        setSetupError({
+          stage,
+          kind: classifySetupError(raw),
+          raw,
+          toolchain: toolchainRef.current || extractToolchainFromError(raw),
+        })
+        setStatus(T.common.error(raw))
       } finally {
         if (workspaceRef.current === dir) setLoadingBoth(false)
       }
@@ -881,18 +936,51 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
   }
 
   /** Lean（elan）を入れて、ワークスペースを開き直す（ADR 0066） */
-  const installLean = async () => {
-    if (!(await ask(T.app.installLeanAsk, { title: T.app.installLean }))) return
+  const installLean = async (skipConfirm = false) => {
+    if (!skipConfirm && !(await ask(T.app.installLeanAsk, { title: T.app.installLean }))) return
+    setSetupError(null)
     setStatus(T.app.installingLean)
     setLoadingBoth(true)
+    const initial: LeanSetupProgress = {
+      phase: 'elan_install',
+      toolchain: toolchainRef.current,
+      downloaded_bytes: 0,
+      total_bytes: 0,
+      attempt: 1,
+      max_attempts: 2,
+      detail: '',
+    }
+    setLeanSetupProgress(initial)
+    const off = await listen<LeanSetupProgress>('lean-setup-progress', (e) => {
+      setLeanSetupProgress(e.payload)
+      setStatus(leanSetupProgressText(e.payload))
+    }).catch(() => undefined)
     try {
       await invoke('install_elan')
     } catch (e) {
-      return setStatus(T.common.error(String(e)))
+      const raw = typeof e === 'string' ? e : JSON.stringify(e)
+      setSetupError({
+        stage: 'elan',
+        kind: classifySetupError(raw),
+        raw,
+        toolchain: toolchainRef.current || extractToolchainFromError(raw),
+      })
+      return setStatus(T.common.error(raw))
     } finally {
+      off?.()
+      setLeanSetupProgress(null)
       setLoadingBoth(false)
     }
-    if (workspace) await openWorkspace(workspace)
+    if (workspace) await openWorkspace(workspace, { guide: isGuideRef.current })
+  }
+
+  /** 失敗した初回導入・ワークスペース読み込みをやり直す */
+  const retrySetup = async () => {
+    if (setupError?.stage === 'elan' || needLean) {
+      await installLean(true)
+    } else if (workspace) {
+      await openWorkspace(workspace, { guide: isGuideRef.current })
+    }
   }
 
   /** import する Mathlib のモジュールを変える（ADR 0070） */
@@ -1123,6 +1211,8 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     checking,
     staleMap,
     needLean,
+    leanSetupProgress,
+    setupError,
     loading,
     sync,
     openWorkspace,
@@ -1134,6 +1224,7 @@ export function useWorkspace({ editor, setStatus, onTick, showPick, aiBusyRef }:
     closeGuide,
     optimizeScopePlacement,
     installLean,
+    retrySetup,
     chooseBackup,
     changeBackup,
     restoreBackup,

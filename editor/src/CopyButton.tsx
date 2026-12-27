@@ -3,7 +3,17 @@ import { T } from './i18n/index.ts'
 import { copyToClipboard } from './util.ts'
 
 /** テキストを1クリックでクリップボードへコピーする小さなボタン */
-export function CopyButton({ text, className, title }: { text: string; className?: string; title?: string }) {
+export function CopyButton({
+  text,
+  label,
+  className,
+  title,
+}: {
+  text: string
+  label?: string
+  className?: string
+  title?: string
+}) {
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -20,11 +30,11 @@ export function CopyButton({ text, className, title }: { text: string; className
     <button
       type="button"
       className={className}
-      title={title ?? T.common.copy}
+      title={title ?? label ?? T.common.copy}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={() => void onClick()}
     >
-      {copied ? T.common.copied : T.common.copy}
+      {copied ? T.common.copied : (label ?? T.common.copy)}
     </button>
   )
 }

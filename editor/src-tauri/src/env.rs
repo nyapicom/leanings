@@ -74,17 +74,100 @@ fn decode_windows_oem(bytes: &[u8]) -> Option<String> {
     String::from_utf16(&wide[..written as usize]).ok()
 }
 
-/// `lake` の実行ファイル。GUI から起動すると PATH に elan が入っていないことがあるので、まず ~/.elan/bin を見る。
+/// `elan` のホームディレクトリ（`ELAN_HOME` があればそれ、なければ `~/.elan`）
+pub(crate) fn elan_home() -> Option<PathBuf> {
+    if let Ok(v) = std::env::var("ELAN_HOME") {
+        if !v.trim().is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    #[cfg(not(windows))]
+    if let Some((_, v)) = login_extra_env().iter().find(|(k, _)| k == "ELAN_HOME") {
+        if !v.trim().is_empty() {
+            return Some(PathBuf::from(v));
+        }
+    }
+    let h = home();
+    (!h.is_empty()).then(|| Path::new(&h).join(".elan"))
+}
+
+/// `lake` の実行ファイル。GUI から起動すると PATH に elan が入っていないことがあるので、まず elan の bin を見る。
 pub(crate) fn lake_path() -> PathBuf {
     let bin = if cfg!(windows) { "lake.exe" } else { "lake" };
-    let h = home();
-    if !h.is_empty() {
-        let p = Path::new(&h).join(".elan").join("bin").join(bin);
+    if let Some(eh) = elan_home() {
+        let p = eh.join("bin").join(bin);
         if p.is_file() {
             return p;
         }
     }
     PathBuf::from(bin)
+}
+
+/// ダウンロード中のアイドルスリープを防ぐコマンドを作る。macOS は `caffeinate -i` で包む
+pub(crate) fn command_no_sleep(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        let caf = Path::new("/usr/bin/caffeinate");
+        if caf.is_file() {
+            let mut cmd = Command::new(caf);
+            cmd.args(["-i", "--"]).arg(program);
+            return cmd;
+        }
+    }
+    Command::new(program)
+}
+
+/// Windows でダウンロード中のシステムアイドルスリープを防ぐ RAII ガード（他 OS では何もしない）
+pub(crate) struct SleepGuard {
+    #[cfg(windows)]
+    active: bool,
+}
+
+impl SleepGuard {
+    pub(crate) fn prevent_idle_sleep() -> Self {
+        #[cfg(windows)]
+        {
+            const ES_CONTINUOUS: u32 = 0x8000_0000;
+            const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn SetThreadExecutionState(es_flags: u32) -> u32;
+            }
+            let prev = unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+            Self { active: prev != 0 }
+        }
+        #[cfg(not(windows))]
+        {
+            Self {}
+        }
+    }
+}
+
+impl Drop for SleepGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if self.active {
+            const ES_CONTINUOUS: u32 = 0x8000_0000;
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn SetThreadExecutionState(es_flags: u32) -> u32;
+            }
+            unsafe {
+                SetThreadExecutionState(ES_CONTINUOUS);
+            }
+        }
+    }
+}
+
+/// ネットワークを使う子プロセスに `PATH` と（GUI 起動で欠けがちな）プロキシ・`ELAN_HOME` 環境変数を渡す
+pub(crate) fn apply_network_env(cmd: &mut Command) {
+    cmd.env("PATH", full_path());
+    #[cfg(not(windows))]
+    for (k, v) in login_extra_env() {
+        if std::env::var_os(k).is_none() {
+            cmd.env(k, v);
+        }
+    }
 }
 
 fn home() -> String {
@@ -108,6 +191,53 @@ fn home() -> String {
     }
 }
 
+#[cfg(not(windows))]
+const LOGIN_EXTRA_KEYS: &[&str] = &[
+    "ELAN_HOME",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+];
+
+#[cfg(not(windows))]
+fn login_shell_snapshot() -> &'static (String, Vec<(String, String)>) {
+    use std::process::Stdio;
+    use std::sync::OnceLock;
+    static SNAP: OnceLock<(String, Vec<(String, String)>)> = OnceLock::new();
+    SNAP.get_or_init(|| {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        // PATH とプロキシ・ELAN_HOME を 1 回のログインシェル呼び出しで取る（ヌル区切りで安全に分割）
+        let script = "printf '%s\\0' \"$PATH\" \"$ELAN_HOME\" \"$HTTP_PROXY\" \"$HTTPS_PROXY\" \"$ALL_PROXY\" \"$NO_PROXY\" \"$http_proxy\" \"$https_proxy\" \"$all_proxy\" \"$no_proxy\"";
+        let raw = Command::new(&shell)
+            .args(["-lc", script])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let mut parts = raw.split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned());
+        let path = parts.next().unwrap_or_default();
+        let mut extra = Vec::new();
+        for (&key, val) in LOGIN_EXTRA_KEYS.iter().zip(parts) {
+            if !val.is_empty() {
+                extra.push((key.to_string(), val));
+            }
+        }
+        (path, extra)
+    })
+}
+
+#[cfg(not(windows))]
+fn login_extra_env() -> &'static [(String, String)] {
+    &login_shell_snapshot().1
+}
+
 /// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す（プロセス内でキャッシュ）
 pub(crate) fn full_path() -> String {
     use std::sync::OnceLock;
@@ -117,6 +247,9 @@ pub(crate) fn full_path() -> String {
             #[cfg(windows)]
             {
                 let mut dirs: Vec<PathBuf> = Vec::new();
+                if let Some(eh) = elan_home() {
+                    dirs.push(eh.join("bin"));
+                }
                 let h = home();
                 if !h.is_empty() {
                     let hp = Path::new(&h);
@@ -148,19 +281,14 @@ pub(crate) fn full_path() -> String {
             }
             #[cfg(not(windows))]
             {
-                use std::process::Stdio;
                 let h = home();
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-                let login = Command::new(&shell)
-                    .args(["-lc", "printf %s \"$PATH\""])
-                    .stdin(Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-                    .unwrap_or_default();
+                let login = &login_shell_snapshot().0;
                 let base = std::env::var("PATH").unwrap_or_default();
-                format!("{login}:{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
+                let mut extra_bin = String::new();
+                if let Some(eh) = elan_home() {
+                    extra_bin = format!("{}:", eh.join("bin").display());
+                }
+                format!("{login}:{extra_bin}{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
             }
         })
         .clone()
