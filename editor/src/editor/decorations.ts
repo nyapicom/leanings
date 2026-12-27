@@ -282,9 +282,9 @@ export const Proved = Extension.create({
 })
 
 /**
- * 結論の前の前提（ADR 0080・0084・0088）：前提の組を持つ文の、論証の外（∵ の子でない）の最初の出現の直前に、
- * たどった先の確立していない土台（定理でない葉）を出す（使った定義は配下の「定義」の行。ADR 0104）。
- * 文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
+ * 結論の前の前提（ADR 0080・0084・0141）：前提の組を持つ文の最初の出現のうち、支えを畳んでいる行の直前に、
+ * たどった先の確立していない土台（定理でない葉）を要約として出す（使った定義は配下の「定義」の行。ADR 0104）。
+ * 展開した行では出さず、畳んだままの前提（∵ の子）へ分散させる。文書の中でそれより前に出た文も出す。押すとその文へ移る。表示の層だけ
  */
 /** proved：結論から欄の前提（groups のいずれかの組）まで、途中もすべて Lean で導いてある（欄を緑にする。ADR 0107・0110） */
 type BasisOf = { groups: string[][]; proved: boolean }
@@ -473,23 +473,36 @@ export const Basis = Extension.create({
               cache = { doc: state.doc, o, st, map, set: DecorationSet.empty }
               return DecorationSet.empty
             }
+            const done = new Set(st?.done ?? [])
+            const est = new Set(st?.established ?? [])
             const seen = new Set<string>()
             const decos: Decoration[] = []
             state.doc.descendants((n, pos) => {
               if (n.type.name !== 'listItem') return true
               const id = n.attrs.id as string | null
               if (!id) return true
-              // 論証の中（∵ の子）には出さない：下の ∵ の木が前提を見せている。途中の文はズームすれば根になって出る（ADR 0088）
-              if (n.attrs.rel === 'premise') return true
               const first = !seen.has(id)
               seen.add(id)
-              const bo = first ? map.get(id) : undefined
+              // 前提欄は畳んだ論証の要約：支えを展開した行では出さず、畳んだままの前提（∵ の子）へ分散する（ADR 0141）
+              if (!first || n.attrs.supportsShown) return true
+              const bo = map.get(id)
               // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
               const groups = bo?.groups ?? []
               if (!groups.length) return true
               const key = n.attrs.key as string
               const proved = !!bo?.proved
               const inOrder = n.attrs.relStyle === 'order'
+              const inPremise = n.attrs.rel === 'premise'
+              const inPremiseMid = inPremise && !n.attrs.gstart
+              const gkey = n.attrs.gkey as string | null
+              const groupProved = inPremiseMid && !!gkey && done.has(gkey)
+              const groupCond =
+                groupProved &&
+                !gkey!
+                  .slice(gkey!.indexOf('|') + 1)
+                  .split(' ')
+                  .filter(Boolean)
+                  .every((p) => est.has(p))
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
               const allIds = [...new Set(groups.flat())]
               const texts = allIds.map((x) => get(o, x)?.text ?? '').join('\u0000')
@@ -498,7 +511,17 @@ export const Basis = Extension.create({
               // DOM 生成は遅延工場関数にして、キー一致時の無駄な createElement を完全に省く
               const makeBox = () => {
                 const box = document.createElement('div')
-                box.className = ['basis', proved ? 'proved' : '', inOrder ? 'order-basis' : ''].filter(Boolean).join(' ')
+                box.className = [
+                  'basis',
+                  proved ? 'proved' : '',
+                  inOrder ? 'order-basis' : '',
+                  inPremise ? 'premise-basis' : '',
+                  inPremiseMid ? 'premise-mid' : '',
+                  groupProved ? 'group-proved' : '',
+                  groupCond ? 'group-cond' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')
                 box.contentEditable = 'false'
                 box.dataset.key = key
                 const head = document.createElement('div')
@@ -531,7 +554,7 @@ export const Basis = Extension.create({
                 Decoration.widget(pos, makeBox, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${proved ? 1 : 0}|${inOrder ? 1 : 0}`,
+                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${proved ? 1 : 0}|${inOrder ? 1 : 0}|${inPremise ? 1 : 0}|${inPremiseMid ? 1 : 0}|${groupProved ? 1 : 0}|${groupCond ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),
