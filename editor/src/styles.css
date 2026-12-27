@@ -587,6 +587,32 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 .editor li[data-rel="premise"][data-gstart]::after { top: 0.45em; border-top: 1.5px solid var(--follows); }
 .editor li[data-rel="premise"][data-gend]::after { bottom: 0.45em; border-bottom: 1.5px solid var(--follows); }
+/* 順行展開された論証の鎖（ADR 0142）：前段から導かれた行（step）の左縦線上に下向き矢頭 ▾ を置く */
+.editor li[data-rel="premise"][data-chain="step"]::before {
+  content: "";
+  position: absolute;
+  left: -12.25px;
+  top: calc(var(--row-mid) - 5px);
+  width: 10px;
+  height: 10px;
+  z-index: 1;
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 2.5L8.5 2.5L5 8Z' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  -webkit-mask-size: 10px 10px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 2.5L8.5 2.5L5 8Z' fill='black'/%3E%3C/svg%3E");
+  mask-position: center;
+  mask-size: 10px 10px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+.editor li[data-rel="premise"][data-chain="step"].step-proved::before { background-color: var(--proof); }
+.editor li[data-rel="premise"][data-chain="step"][data-chain-end]::after {
+  bottom: auto;
+  height: calc(1px + var(--row-mid));
+  border-bottom: none;
+}
 /* 証明済みの組（ADR 0011） */
 .editor li.proved::after { border-color: var(--proof) !important; }
 .editor li.proved::before { color: var(--proof); }

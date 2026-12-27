@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { dropUnusedPremises, get, placeUnder, setRels, unusedPremises, update } from './ops.ts'
+import { addSentence, dropUnusedPremises, get, insertStepAfter, insertStepBefore, placeUnder, setRels, spliceOutChainStep, unusedPremises, update } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -76,4 +76,36 @@ test('update は対象文だけを複製し、他の文は参照を共有して�
   assert.notEqual(get(o, 'B'), get(n, 'B'))
   assert.equal(get(o, 'A'), get(n, 'A'))
   assert.equal(get(o, 'C'), get(n, 'C'))
+})
+
+test('順行鎖の操作（ADR 0142）：insertStepAfter・insertStepBefore・spliceOutChainStep', () => {
+  // 1段追加：E ⇐ [A, B, C] の末尾 C の後ろに X → X ⇐ [A, B, C], E ⇐ [X]
+  let o = doc(s('E', { froms: [['A', 'B', 'C']] }), s('A'), s('B'), s('C'))
+  o = insertStepAfter(addSentence(o, s('X')), 'E', 0, 'C', 'X')
+  assert.deepEqual(get(o, 'X')!.froms, [['A', 'B', 'C']])
+  assert.deepEqual(get(o, 'E')!.froms, [['X']])
+
+  // 途中への1段追加：D ⇐ [A, B, C] の B の後ろに Y → Y ⇐ [A, B], D ⇐ [Y, C]
+  let o2 = doc(s('D', { froms: [['A', 'B', 'C']] }), s('A'), s('B'), s('C'))
+  o2 = insertStepAfter(addSentence(o2, s('Y')), 'D', 0, 'B', 'Y')
+  assert.deepEqual(get(o2, 'Y')!.froms, [['A', 'B']])
+  assert.deepEqual(get(o2, 'D')!.froms, [['Y', 'C']])
+
+  // 先頭での1段追加（step 行の前）：C ⇐ [B], B ⇐ [A] の B の前に Z → Z ⇐ [A], B ⇐ [Z]
+  let o3 = doc(s('C', { froms: [['B']] }), s('B', { froms: [['A']] }), s('A'))
+  o3 = insertStepBefore(addSentence(o3, s('Z')), 'C', 0, 'B', 'Z', true)
+  assert.deepEqual(get(o3, 'Z')!.froms, [['A']])
+  assert.deepEqual(get(o3, 'B')!.froms, [['Z']])
+
+  // step 行を外して下流へつなぎ直す：A ↓ B ↓ C から B を外す → C ⇐ [A], B.froms = []
+  let o4 = doc(s('C', { froms: [['B']] }), s('B', { froms: [['A']] }), s('A'))
+  o4 = spliceOutChainStep(o4, 'C', 0, 'B')
+  assert.deepEqual(get(o4, 'C')!.froms, [['A']])
+  assert.deepEqual(get(o4, 'B')!.froms, [])
+
+  // 複数前提からの合流と skipIds：E ⇐ [D, T], D ⇐ [A, B, C] で C・D をまとめて外す → E ⇐ [A, B, T]
+  let o5 = doc(s('E', { froms: [['D', 'T']] }), s('D', { froms: [['A', 'B', 'C']] }), s('A'), s('B'), s('C'), s('T'))
+  o5 = spliceOutChainStep(o5, 'E', 0, 'D', new Set(['C', 'D']))
+  assert.deepEqual(get(o5, 'E')!.froms, [['A', 'B', 'T']])
+  assert.deepEqual(get(o5, 'D')!.froms, [])
 })

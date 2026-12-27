@@ -282,3 +282,100 @@ export function placeUnder(o: Outline, at: Placement[], dest: string, mode: 'mov
   }
   return o
 }
+
+/**
+ * 順行の論証の中で、論理の流れに 1 段追加する（ADR 0142）。
+ * parent の前提組 group にある afterId 以前を新しい文 newId の前提にし、parent の組ではそれらを newId に置き換える。
+ * 例：E ⇐ [A, B, C] で C の後ろに X → X ⇐ [A, B, C], E ⇐ [X]（[A, B, C] ↓ X）。
+ * B の後ろに X → X ⇐ [A, B], E ⇐ [X, C]（[A, B] ↓ X, C）。
+ */
+export function insertStepAfter(o: Outline, parent: string, group: number, afterId: string, newId: string): Outline {
+  const p = get(o, parent)
+  const g = p?.froms[group]
+  if (!g) return o
+  const i = g.indexOf(afterId)
+  if (i < 0) return o
+  const head = g.slice(0, i + 1)
+  const tail = g.slice(i + 1)
+  o = update(o, newId, (s) => {
+    s.froms = [head]
+  })
+  return update(o, parent, (s) => {
+    s.froms[group] = [newId, ...tail]
+  })
+}
+
+/**
+ * 順行の論証の中で、beforeId の直前に 1 段追加する（文の先頭で Enter。ADR 0142）。
+ * - beforeId が順行鎖の step（上流組が直上に展開済み）なら、その上流組を newId に移して beforeId ⇐ [newId]
+ * - beforeId が組の先頭で葉なら、beforeId ⇐ [newId]
+ * - beforeId が組の 2 番目以降なら、beforeId より前を newId の前提にし [newId, beforeId, ...] にする
+ */
+export function insertStepBefore(o: Outline, parent: string, group: number, beforeId: string, newId: string, isStep: boolean): Outline {
+  if (isStep) {
+    const cur = get(o, beforeId)
+    const up = cur?.froms[0]
+    if (up?.length) {
+      o = update(o, newId, (s) => {
+        s.froms = [[...up]]
+      })
+      return update(o, beforeId, (s) => {
+        s.froms[0] = [newId]
+      })
+    }
+  }
+  const p = get(o, parent)
+  const g = p?.froms[group]
+  if (!g) return o
+  const i = g.indexOf(beforeId)
+  if (i < 0) return o
+  if (i === 0) {
+    const cur = get(o, beforeId)
+    if (cur && cur.froms.length === 0) {
+      return update(o, beforeId, (s) => {
+        s.froms = [[newId]]
+      })
+    }
+    return addRel(o, parent, { kind: 'premise', group }, newId, { id: beforeId, after: false })
+  }
+  const head = g.slice(0, i)
+  const tail = g.slice(i)
+  o = update(o, newId, (s) => {
+    s.froms = [head]
+  })
+  return update(o, parent, (s) => {
+    s.froms[group] = [newId, ...tail]
+  })
+}
+
+/**
+ * 順行鎖の途中の step 行 id を下流 parent（組 group）から外し、id の前提組を下流へつなぎ直す（ADR 0142）。
+ * 例：A ↓ B ↓ C（C ⇐ [B], B ⇐ [A]）から B を外す → C ⇐ [A], B.froms = []。
+ * skipIds に含まれる文（一緒に移動・削除する文）は下流へつなぎ直さない。
+ */
+export function spliceOutChainStep(
+  o: Outline,
+  parent: string | null,
+  group: number,
+  id: string,
+  skipIds: ReadonlySet<string> = new Set(),
+): Outline {
+  if (!parent) return o
+  const cur = get(o, id)
+  const up = cur && cur.froms.length === 1 ? cur.froms[0] : null
+  if (!up) return removeRel(o, parent, { kind: 'premise', group }, id)
+  const bridge = up.filter((x) => x !== parent && x !== id && !skipIds.has(x))
+  o = update(o, id, (s) => {
+    s.froms = []
+  })
+  return update(o, parent, (p) => {
+    const g = p.froms[group]
+    if (!g) return
+    const i = g.indexOf(id)
+    if (i < 0) return
+    const rest = g.filter((x) => x !== id)
+    const add = bridge.filter((x) => !rest.includes(x))
+    const ng = [...g.slice(0, i), ...add, ...g.slice(i + 1)]
+    p.froms = ng.length ? p.froms.map((h, gi) => (gi === group ? ng : h)) : p.froms.filter((_, gi) => gi !== group)
+  })
+}

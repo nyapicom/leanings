@@ -38,6 +38,16 @@ export const SentenceItem = ListItem.extend({
       gstart: dataAttr('gstart', false),
       gend: dataAttr('gend', false),
       gkey: dataAttr('gkey'),
+      /** 順行展開された論証の鎖の中での役割（ADR 0142） */
+      chain: dataAttr('chain'),
+      chainEnd: {
+        ...dataAttr('chain-end', false),
+        renderHTML: (a: Record<string, unknown>) => (a.chainEnd ? { 'data-chain-end': 'true' } : {}),
+      },
+      stepGkey: {
+        ...dataAttr('step-gkey'),
+        renderHTML: (a: Record<string, unknown>) => (typeof a.stepGkey === 'string' ? { 'data-step-gkey': a.stepGkey } : {}),
+      },
       /** 2回目以降の出現で、子を畳んでいる */
       collapsed: dataAttr('collapsed', false),
       /** 2回目以降の出現を、その場で開いている */

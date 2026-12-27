@@ -4,7 +4,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { emptySentence, newId, type ItemKind } from '../model.ts'
 import { childrenOf, isSupport, relKey, type Rel } from '../layout.ts'
-import { addRel, addSentence, deleteSentence, get, isReferenced, moveAfter, moveBefore, removeRel, setRels, update } from '../ops.ts'
+import { addRel, addSentence, deleteSentence, get, insertStepAfter, insertStepBefore, isReferenced, moveAfter, moveBefore, removeRel, setRels, spliceOutChainStep, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
@@ -60,10 +60,15 @@ export function enter(editor: Editor): boolean {
   const s = emptySentence(newId())
   if (c.rel.kind === 'root' && c.id === store.focus) return enterAtFocus(c, para)
   if (c.offset === 0 && para.content.size > 0) {
-    // 先頭で Enter：前に空の文を足す
+    // 先頭で Enter：前に空の文を足す（前提行は論理の流れに1段追加。ADR 0142）
     o = addSentence(o, s, c.id, true)
-    o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: false })
-    store.commit(o, { hint: { key: c.key, id: c.id, offset: 0 } })
+    if (c.rel.kind === 'premise' && c.parent) {
+      o = insertStepBefore(o, c.parent, c.rel.group, c.id, s.id, c.node.attrs.chain === 'step')
+      store.commit(o, { hint: { id: c.id, offset: 0 } })
+    } else {
+      o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: false })
+      store.commit(o, { hint: { key: c.key, id: c.id, offset: 0 } })
+    }
     return true
   }
   const before = paragraphText(para.cut(0, c.offset))
@@ -72,17 +77,46 @@ export function enter(editor: Editor): boolean {
   o = addSentence(o, s, c.id)
   const first = !c.node.attrs.collapsed ? firstChildRow(c.node) : null
   if (first) {
-    // 子を展開している文：最初の子として（最初の子と同じ関係で）
-    o = addRel(o, c.id, relOf(first.attrs), s.id, { id: first.attrs.id, after: false })
-    store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
+    // 子を展開している文：最初の子として（最初の子と同じ関係で。順行鎖なら最上流の親へ）
+    const firstParent = (first.attrs.parent as string | null) ?? c.id
+    o = addRel(o, firstParent, relOf(first.attrs), s.id, { id: first.attrs.id, after: false })
+    store.commit(o, { hint: { id: s.id, parent: firstParent, offset: 0 } })
   } else if (!c.node.attrs.collapsed && childRows(c.node).length) {
     // 子が ⇔ の行だけ：その他の子として
     o = addRel(o, c.id, { kind: '•' }, s.id)
     store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
+  } else if (c.rel.kind === 'premise' && c.parent) {
+    // 前提行での Enter：論理の流れに 1 段追加する（ADR 0142）
+    o = insertStepAfter(o, c.parent, c.rel.group, c.id, s.id)
+    store.commit(o, { hint: { id: s.id, parent: c.parent, offset: 0 } })
   } else {
     o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: true })
     store.commit(o, { hint: { id: s.id, parent: c.parent, offset: 0 } })
   }
+  return true
+}
+
+/** Shift+Enter：前提行で同じステップに並列の前提を追加する（ADR 0142） */
+export function enterSiblingPremise(editor: Editor): boolean {
+  if (!editor.state.selection.empty) return false
+  const c = currentOcc(editor)
+  if (!c || c.rel.kind !== 'premise' || !c.parent) return false
+  pullTexts(editor)
+  const para = c.node.firstChild!
+  let o = store.outline
+  const s = emptySentence(newId())
+  if (c.offset === 0 && para.content.size > 0) {
+    o = addSentence(o, s, c.id, true)
+    o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: false })
+    store.commit(o, { hint: { id: c.id, parent: c.parent, offset: 0 } })
+    return true
+  }
+  const before = paragraphText(para.cut(0, c.offset))
+  s.text = paragraphText(para.cut(c.offset))
+  o = update(o, c.id, (x) => void (x.text = before))
+  o = addSentence(o, s, c.id)
+  o = addRel(o, c.parent, c.rel, s.id, { id: c.id, after: true })
+  store.commit(o, { hint: { id: s.id, parent: c.parent, offset: 0 } })
   return true
 }
 
@@ -100,8 +134,9 @@ function enterAtFocus(c: Current, para: PMNode): boolean {
   }
   o = addSentence(o, s, c.id)
   const first = firstChildRow(c.node)
-  o = first ? addRel(o, c.id, relOf(first.attrs), s.id, { id: first.attrs.id, after: false }) : addRel(o, c.id, { kind: '•' }, s.id)
-  store.commit(o, { hint: { id: s.id, parent: c.id, offset: 0 } })
+  const firstParent = (first?.attrs.parent as string | null) ?? c.id
+  o = first ? addRel(o, firstParent, relOf(first.attrs), s.id, { id: first.attrs.id, after: false }) : addRel(o, c.id, { kind: '•' }, s.id)
+  store.commit(o, { hint: { id: s.id, parent: firstParent, offset: 0 } })
   return true
 }
 
@@ -145,7 +180,10 @@ export function backspace(editor: Editor): boolean {
   const prev = neighbor(editor, c, -1)
   const next = neighbor(editor, c, 1)
   const occs = store.layout.occurrences.get(c.id)?.length ?? 0
-  let o = removeRel(store.outline, c.parent, c.rel, c.id)
+  let o =
+    s.text === '' && c.rel.kind === 'premise' && c.node.attrs.chain === 'step'
+      ? spliceOutChainStep(store.outline, c.parent, c.rel.group, c.id)
+      : removeRel(store.outline, c.parent, c.rel, c.id)
   const leaf = !get(o, c.id)!.froms.length && !s.items.length
   if (s.text === '') {
     if (!prev && !next) return true // 最後の1文は残す
@@ -274,6 +312,7 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
   } else if (nRel.kind === 'premise') {
     const g = rels[0].kind === 'premise' ? rels[0].group : -1
     if (g < 0 || !rels.every((r) => r.kind === 'premise' && r.group === g) || !parent) return true
+    if (n.attrs.parent !== parent) return true
     if (nRel.group === g) {
       o = update(o, parent, (p) => {
         const arr = p.froms[g].filter((x) => x !== nid)

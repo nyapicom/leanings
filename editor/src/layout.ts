@@ -47,6 +47,12 @@ export interface Occ {
   gend?: boolean
   /** 前提の組の鍵（`<結論>|<proofKey>`。証明済みの表示に使う） */
   gkey?: string
+  /** 順行展開された論証の鎖の中での役割（ADR 0142）：top=先頭・mid=並列前提・step=前段から導かれた文 */
+  chain?: 'top' | 'mid' | 'step'
+  /** 順行の鎖の最後の行 */
+  chainEnd?: boolean
+  /** chain === 'step' のとき、この文を導いた直前ステップの前提組の鍵（↓ の矢頭の色分けに使う） */
+  stepGkey?: string
 }
 
 export interface Layout {
@@ -254,6 +260,20 @@ export function layout(
 
   // 子の一覧に同値類（ADR 0051）を当てる：類の中の1つだけの前提の組を除き、⇔ の行でない出現には類のほかの文を ⇔ で先頭に
   const eq = equivClasses(o)
+  /** 同値類内の1要素前提組を除いた、実効的な前提組の一覧 */
+  const effFroms = (id: string): { group: number; members: string[] }[] => {
+    const s = byId.get(id)
+    if (!s) return []
+    const cls = eq.get(id)
+    const out: { group: number; members: string[] }[] = []
+    s.froms.forEach((g, gi) => {
+      const members = g.filter(exists)
+      if (!members.length) return
+      if (cls && members.length === 1 && cls.includes(members[0])) return
+      out.push({ group: gi, members })
+    })
+    return out
+  }
   const kidsOf = (id: string, rel: Rel): Child[] => {
     const written = childrenOf(byId.get(id)!, exists)
     // 使った定義（ADR 0104）：直接の子（書いた関係）でないものを先頭に
@@ -267,6 +287,50 @@ export function layout(
     return [...cls.filter((m) => m !== id).map((m): Child => ({ id: m, rel: { kind: '⇔' } })), ...rest]
   }
 
+  type ChainStep = { conclusion: string; group: number; members: string[]; gkey: string; depth: number }
+  /**
+   * 枝分かれがない範囲を限界までさかのぼり、順行（上流 → 下流）のステップ列を作る（ADR 0142）。
+   * 組の先頭要素だけが実効的な前提組を 1 つ持ち、2 番目以降に前提を持つ要素がない（かつ未訪問・非循環）なら鎖を伸ばす。
+   */
+  const collectChain = (
+    parentId: string,
+    groupIdx: number,
+    members: string[],
+    ancestors: ReadonlySet<string>,
+  ): { steps: ChainStep[]; expandedGroup: Map<string, number> } => {
+    const steps: ChainStep[] = []
+    const expandedGroup = new Map<string, number>()
+    const localSeen = new Set<string>([...ancestors, parentId])
+    let curConclusion = parentId
+    let curGroup = groupIdx
+    let curMembers = members
+    let depth = 0
+    while (true) {
+      steps.push({
+        conclusion: curConclusion,
+        group: curGroup,
+        members: curMembers,
+        gkey: `${curConclusion}|${proofKey(curMembers)}`,
+        depth,
+      })
+      const head = curMembers[0]
+      if (!head || visited.has(head) || localSeen.has(head)) break
+      if (curMembers.slice(1).some((m) => effFroms(m).length > 0)) break
+      const hf = effFroms(head)
+      if (hf.length !== 1) break
+      const next = hf[0]
+      if (next.members.some((m) => m === head || localSeen.has(m))) break
+      localSeen.add(head)
+      expandedGroup.set(head, next.group)
+      curConclusion = head
+      curGroup = next.group
+      curMembers = next.members
+      depth++
+    }
+    steps.reverse()
+    return { steps, expandedGroup }
+  }
+
   const visited = new Set<string>()
   const occurrences = new Map<string, string[]>()
   const build = (
@@ -274,13 +338,28 @@ export function layout(
     parent: string | null,
     rel: Rel,
     prefix: string,
-    extra: { gstart?: boolean; gend?: boolean; gkey?: string } = {},
+    extra: {
+      gstart?: boolean
+      gend?: boolean
+      gkey?: string
+      chain?: 'top' | 'mid' | 'step'
+      chainEnd?: boolean
+      stepGkey?: string
+      keyOverride?: string
+    } = {},
     mirror = false,
+    skipPremiseGroup?: number,
+    ancestors: ReadonlySet<string> = new Set(),
   ): Occ => {
-    const key = `${prefix}/${relKey(rel)}:${id}`
+    const { keyOverride, ...occExtra } = extra
+    const key = keyOverride ?? `${prefix}/${relKey(rel)}:${id}`
     if (!mirror) occurrences.set(id, [...(occurrences.get(id) ?? []), key])
-    const kids = kidsOf(id, rel)
     const first = !visited.has(id)
+    const rawKids = kidsOf(id, rel)
+    const kids =
+      first && skipPremiseGroup !== undefined
+        ? rawKids.filter((k) => !(k.rel.kind === 'premise' && k.rel.group === skipPremiseGroup))
+        : rawKids
     visited.add(id)
     const opened = !first && kids.length > 0 && !!open?.has(key)
     const expanded = first || opened
@@ -293,6 +372,67 @@ export function layout(
     const fold = foldable && (userCollapsed || !shown.has(key))
     const visible = userCollapsed ? [] : fold ? nonSup : kids
     const count = (f: (k: Child) => boolean) => new Set(sup.filter(f).map((k) => k.id)).size
+    const nextAncestors = new Set(ancestors)
+    nextAncestors.add(id)
+    const builtChildren: Occ[] = []
+    if (expanded && !userCollapsed) {
+      let i = 0
+      while (i < visible.length) {
+        const k = visible[i]
+        if (!opened && !mirror && k.rel.kind === 'premise') {
+          const g = k.rel.group
+          const groupKids: Child[] = []
+          while (i < visible.length) {
+            const vr = visible[i].rel
+            if (vr.kind !== 'premise' || vr.group !== g) break
+            groupKids.push(visible[i++])
+          }
+          const { steps, expandedGroup } = collectChain(
+            id,
+            g,
+            groupKids.map((x) => x.id),
+            nextAncestors,
+          )
+          if (steps.length > 1) {
+            steps.forEach((st, si) => {
+              st.members.forEach((m, mi) => {
+                const isTop = si === 0 && mi === 0
+                const isStep = si > 0 && mi === 0
+                const isEnd = si === steps.length - 1 && mi === st.members.length - 1
+                const chain: 'top' | 'mid' | 'step' = isTop ? 'top' : isStep ? 'step' : 'mid'
+                const stepGkey = isStep ? steps[si - 1].gkey : undefined
+                const stepKey = st.depth === 0 ? `${key}/∵${g}:${m}` : `${key}/∵${g}.${st.depth}:${m}`
+                builtChildren.push(
+                  build(
+                    m,
+                    st.conclusion,
+                    { kind: 'premise', group: st.group },
+                    key,
+                    {
+                      gstart: isTop,
+                      gend: isEnd,
+                      gkey: st.gkey,
+                      chain,
+                      ...(isEnd ? { chainEnd: true } : {}),
+                      ...(stepGkey ? { stepGkey } : {}),
+                      keyOverride: stepKey,
+                    },
+                    false,
+                    expandedGroup.get(m),
+                    nextAncestors,
+                  ),
+                )
+              })
+            })
+          } else {
+            for (const gk of groupKids) builtChildren.push(build(gk.id, id, gk.rel, key, gk, false, undefined, nextAncestors))
+          }
+        } else {
+          builtChildren.push(build(k.id, id, k.rel, key, k, mirror || opened, undefined, nextAncestors))
+          i++
+        }
+      }
+    }
     return {
       key,
       id,
@@ -308,8 +448,8 @@ export function layout(
       ...(foldable && !fold ? { supportsShown: true } : {}),
       ...(userCollapsed ? { userCollapsed: true, foldedChildren: nonSup.length } : {}),
       ...(canUserCollapse && !userCollapsed ? { canCollapse: true } : {}),
-      children: expanded && !userCollapsed ? visible.map((k) => build(k.id, id, k.rel, key, k, mirror || opened)) : [],
-      ...extra,
+      children: builtChildren,
+      ...occExtra,
     }
   }
   const roots: Occ[] = []

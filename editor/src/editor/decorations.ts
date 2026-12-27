@@ -236,6 +236,8 @@ export const Proved = Extension.create({
                 const premises = gkey.slice(gkey.indexOf('|') + 1).split(' ').filter(Boolean)
                 if (!premises.every((p) => est.has(p))) cls.push('conditional')
               }
+              const stepGkey: string | null = n.attrs.stepGkey
+              if (stepGkey && done.has(stepGkey)) cls.push('step-proved')
               // 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない
               if (gkey && n.attrs.rel === 'premise') {
                 const premises = gkey.slice(gkey.indexOf('|') + 1).split(' ').filter(Boolean)
@@ -483,8 +485,8 @@ export const Basis = Extension.create({
               if (!id) return true
               const first = !seen.has(id)
               seen.add(id)
-              // 前提欄は畳んだ論証の要約：支えを展開した行では出さず、畳んだままの前提（∵ の子）へ分散する（ADR 0141）
-              if (!first || n.attrs.supportsShown) return true
+              // 前提欄は畳んだ論証の要約：支えを展開した行や順行鎖の step（直上に展開済み）では出さず、畳んだままの前提（∵ の子）へ分散する（ADR 0141・0142）
+              if (!first || n.attrs.supportsShown || n.attrs.chain === 'step') return true
               const bo = map.get(id)
               // 前に出た文でも出す（Lean を見なくても何に乗っているかが読めるように。ADR 0084）
               const groups = bo?.groups ?? []
@@ -493,7 +495,7 @@ export const Basis = Extension.create({
               const proved = !!bo?.proved
               const inOrder = n.attrs.relStyle === 'order'
               const inPremise = n.attrs.rel === 'premise'
-              const inPremiseMid = inPremise && !n.attrs.gstart
+              const inPremiseMid = inPremise && (n.attrs.chain ? n.attrs.chain !== 'top' : !n.attrs.gstart)
               const gkey = n.attrs.gkey as string | null
               const groupProved = inPremiseMid && !!gkey && done.has(gkey)
               const groupCond =

@@ -159,10 +159,11 @@ test('切り取り中（hidden）で親のなくなった文は、子孫ごと�
 test('2回目以降の出現は、open に鍵があればその場で1段開く（中の写しは数えない）', () => {
   const o = doc(s('X', { froms: [['P']] }), s('P', { froms: [['Q']] }), s('Q'), s('Y', { froms: [['P']] }))
   const closed = layout(o)
-  assert.deepEqual(show(closed.roots), ['X', '  ∵P', '    ∵Q', 'Y', '  ∵P…'])
+  // X の下は枝分かれがないため Q ↓ P と順行展開される（ADR 0142）。Y の下の P は 2 回目出現で畳まれる
+  assert.deepEqual(show(closed.roots), ['X', '  ∵Q', '  ∵P', 'Y', '  ∵P…'])
   const key = flatten(closed.roots).find((x) => x.id === 'P' && !x.expanded)!.key
   const l = layout(o, undefined, new Set([key]))
-  assert.deepEqual(show(l.roots), ['X', '  ∵P', '    ∵Q', 'Y', '  ∵P', '    ∵Q'])
+  assert.deepEqual(show(l.roots), ['X', '  ∵Q', '  ∵P', 'Y', '  ∵P', '    ∵Q'])
   const occs = flatten(l.roots)
   assert.ok(occs.find((x) => x.key === key)!.opened)
   assert.ok(occs.filter((x) => x.id === 'Q').at(-1)!.mirror)
@@ -198,10 +199,10 @@ test('支え（∵・+）は shown を渡せば畳む。数を数え、畳んだ
   assert.deepEqual(occs.find((x) => x.id === '主張')!.folded, { premise: 2, plus: 1, def: 0 })
   assert.deepEqual(occs.find((x) => x.id === 'P')!.folded, { premise: 1, plus: 0, def: 0 })
   assert.deepEqual(l.warnings, [])
-  // 主張の支えを出すと、P は主張の下で最初に出る（別の下は2回目）
+  // 主張の支えを出すと、枝分かれがない R → P → (P, Q) → 主張 が順行展開され、P は主張の下で最初に出る（別の下は2回目）
   const key = occs.find((x) => x.id === '主張')!.key
   const l2 = layout(o, undefined, undefined, new Set([key]))
-  assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
+  assert.deepEqual(show(l2.roots), ['題', '  •主張', '    ∵R', '    ∵P', '    ∵Q', '    +例1', '    ∋例2', '  •別', '    •P…'])
   assert.equal(flatten(l2.roots).find((x) => x.id === '主張')!.supportsShown, true)
 })
 
@@ -331,4 +332,72 @@ test('ancestryAll は全 ID の祖先を 1 パスで返し、textOnly コミッ�
   store.commit(next, { typing: true, textOnly: true })
   assert.equal(store.layout, prevLayout)
   assert.equal(store.structureVersion, prevStructVer)
+})
+
+test('順行展開（ADR 0142）：枝分かれがない範囲を限界まで順行で並べ、枝分かれ・先頭以外・OR・既出で止める', () => {
+  // 1本道 A → B → C → D → E
+  const linear = doc(
+    s('E', { froms: [['D']] }),
+    s('D', { froms: [['C']] }),
+    s('C', { froms: [['B']] }),
+    s('B', { froms: [['A']] }),
+    s('A'),
+  )
+  const l1 = layout(linear, undefined, undefined, new Set(['/root:E']))
+  assert.deepEqual(
+    l1.roots[0].children.map((c) => [c.id, c.parent, c.chain, !!c.chainEnd, c.stepGkey ?? null]),
+    [
+      ['A', 'B', 'top', false, null],
+      ['B', 'C', 'step', false, 'B|A'],
+      ['C', 'D', 'step', false, 'C|B'],
+      ['D', 'E', 'step', true, 'D|C'],
+    ],
+  )
+
+  // 先頭要素だけが前提を持ち、並列前提の末尾 C に畳まれた前提 C1 があるケース：[A, B, C(∵1)] ↓ D, T → E
+  const pipe = doc(
+    s('E', { froms: [['D', 'T']] }),
+    s('D', { froms: [['A', 'B', 'C']] }),
+    s('A'),
+    s('B'),
+    s('C', { froms: [['C1']] }),
+    s('C1'),
+    s('T'),
+  )
+  const l2 = layout(pipe, undefined, undefined, new Set(['/root:E']))
+  assert.deepEqual(
+    l2.roots[0].children.map((c) => [c.id, c.parent, c.chain, !!c.chainEnd, c.folded?.premise ?? 0]),
+    [
+      ['A', 'D', 'top', false, 0],
+      ['B', 'D', 'mid', false, 0],
+      ['C', 'D', 'mid', false, 1],
+      ['D', 'E', 'step', false, 0],
+      ['T', 'E', 'mid', true, 0],
+    ],
+  )
+
+  // 枝分かれ（2番目 T も前提を持つ）では順行展開せず木で止まる
+  const branch = doc(
+    s('E', { froms: [['D', 'T']] }),
+    s('D', { froms: [['A']] }),
+    s('T', { froms: [['B']] }),
+    s('A'),
+    s('B'),
+  )
+  const l3 = layout(branch, undefined, undefined, new Set(['/root:E']))
+  assert.deepEqual(
+    l3.roots[0].children.map((c) => [c.id, c.chain ?? null, c.folded?.premise ?? 0]),
+    [
+      ['D', null, 1],
+      ['T', null, 1],
+    ],
+  )
+
+  // OR（前提組が 2 つ）では順行展開せず木で止まる
+  const orBranch = doc(s('E', { froms: [['D']] }), s('D', { froms: [['A'], ['B']] }), s('A'), s('B'))
+  const l4 = layout(orBranch, undefined, undefined, new Set(['/root:E']))
+  assert.deepEqual(
+    l4.roots[0].children.map((c) => [c.id, c.chain ?? null, c.folded?.premise ?? 0]),
+    [['D', null, 2]],
+  )
 })

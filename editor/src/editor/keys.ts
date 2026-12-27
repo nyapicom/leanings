@@ -9,7 +9,7 @@ import { fetchUrlMeta, getCachedUrlMeta, parseSingleUrl, scheduleHideUrlPreview,
 import { isIme } from '../util.ts'
 import { currentOcc, hintHere, pullTexts, rows } from './view.ts'
 import { crossing, selectedTops } from './selection.ts'
-import { backspace, deleteRows, enter, fold, indent, moveRows, outdent, setRelation, splitStray, zoomIn, zoomInto, zoomOut, bulletAt } from './structure.ts'
+import { backspace, deleteRows, enter, enterSiblingPremise, fold, indent, moveRows, outdent, setRelation, splitStray, zoomIn, zoomInto, zoomOut, bulletAt } from './structure.ts'
 import { clip, dropCut, pasteClip, pasteMarkdown } from './clipboard.ts'
 import { afterComposing, compositionEvents } from './compose.ts'
 import { imageFiles, rowIdAt, viewActions } from './views.ts'
@@ -103,6 +103,7 @@ export const SentenceKeys = Extension.create({
     const ed = () => this.editor
     return {
       Enter: () => enter(ed()),
+      'Shift-Enter': () => enterSiblingPremise(ed()),
       Backspace: () => backspace(ed()),
       // 項目をまたいでつなげない
       Delete: () => {

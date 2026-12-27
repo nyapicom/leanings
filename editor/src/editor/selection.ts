@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import type { EditorState } from '@tiptap/pm/state'
 import type { Outline } from '../model.ts'
 import { childrenOf, layout, type Occ } from '../layout.ts'
-import { deleteSentence, get, removeRel } from '../ops.ts'
+import { deleteSentence, get, removeRel, spliceOutChainStep } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, idOf, parentOf, rowAt, rows, type Row } from './view.ts'
@@ -55,9 +55,17 @@ export function selHint(editor: Editor, moved = new Map<string, string | null>()
   return a && anchor !== head ? { ...a, to: at(head) } : a
 }
 
-/** 対象の行の関係を外す（前提の組の番号がずれないよう、下の行から） */
+/** 対象の行の関係を外す（前提の組の番号がずれないよう、下の行から。順行鎖の step は下流へつなぎ直す。ADR 0142） */
 export function removeRows(o: Outline, ts: Row[]): Outline {
-  for (const r of [...ts].reverse()) o = removeRel(o, parentOf(r), relOf(r.node.attrs), idOf(r))
+  const chosenIds = new Set(ts.map(idOf))
+  for (const r of [...ts].reverse()) {
+    const rel = relOf(r.node.attrs)
+    if (r.node.attrs.chain === 'step' && rel.kind === 'premise') {
+      o = spliceOutChainStep(o, parentOf(r), rel.group, idOf(r), chosenIds)
+    } else {
+      o = removeRel(o, parentOf(r), rel, idOf(r))
+    }
+  }
   return o
 }
 
