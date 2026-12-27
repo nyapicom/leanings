@@ -489,6 +489,7 @@ export const Basis = Extension.create({
               if (!groups.length) return true
               const key = n.attrs.key as string
               const proved = !!bo?.proved
+              const inOrder = n.attrs.relStyle === 'order'
               // 本文が変わったら作り直す（直している間は決めるまで変えないので、作り直されない）
               const allIds = [...new Set(groups.flat())]
               const texts = allIds.map((x) => get(o, x)?.text ?? '').join('\u0000')
@@ -497,7 +498,7 @@ export const Basis = Extension.create({
               // DOM 生成は遅延工場関数にして、キー一致時の無駄な createElement を完全に省く
               const makeBox = () => {
                 const box = document.createElement('div')
-                box.className = proved ? 'basis proved' : 'basis'
+                box.className = ['basis', proved ? 'proved' : '', inOrder ? 'order-basis' : ''].filter(Boolean).join(' ')
                 box.contentEditable = 'false'
                 box.dataset.key = key
                 const head = document.createElement('div')
@@ -530,7 +531,7 @@ export const Basis = Extension.create({
                 Decoration.widget(pos, makeBox, {
                   side: -1,
                   ignoreSelection: true,
-                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${proved ? 1 : 0}`,
+                  key: `basis|${key}|${gsig}|${directSig}|${texts}|${proved ? 1 : 0}|${inOrder ? 1 : 0}`,
                   // 欄の中の入力・キーは ProseMirror に渡さない（欄で本文を直す。ADR 0093）
                   stopEvent: () => true,
                 }),

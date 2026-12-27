@@ -472,11 +472,17 @@ main { flex: 1; display: flex; min-height: 0; }
 .editor li[data-rel-style="order"] { --node-y: calc(1px + 0.85em); display: flow-root; }
 .editor li[data-rel-style="order"] > p { margin: 1px 0; }
 .editor li[data-rel-style="order"]::before { content: ""; z-index: 1; top: calc(var(--node-y) - 5px); left: -16px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--follows); background: var(--bg); }
-/* 列の最初は点から下へ、途中は上から下まで、最後は上から点まで、1つだけなら線なし（WebKit は :not(A + B) が効かないので肯定形で） */
-.editor li[data-rel-style="order"]::after { content: none; position: absolute; left: -12px; width: 0; border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent); }
-.editor li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after { content: ""; top: var(--node-y); bottom: 0; }
-.editor li[data-rel-style="order"] + li[data-rel-style="order"]::after { content: ""; top: 0; height: var(--node-y); bottom: auto; }
-.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after { bottom: 0; height: auto; }
+/* 列の最初は点から下へ、途中は上から下まで、最後は上から点まで、1つだけなら線なし（WebKit は :not(A + B) が効かないので肯定形で）。
+   間に前提欄（.order-basis）が挟まっても、左レーン（-12px）の縦線は途切れずに貫通させる（ADR 0140） */
+.editor li[data-rel-style="order"]::after { content: none; position: absolute; left: -12px; width: 0; border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent); pointer-events: none; }
+.editor li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"]:has(+ .order-basis)::after { content: ""; top: var(--node-y); bottom: 0; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]::after { content: ""; top: 0; height: var(--node-y); bottom: auto; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ .order-basis)::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]:has(+ .order-basis)::after { content: ""; top: 0; bottom: 0; height: auto; }
 .editor li[data-rel-style="aside"] > p { font-size: 0.84em; color: var(--muted); }
 .editor li[data-rel-style="aside"]::before { font-size: 0.84em; color: var(--muted); }
 .editor li[data-rel="premise"]::before { content: "∵"; }
@@ -688,6 +694,49 @@ main { flex: 1; display: flex; min-height: 0; }
 }
 .editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel-style="order"]) > p {
   margin-left: 18px;
+}
+/* 順序（order）の行に付く前提欄は本文の左端（0px）へ寄せ、左のタイムライン線（-12px）とレーンを分ける（ADR 0140） */
+.editor .basis.order-basis {
+  position: relative;
+  margin: 6px 0 0 0;
+  padding: 4px 10px 4px 12px;
+}
+/* 列の途中に挟まる前提欄だけ、左側にタイムラインの縦線を貫通させる（.basis は border-left: 2px を持つため padding-box 基準で -14px = -12px） */
+.editor li[data-rel-style="order"] + .basis.order-basis::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -6px;
+  bottom: 0;
+  width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent);
+  pointer-events: none;
+}
+.editor li[data-rel-style="order"].has-basis > p {
+  margin-left: 18px;
+}
+/* 順序の行では li::after をタイムラインが使うため、前提欄の左線（0px）から本文（18px）への L 字矢印を p::after で描く */
+.editor li[data-rel-style="order"].has-basis > p::after {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: -2px;
+  width: 14px;
+  height: calc(2px + var(--row-mid) + 6px);
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left bottom;
+  -webkit-mask-size: 14px 64px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left bottom;
+  mask-size: 14px 64px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+.editor li[data-rel-style="order"].has-basis:is(.basis-proved, .follows-proved) > p::after {
+  background-color: var(--proof);
 }
 .editor .basis-head { display: flex; align-items: center; gap: 6px; font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
 .editor .basis-add {
