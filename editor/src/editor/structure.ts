@@ -4,7 +4,7 @@ import { TextSelection } from '@tiptap/pm/state'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { emptySentence, newId, type ItemKind } from '../model.ts'
 import { childrenOf, isSupport, relKey, type Rel } from '../layout.ts'
-import { addRel, addSentence, deleteSentence, get, insertStepAfter, insertStepBefore, isReferenced, moveAfter, moveBefore, removeRel, setRels, spliceOutChainStep, update } from '../ops.ts'
+import { addRel, addSentence, deleteSentence, get, insertStepAfter, insertStepBefore, isReferenced, moveAfter, moveBefore, movePremiseAcrossStep, removeRel, setRels, spliceOutChainStep, swapChainSteps, update } from '../ops.ts'
 import { store, type Hint } from '../store.ts'
 import { relOf } from './schema.ts'
 import { currentOcc, hintHere, idOf, paragraphText, parentOf, pullTexts, rows, type Current, type Row } from './view.ts'
@@ -312,6 +312,51 @@ export function moveRows(editor: Editor, dir: -1 | 1): boolean {
   } else if (nRel.kind === 'premise') {
     const g = rels[0].kind === 'premise' ? rels[0].group : -1
     if (g < 0 || !rels.every((r) => r.kind === 'premise' && r.group === g) || !parent) return true
+    // 順行鎖の中で 1 行を上下に動かすとき：step 行の境界をまたいだ入れ替え（ADR 0143）
+    if (ts.length === 1) {
+      const curNode = ts[0].node
+      const upNode = dir < 0 ? n : curNode
+      const downNode = dir < 0 ? curNode : n
+      const upId = upNode.attrs.id as string
+      const downId = downNode.attrs.id as string
+      const downParent = downNode.attrs.parent as string | null
+      const downRel = relOf(downNode.attrs)
+      const upParent = upNode.attrs.parent as string | null
+      const upRel = relOf(upNode.attrs)
+      if (downNode.attrs.chain === 'step' && downParent && downRel.kind === 'premise' && upParent === downId) {
+        // パターン A：down が step 行で up はその前提組の末尾
+        const downSent = get(o, downId)
+        const upSent = get(o, upId)
+        const upGroupLen = downSent?.froms[0]?.length ?? 0
+        if (upGroupLen >= 2) {
+          const next = movePremiseAcrossStep(o, downParent, downRel.group, downId, upId, 'down')
+          if (next === o) return true
+          const moved = new Map<string, string | null>()
+          if (dir > 0) moved.set(curNode.attrs.key as string, downParent)
+          store.commit(next, { hint: selHint(editor, moved) })
+          return true
+        }
+        if (upGroupLen === 1 && upSent && (upSent.froms.length === 0 || upNode.attrs.chain === 'step')) {
+          const next = swapChainSteps(o, downParent, downRel.group, upId, downId)
+          if (next === o) return true
+          const moved = new Map<string, string | null>([
+            [curNode.attrs.key as string, dir > 0 ? downParent : upId],
+          ])
+          store.commit(next, { hint: selHint(editor, moved) })
+          return true
+        }
+        return true
+      }
+      if (upNode.attrs.chain === 'step' && upParent && upRel.kind === 'premise' && downParent === upParent && downRel.kind === 'premise' && downRel.group === upRel.group) {
+        // パターン B：up が step 行で down は同じ組の直後の並列前提 → down を up の前提組の末尾へ移す
+        const next = movePremiseAcrossStep(o, upParent, upRel.group, upId, downId, 'up')
+        if (next === o) return true
+        const moved = new Map<string, string | null>()
+        if (dir < 0) moved.set(curNode.attrs.key as string, upId)
+        store.commit(next, { hint: selHint(editor, moved) })
+        return true
+      }
+    }
     if (n.attrs.parent !== parent) return true
     if (nRel.group === g) {
       o = update(o, parent, (p) => {

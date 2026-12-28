@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { emptySentence, type Outline, type Sentence } from './model.ts'
-import { addSentence, dropUnusedPremises, get, insertStepAfter, insertStepBefore, placeUnder, setRels, spliceOutChainStep, unusedPremises, update } from './ops.ts'
+import { addSentence, dropUnusedPremises, get, insertStepAfter, insertStepBefore, movePremiseAcrossStep, placeUnder, setRels, spliceOutChainStep, swapChainSteps, unusedPremises, update } from './ops.ts'
 
 const s = (id: string, extra: Partial<Sentence> = {}): Sentence => ({ ...emptySentence(id, id), ...extra })
 const doc = (...sentences: Sentence[]): Outline => ({ header: '', rawAfter: {}, sentences })
@@ -108,4 +108,33 @@ test('順行鎖の操作（ADR 0142）：insertStepAfter・insertStepBefore・sp
   o5 = spliceOutChainStep(o5, 'E', 0, 'D', new Set(['C', 'D']))
   assert.deepEqual(get(o5, 'E')!.froms, [['A', 'B', 'T']])
   assert.deepEqual(get(o5, 'D')!.froms, [])
+})
+
+test('順行鎖の並べ替え（ADR 0143）：swapChainSteps・movePremiseAcrossStep の往復と循環ガード', () => {
+  // 1本道 A ↓ B ↓ C → B と C をスワップ → A ↓ C ↓ B → もう1回で元に戻る
+  let o = doc(s('E', { froms: [['C']] }), s('C', { froms: [['B']] }), s('B', { froms: [['A']] }), s('A'))
+  o = swapChainSteps(o, 'E', 0, 'B', 'C')
+  assert.deepEqual(get(o, 'E')!.froms, [['B']])
+  assert.deepEqual(get(o, 'B')!.froms, [['C']])
+  assert.deepEqual(get(o, 'C')!.froms, [['A']])
+  o = swapChainSteps(o, 'E', 0, 'C', 'B')
+  assert.deepEqual(get(o, 'E')!.froms, [['C']])
+  assert.deepEqual(get(o, 'C')!.froms, [['B']])
+  assert.deepEqual(get(o, 'B')!.froms, [['A']])
+
+  // 先頭の葉とスワップ：A ↓ B → B ↓ A
+  let o2 = doc(s('E', { froms: [['B', 'T']] }), s('B', { froms: [['A']] }), s('A'), s('T'))
+  o2 = swapChainSteps(o2, 'E', 0, 'A', 'B')
+  assert.deepEqual(get(o2, 'E')!.froms, [['A', 'T']])
+  assert.deepEqual(get(o2, 'A')!.froms, [['B']])
+  assert.deepEqual(get(o2, 'B')!.froms, [])
+
+  // 複数前提のステップ境界またぎ：[A, B, C] ↓ D, T ⇔ [A, B] ↓ D, C, T
+  let o3 = doc(s('E', { froms: [['D', 'T']] }), s('D', { froms: [['A', 'B', 'C']] }), s('A'), s('B'), s('C'), s('T'))
+  o3 = movePremiseAcrossStep(o3, 'E', 0, 'D', 'C', 'down')
+  assert.deepEqual(get(o3, 'D')!.froms, [['A', 'B']])
+  assert.deepEqual(get(o3, 'E')!.froms, [['D', 'C', 'T']])
+  o3 = movePremiseAcrossStep(o3, 'E', 0, 'D', 'C', 'up')
+  assert.deepEqual(get(o3, 'D')!.froms, [['A', 'B', 'C']])
+  assert.deepEqual(get(o3, 'E')!.froms, [['D', 'T']])
 })

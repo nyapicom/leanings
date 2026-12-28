@@ -379,3 +379,83 @@ export function spliceOutChainStep(
     p.froms = ng.length ? p.froms.map((h, gi) => (gi === group ? ng : h)) : p.froms.filter((_, gi) => gi !== group)
   })
 }
+
+/**
+ * 順行鎖で連続する 2 つの単一ステップ（upId → downId）の順を入れ替える（⌥↑・⌥↓。ADR 0143）。
+ * downId.froms = [[upId]], downParent.froms[group] = [downId, ...rest] を
+ * downId.froms = up.froms, upId.froms = [[downId]], downParent.froms[group] = [upId, ...rest] にする。
+ */
+export function swapChainSteps(
+  o: Outline,
+  downParent: string,
+  group: number,
+  upId: string,
+  downId: string,
+): Outline {
+  const up = get(o, upId)
+  const down = get(o, downId)
+  const dp = get(o, downParent)
+  if (!up || !down || !dp) return o
+  if (down.froms.length !== 1 || down.froms[0].length !== 1 || down.froms[0][0] !== upId) return o
+  if (up.froms.length > 1) return o
+  if (up.froms.some((g) => g.includes(downId) || g.includes(downParent))) return o
+  const g = dp.froms[group]
+  if (!g || !g.includes(downId)) return o
+  const upFroms = up.froms.map((x) => [...x])
+  o = update(o, downId, (s) => {
+    s.froms = upFroms
+  })
+  o = update(o, upId, (s) => {
+    s.froms = [[downId]]
+  })
+  return update(o, downParent, (s) => {
+    const arr = s.froms[group]
+    if (!arr) return
+    const i = arr.indexOf(downId)
+    if (i < 0) return
+    const next = arr.filter((x) => x !== upId)
+    const idx = next.indexOf(downId)
+    if (idx >= 0) next[idx] = upId
+    s.froms[group] = next
+  })
+}
+
+/**
+ * 順行鎖の step 行（downId）とその直前・直後の並列前提（memberId）を境界をまたいで 1 行動かす（⌥↑・⌥↓。ADR 0143）。
+ * - dir = 'down'：memberId を downId.froms[0] の末尾から外し、downParent.froms[group] の downId の直後へ移す
+ * - dir = 'up'  ：memberId を downParent.froms[group] から外し、downId.froms[0] の末尾へ移す
+ */
+export function movePremiseAcrossStep(
+  o: Outline,
+  downParent: string,
+  group: number,
+  downId: string,
+  memberId: string,
+  dir: 'down' | 'up',
+): Outline {
+  const down = get(o, downId)
+  const dp = get(o, downParent)
+  if (!down || !dp || downId === memberId || downParent === memberId) return o
+  const dg = dp.froms[group]
+  if (!dg || !dg.includes(downId)) return o
+  if (dir === 'down') {
+    if (down.froms.length !== 1 || down.froms[0].length < 2 || down.froms[0][down.froms[0].length - 1] !== memberId) return o
+    o = update(o, downId, (s) => {
+      s.froms[0] = s.froms[0].slice(0, -1)
+    })
+    return update(o, downParent, (s) => {
+      const arr = s.froms[group].filter((x) => x !== memberId)
+      const i = arr.indexOf(downId)
+      if (i >= 0) arr.splice(i + 1, 0, memberId)
+      s.froms[group] = arr
+    })
+  }
+  if (down.froms.length !== 1 || down.froms[0].length < 1) return o
+  if (!dg.includes(memberId)) return o
+  o = update(o, downParent, (s) => {
+    s.froms[group] = s.froms[group].filter((x) => x !== memberId)
+  })
+  return update(o, downId, (s) => {
+    if (!s.froms[0].includes(memberId)) s.froms[0] = [...s.froms[0], memberId]
+  })
+}
