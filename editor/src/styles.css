@@ -1873,6 +1873,39 @@ header .status.loading::before {
   height: 26px;
   margin: 0;
 }
+.ai-path-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ai-path-details {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ai-path-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+.ai-path-details summary:hover {
+  color: var(--fg);
+}
+.ai-path-list {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  max-height: 140px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  white-space: pre;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .ai-model input { padding: 0 8px; }
 .ai-model select {
   padding: 0 24px 0 8px;

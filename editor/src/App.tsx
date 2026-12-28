@@ -884,7 +884,7 @@ export default function App() {
             setSettings(null)
             backToEditor()
           }}
-          ai={{ entries: ai.ais, settings: ai.aiSettings, detecting: ai.aiDetecting, onChange: ai.setAiSettings, onDetect: () => void ai.detectAi() }}
+          ai={{ entries: ai.ais, settings: ai.aiSettings, detecting: ai.aiDetecting, searched: ai.aiSearched, onChange: ai.setAiSettings, onDetect: () => void ai.detectAi() }}
           workspace={{
             path: ws.workspace,
             docCount: o.files?.length ?? 0,

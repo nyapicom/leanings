@@ -343,6 +343,9 @@ export const en: typeof ja = {
     detectAgain: 'Search again',
     aiNote: (first: string) =>
       `The first available and enabled AI from the top is used. Currently: ${first}. Select a row and move it with ⌥↑↓; Space toggles it on or off. Choose the model and reasoning effort at the right of each row ("Default" keeps the CLI's own setting).`,
+    aiPathHint:
+      'If a CLI works in your terminal but shows "Not found", add its directory to your login shell PATH (e.g. ~/.zprofile) and click "Search again", or add it below using its full path (e.g. from `which claude`).',
+    aiSearched: (n: number) => `Show searched locations (${n})`,
     model: 'Model',
     modelName: 'Model name (empty: the CLI default)',
     modelDefault: 'Default model',

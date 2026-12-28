@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::env::{full_path, which};
+use crate::env::{full_path, refresh_path, search_dirs, which};
 
 /// 知っている AI の CLI
 struct Known {
@@ -212,11 +212,18 @@ fn detect_one(k: &Known, path: &str) -> Found {
     }
 }
 
-/// 手元にある AI の CLI を探す
+/// `ai_detect` の結果：見つけた CLI 一覧と、探索した PATH のディレクトリ一覧（ADR 0144）
+#[derive(Serialize)]
+pub struct DetectResult {
+    pub found: Vec<Found>,
+    pub searched: Vec<String>,
+}
+
+/// 手元にある AI の CLI を探す。refresh が true ならログインシェルの PATH 等も取り直す
 #[tauri::command]
-pub async fn ai_detect() -> Vec<Found> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let path = full_path();
+pub async fn ai_detect(refresh: Option<bool>) -> DetectResult {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = if refresh.unwrap_or(false) { refresh_path() } else { full_path() };
         let mut found: Vec<Found> = KNOWN.iter().map(|k| detect_one(k, &path)).collect();
         for k in LEGACY {
             let f = detect_one(k, &path);
@@ -224,10 +231,16 @@ pub async fn ai_detect() -> Vec<Found> {
                 found.push(f);
             }
         }
-        found
+        DetectResult {
+            found,
+            searched: search_dirs(&path),
+        }
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or(DetectResult {
+        found: vec![],
+        searched: vec![],
+    })
 }
 
 /// AI 実行の既定タイムアウト（長考する推論も許しつつ、ハングしたプロセスを放置しない）

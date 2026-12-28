@@ -11,6 +11,12 @@ export interface AiModel {
   efforts: string[]
 }
 
+/** Rust の ai_detect が返す結果（見つけた CLI と探索した PATH 一覧。ADR 0144） */
+export interface AiDetectResult {
+  found: FoundAi[]
+  searched: string[]
+}
+
 /** Rust の ai_detect が返す、知っている AI の CLI */
 export interface FoundAi {
   id: string

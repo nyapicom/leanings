@@ -342,6 +342,8 @@ export const ja = {
     detecting: '探している…',
     detectAgain: 'もう一度探す',
     aiNote: (first: string) => `上から順に、使えて有効な最初の AI を使う。いま使うのは ${first}。行を選んで ⌥↑↓ で動かし、Space で使う・使わないを切り替える。モデルと推論の強さは行の右で選ぶ（「既定」なら CLI の設定のまま）。`,
+    aiPathHint: 'ターミナルで使えるのに「見つからない」ときは、ログインシェル（~/.zprofile など）に PATH を通して「もう一度探す」を押すか、下の欄にフルパス（which claude の結果など）で足せる。',
+    aiSearched: (n: number) => `探した場所を見る（${n} か所）`,
     model: 'モデル',
     modelName: 'モデルの名前（空なら CLI の既定）',
     modelDefault: '既定のモデル',

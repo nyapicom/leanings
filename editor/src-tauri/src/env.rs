@@ -1,7 +1,9 @@
 //! 外のプログラム（lake・AI の CLI）を探す。GUI から起動すると PATH が短いので、よくある場所も見る。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{LazyLock, RwLock};
 
 /// Windows の `canonicalize()` が付ける `\\?\` 接頭辞を外す（Lake や file:// URI で問題を避ける）
 pub(crate) fn strip_unc(p: PathBuf) -> PathBuf {
@@ -164,7 +166,7 @@ pub(crate) fn apply_network_env(cmd: &mut Command) {
     cmd.env("PATH", full_path());
     #[cfg(not(windows))]
     for (k, v) in login_extra_env() {
-        if std::env::var_os(k).is_none() {
+        if std::env::var_os(&k).is_none() {
             cmd.env(k, v);
         }
     }
@@ -194,6 +196,7 @@ fn home() -> String {
 #[cfg(not(windows))]
 const LOGIN_EXTRA_KEYS: &[&str] = &[
     "ELAN_HOME",
+    "NVM_DIR",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -205,93 +208,283 @@ const LOGIN_EXTRA_KEYS: &[&str] = &[
 ];
 
 #[cfg(not(windows))]
-fn login_shell_snapshot() -> &'static (String, Vec<(String, String)>) {
+static LOGIN_SNAP: LazyLock<RwLock<Option<(String, Vec<(String, String)>)>>> = LazyLock::new(|| RwLock::new(None));
+
+#[cfg(not(windows))]
+fn fetch_login_shell_snapshot() -> (String, Vec<(String, String)>) {
     use std::process::Stdio;
-    use std::sync::OnceLock;
-    static SNAP: OnceLock<(String, Vec<(String, String)>)> = OnceLock::new();
-    SNAP.get_or_init(|| {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        // PATH とプロキシ・ELAN_HOME を 1 回のログインシェル呼び出しで取る（ヌル区切りで安全に分割）
-        let script = "printf '%s\\0' \"$PATH\" \"$ELAN_HOME\" \"$HTTP_PROXY\" \"$HTTPS_PROXY\" \"$ALL_PROXY\" \"$NO_PROXY\" \"$http_proxy\" \"$https_proxy\" \"$all_proxy\" \"$no_proxy\"";
-        let raw = Command::new(&shell)
-            .args(["-lc", script])
-            .stdin(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| o.stdout)
-            .unwrap_or_default();
-        let mut parts = raw.split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned());
-        let path = parts.next().unwrap_or_default();
-        let mut extra = Vec::new();
-        for (&key, val) in LOGIN_EXTRA_KEYS.iter().zip(parts) {
-            if !val.is_empty() {
-                extra.push((key.to_string(), val));
-            }
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    // PATH とプロキシ・ELAN_HOME・NVM_DIR を 1 回のログインシェル呼び出しで取る（ヌル区切りで安全に分割）
+    let script = "printf '%s\\0' \"$PATH\" \"$ELAN_HOME\" \"$NVM_DIR\" \"$HTTP_PROXY\" \"$HTTPS_PROXY\" \"$ALL_PROXY\" \"$NO_PROXY\" \"$http_proxy\" \"$https_proxy\" \"$all_proxy\" \"$no_proxy\"";
+    let raw = Command::new(&shell)
+        .args(["-lc", script])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    let mut parts = raw.split(|&b| b == 0).map(|s| String::from_utf8_lossy(s).into_owned());
+    let path = parts.next().unwrap_or_default();
+    let mut extra = Vec::new();
+    for (&key, val) in LOGIN_EXTRA_KEYS.iter().zip(parts) {
+        if !val.is_empty() {
+            extra.push((key.to_string(), val));
         }
-        (path, extra)
-    })
+    }
+    (path, extra)
 }
 
 #[cfg(not(windows))]
-fn login_extra_env() -> &'static [(String, String)] {
-    &login_shell_snapshot().1
+fn login_shell_snapshot() -> (String, Vec<(String, String)>) {
+    if let Ok(guard) = LOGIN_SNAP.read() {
+        if let Some(snap) = guard.as_ref() {
+            return snap.clone();
+        }
+    }
+    let snap = fetch_login_shell_snapshot();
+    if let Ok(mut guard) = LOGIN_SNAP.write() {
+        *guard = Some(snap.clone());
+    }
+    snap
 }
 
-/// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所を足す（プロセス内でキャッシュ）
-pub(crate) fn full_path() -> String {
-    use std::sync::OnceLock;
-    static CACHED: OnceLock<String> = OnceLock::new();
-    CACHED
-        .get_or_init(|| {
-            #[cfg(windows)]
-            {
-                let mut dirs: Vec<PathBuf> = Vec::new();
-                if let Some(eh) = elan_home() {
-                    dirs.push(eh.join("bin"));
-                }
-                let h = home();
-                if !h.is_empty() {
-                    let hp = Path::new(&h);
-                    dirs.push(hp.join(".elan").join("bin"));
-                    dirs.push(hp.join(".local").join("bin"));
-                    dirs.push(hp.join(".claude").join("local"));
-                }
-                if let Ok(appdata) = std::env::var("APPDATA") {
-                    if !appdata.is_empty() {
-                        dirs.push(Path::new(&appdata).join("npm"));
-                    }
-                }
-                if let Ok(local) = std::env::var("LOCALAPPDATA") {
-                    if !local.is_empty() {
-                        dirs.push(Path::new(&local).join("Programs").join("Git").join("cmd"));
-                    }
-                }
-                if let Ok(pf) = std::env::var("ProgramFiles") {
-                    if !pf.is_empty() {
-                        dirs.push(Path::new(&pf).join("Git").join("cmd"));
-                    }
-                }
-                if let Some(base) = std::env::var_os("PATH") {
-                    dirs.extend(std::env::split_paths(&base));
-                }
-                std::env::join_paths(dirs)
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+#[cfg(not(windows))]
+fn login_extra_env() -> Vec<(String, String)> {
+    login_shell_snapshot().1
+}
+
+/// バージョン名（例：`v22.14.0`）を降順比較しやすいタプルへ変換する
+fn semver_key(name: &str) -> (u64, u64, u64) {
+    let mut it = name.trim_start_matches('v').split('.');
+    let major = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let minor = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let patch = it
+        .next()
+        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (major, minor, patch)
+}
+
+/// nvm の `alias/<name>`（例：`default` → `lts/*` → `v22.14.0`）を最大 5 段たどって解決する
+fn resolve_nvm_alias(nvm_dir: &Path, start: &str) -> Option<String> {
+    let mut cur = start.trim().to_string();
+    for _ in 0..5 {
+        if cur.is_empty() {
+            return None;
+        }
+        let alias_path = nvm_dir.join("alias").join(&cur);
+        if alias_path.is_file() {
+            let next = std::fs::read_to_string(&alias_path).ok()?;
+            let trimmed = next.trim();
+            if trimmed.is_empty() || trimmed == cur {
+                break;
             }
-            #[cfg(not(windows))]
-            {
-                let h = home();
-                let login = &login_shell_snapshot().0;
-                let base = std::env::var("PATH").unwrap_or_default();
-                let mut extra_bin = String::new();
-                if let Some(eh) = elan_home() {
-                    extra_bin = format!("{}:", eh.join("bin").display());
-                }
-                format!("{login}:{extra_bin}{h}/.local/bin:{h}/.claude/local:{h}/.elan/bin:/opt/homebrew/bin:/usr/local/bin:{base}")
-            }
+            cur = trimmed.to_string();
+        } else {
+            break;
+        }
+    }
+    (!cur.is_empty()).then_some(cur)
+}
+
+/// nvm の `versions/node/*/bin` を収集する。`alias/default` に一致する最新版を先頭にし、残りはバージョン降順（ADR 0144）
+fn nvm_bin_dirs(nvm_dir: &Path) -> Vec<PathBuf> {
+    let nodes_dir = nvm_dir.join("versions").join("node");
+    let Ok(entries) = std::fs::read_dir(&nodes_dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let bin = e.path().join("bin");
+            bin.is_dir().then_some((name, bin))
         })
-        .clone()
+        .collect();
+    found.sort_by(|a, b| semver_key(&b.0).cmp(&semver_key(&a.0)).then_with(|| b.0.cmp(&a.0)));
+
+    let mut out = Vec::with_capacity(found.len());
+    if let Some(def) = resolve_nvm_alias(nvm_dir, "default") {
+        let bare = def.trim_start_matches('v');
+        let prefix = format!("v{bare}.");
+        let exact = format!("v{bare}");
+        if let Some(pos) = found.iter().position(|(name, _)| name == &def || name == &exact || name.starts_with(&prefix)) {
+            out.push(found.remove(pos).1);
+        }
+    }
+    out.extend(found.into_iter().map(|(_, bin)| bin));
+    out
+}
+
+/// パス列から空を除き、順序を保って重複を落とす
+fn dedup_dirs(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(dirs.len());
+    for d in dirs {
+        if d.as_os_str().is_empty() {
+            continue;
+        }
+        if seen.insert(d.clone()) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// `.zshrc` 等で設定されがちなバージョン管理・ツール置き場のうち、実在する bin ディレクトリを返す（ADR 0144）
+#[cfg(not(windows))]
+fn extra_tool_dirs(home: &str, login_extra: &[(String, String)]) -> Vec<PathBuf> {
+    if home.is_empty() {
+        return Vec::new();
+    }
+    let hp = Path::new(home);
+    let mut dirs = Vec::new();
+    let nvm_dir = std::env::var("NVM_DIR")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| login_extra.iter().find(|(k, _)| k == "NVM_DIR").map(|(_, v)| v.clone()))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| hp.join(".nvm"));
+    dirs.extend(nvm_bin_dirs(&nvm_dir));
+    for rel in [
+        ".volta/bin",
+        ".local/share/fnm/aliases/default/bin",
+        "Library/Application Support/fnm/aliases/default/bin",
+        ".local/share/mise/shims",
+        ".asdf/shims",
+        ".nodenv/shims",
+        "Library/pnpm",
+        ".local/share/pnpm",
+        ".bun/bin",
+        ".npm-global/bin",
+        ".yarn/bin",
+        ".cargo/bin",
+    ] {
+        let p = hp.join(rel);
+        if p.is_dir() {
+            dirs.push(p);
+        }
+    }
+    dirs
+}
+
+static FULL_PATH_CACHE: LazyLock<RwLock<Option<String>>> = LazyLock::new(|| RwLock::new(None));
+
+fn compute_full_path() -> String {
+    #[cfg(windows)]
+    {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(eh) = elan_home() {
+            dirs.push(eh.join("bin"));
+        }
+        let h = home();
+        if !h.is_empty() {
+            let hp = Path::new(&h);
+            dirs.push(hp.join(".elan").join("bin"));
+            dirs.push(hp.join(".local").join("bin"));
+            dirs.push(hp.join(".claude").join("local"));
+            for rel in [".volta\\bin", ".bun\\bin"] {
+                let p = hp.join(rel);
+                if p.is_dir() {
+                    dirs.push(p);
+                }
+            }
+        }
+        if let Ok(nvm_symlink) = std::env::var("NVM_SYMLINK") {
+            let p = PathBuf::from(&nvm_symlink);
+            if !nvm_symlink.is_empty() && p.is_dir() {
+                dirs.push(p);
+            }
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                dirs.push(Path::new(&appdata).join("npm"));
+            }
+        }
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            if !local.is_empty() {
+                let lp = Path::new(&local);
+                let pnpm = lp.join("pnpm");
+                if pnpm.is_dir() {
+                    dirs.push(pnpm);
+                }
+                dirs.push(lp.join("Programs").join("Git").join("cmd"));
+            }
+        }
+        if let Ok(pf) = std::env::var("ProgramFiles") {
+            if !pf.is_empty() {
+                dirs.push(Path::new(&pf).join("Git").join("cmd"));
+            }
+        }
+        if let Some(base) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&base));
+        }
+        let dirs = dedup_dirs(dirs);
+        std::env::join_paths(dirs)
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+    }
+    #[cfg(not(windows))]
+    {
+        let h = home();
+        let (login, login_extra) = login_shell_snapshot();
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&login).collect();
+        if let Some(eh) = elan_home() {
+            dirs.push(eh.join("bin"));
+        }
+        if !h.is_empty() {
+            let hp = Path::new(&h);
+            dirs.push(hp.join(".local/bin"));
+            dirs.push(hp.join(".claude/local"));
+            dirs.push(hp.join(".elan/bin"));
+        }
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+        dirs.push(PathBuf::from("/usr/local/bin"));
+        dirs.extend(extra_tool_dirs(&h, &login_extra));
+        if let Some(base) = std::env::var_os("PATH") {
+            dirs.extend(std::env::split_paths(&base));
+        }
+        let dirs = dedup_dirs(dirs);
+        std::env::join_paths(dirs)
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| std::env::var("PATH").unwrap_or_default())
+    }
+}
+
+/// GUI から起動すると PATH が短いので、ログインシェルの PATH とよくある場所・nvm 等の bin を足す（プロセス内でキャッシュ）
+pub(crate) fn full_path() -> String {
+    if let Ok(guard) = FULL_PATH_CACHE.read() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+    }
+    let val = compute_full_path();
+    if let Ok(mut guard) = FULL_PATH_CACHE.write() {
+        *guard = Some(val.clone());
+    }
+    val
+}
+
+/// キャッシュを破棄してログインシェルの PATH・ツール置き場を取り直す（「もう一度探す」用。ADR 0144）
+pub(crate) fn refresh_path() -> String {
+    #[cfg(not(windows))]
+    if let Ok(mut guard) = LOGIN_SNAP.write() {
+        *guard = None;
+    }
+    if let Ok(mut guard) = FULL_PATH_CACHE.write() {
+        *guard = None;
+    }
+    full_path()
+}
+
+/// `PATH` 文字列から探索対象のディレクトリ一覧（空・重複を除いた表示用）を取り出す
+pub(crate) fn search_dirs(path: &str) -> Vec<String> {
+    dedup_dirs(std::env::split_paths(path).collect())
+        .into_iter()
+        .map(|d| d.to_string_lossy().into_owned())
+        .collect()
 }
 
 pub(crate) fn which(bin: &str, path: &str) -> Option<PathBuf> {
@@ -358,5 +551,37 @@ mod tests {
         // 非 UTF-8 バイト列でもパニックせず文字列を返す（Windows では OEM コードページとして読む）
         let decoded = decode_output(&[0x83, 0x70, 0x83, 0x89]);
         assert!(!decoded.is_empty());
+    }
+
+    #[test]
+    fn nvm_bin_dirs_prioritizes_default_alias_then_semver_desc() {
+        let dir = std::env::temp_dir().join(format!("leanings-nvm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for v in ["v18.20.0", "v22.14.0", "v20.11.0"] {
+            std::fs::create_dir_all(dir.join("versions/node").join(v).join("bin")).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("alias/lts")).unwrap();
+        std::fs::write(dir.join("alias/default"), "lts/*\n").unwrap();
+        std::fs::write(dir.join("alias/lts/*"), "20\n").unwrap();
+
+        let bins = nvm_bin_dirs(&dir);
+        let names: Vec<String> = bins
+            .iter()
+            .map(|p| p.parent().unwrap().file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["v20.11.0", "v22.14.0", "v18.20.0"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dedup_dirs_preserves_order_and_drops_empty() {
+        let dirs = dedup_dirs(vec![
+            PathBuf::from(""),
+            PathBuf::from("/a"),
+            PathBuf::from("/b"),
+            PathBuf::from("/a"),
+            PathBuf::from("/c"),
+        ]);
+        assert_eq!(dirs, vec![PathBuf::from("/a"), PathBuf::from("/b"), PathBuf::from("/c")]);
     }
 }

@@ -14,7 +14,7 @@ import { buildPrompt, mergeCommands, parseCommand, targetIds, targetLabels, type
 import { applyEdits, commandKeys, describeError, pruneEdits, rangesOverlap, realizeIds, staleKeys } from '../edits.ts'
 import { jobHoldsRange, jobLocksRange, rootsOf, runAiCommand, startableJobs, type LeanMsg } from '../runCommand.ts'
 import { notifyAway } from '../notify.ts'
-import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiEntry, type AiSettings, type FoundAi } from '../ai.ts'
+import { aiEntries, aiLabel, emptyAiSettings, firstAi, providerOf, type AiDetectResult, type AiEntry, type AiSettings, type FoundAi } from '../ai.ts'
 import { baseName, recall, remember } from '../util.ts'
 import {
   dropUnshown,
@@ -84,6 +84,7 @@ export function useAiJobs({
   setPanelOpen,
 }: UseAiJobsDeps) {
   const [aiFound, setAiFound] = useState<FoundAi[]>([])
+  const [aiSearched, setAiSearched] = useState<string[]>([])
   const [aiDetecting, setAiDetecting] = useState(false)
   const [aiSettings, setAiSettingsState] = useState<AiSettings>(() => {
     try {
@@ -123,9 +124,15 @@ export function useAiJobs({
     void invoke('ai_cancel', { jobId: String(id) }).catch(() => {})
   }
 
-  // 起動時に使える AI を探しておく（ADR 0023）
+  // 起動時に使える AI を探しておく（ADR 0023・0144）
   useEffect(() => {
-    void invoke<FoundAi[]>('ai_detect').then(setAiFound, () => {})
+    void invoke<AiDetectResult>('ai_detect').then(
+      (res) => {
+        setAiFound(res.found)
+        setAiSearched(res.searched)
+      },
+      () => {},
+    )
   }, [])
 
   // 実行中の範囲を行に示し、edits コマンドの実行中だけ書き換えられないようにする（ADR 0041・0042）
@@ -169,7 +176,9 @@ export function useAiJobs({
   const detectAi = async () => {
     setAiDetecting(true)
     try {
-      setAiFound(await invoke('ai_detect'))
+      const res = await invoke<AiDetectResult>('ai_detect', { refresh: true })
+      setAiFound(res.found)
+      setAiSearched(res.searched)
     } catch (e) {
       setStatus(T.common.error(String(e)))
     } finally {
@@ -410,6 +419,7 @@ export function useAiJobs({
 
   return {
     aiDetecting,
+    aiSearched,
     aiSettings,
     setAiSettings,
     detectAi,

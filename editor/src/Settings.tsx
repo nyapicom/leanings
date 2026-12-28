@@ -94,6 +94,7 @@ export interface AiSectionProps {
   entries: AiEntry[]
   settings: AiSettings
   detecting: boolean
+  searched: string[]
   onChange: (s: AiSettings) => void
   onDetect: () => void
 }
@@ -189,6 +190,19 @@ function AiSection(props: AiSectionProps) {
             </div>
           ))}
         </div>
+        {(entries.some((e) => e.known && !e.available) || props.searched.length > 0) && (
+          <div className="ai-path-hint">
+            {entries.some((e) => e.known && !e.available) && (
+              <div className="settings-note">{T.settings.aiPathHint}</div>
+            )}
+            {props.searched.length > 0 && (
+              <details className="ai-path-details">
+                <summary>{T.settings.aiSearched(props.searched.length)}</summary>
+                <pre className="ai-path-list">{props.searched.join('\n')}</pre>
+              </details>
+            )}
+          </div>
+        )}
       </section>
       <section className="settings-group">
         <div className="settings-note">
