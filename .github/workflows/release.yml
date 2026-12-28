@@ -158,11 +158,21 @@ jobs:
     needs: [build-macos, build-windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate release notes
+        env:
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-notes.mjs "$TAG" "$GH_REPO" > release-notes.md
 
       - name: Publish GitHub Release
         env:
@@ -173,5 +183,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --clobber
           else
-            gh release create "$TAG" release-assets/* --title "Leanings $TAG" --generate-notes
+            gh release create "$TAG" release-assets/* --title "Leanings $TAG" --notes-file release-notes.md
           fi
