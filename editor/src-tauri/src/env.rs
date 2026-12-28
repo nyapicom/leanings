@@ -255,6 +255,7 @@ fn login_extra_env() -> Vec<(String, String)> {
 }
 
 /// バージョン名（例：`v22.14.0`）を降順比較しやすいタプルへ変換する
+#[cfg(not(windows))]
 fn semver_key(name: &str) -> (u64, u64, u64) {
     let mut it = name.trim_start_matches('v').split('.');
     let major = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -268,6 +269,7 @@ fn semver_key(name: &str) -> (u64, u64, u64) {
 }
 
 /// nvm の `alias/<name>`（例：`default` → `lts/*` → `v22.14.0`）を最大 5 段たどって解決する
+#[cfg(not(windows))]
 fn resolve_nvm_alias(nvm_dir: &Path, start: &str) -> Option<String> {
     let mut cur = start.trim().to_string();
     for _ in 0..5 {
@@ -290,6 +292,7 @@ fn resolve_nvm_alias(nvm_dir: &Path, start: &str) -> Option<String> {
 }
 
 /// nvm の `versions/node/*/bin` を収集する。`alias/default` に一致する最新版を先頭にし、残りはバージョン降順（ADR 0144）
+#[cfg(not(windows))]
 fn nvm_bin_dirs(nvm_dir: &Path) -> Vec<PathBuf> {
     let nodes_dir = nvm_dir.join("versions").join("node");
     let Ok(entries) = std::fs::read_dir(&nodes_dir) else {
@@ -553,6 +556,7 @@ mod tests {
         assert!(!decoded.is_empty());
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn nvm_bin_dirs_prioritizes_default_alias_then_semver_desc() {
         let dir = std::env::temp_dir().join(format!("leanings-nvm-{}", std::process::id()));
