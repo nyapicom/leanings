@@ -23,6 +23,7 @@ export function Settings(props: {
   section: SettingsSection
   onSection: (s: SettingsSection) => void
   onClose: () => void
+  general: GeneralSectionProps
   ai: AiSectionProps
   workspace: WorkspaceSectionProps
   commands: CommandsSectionProps
@@ -40,7 +41,7 @@ export function Settings(props: {
     requestAnimationFrame(() => nav.current?.querySelector<HTMLButtonElement>(`button[data-section="${next}"]`)?.focus())
   }
   let body: ReactNode
-  if (props.section === 'general') body = <GeneralSection />
+  if (props.section === 'general') body = <GeneralSection {...props.general} />
   else if (props.section === 'ai') body = <AiSection {...props.ai} />
   else if (props.section === 'commands') body = <CommandsSection {...props.commands} />
   else if (props.section === 'relations') body = <RelationsSection {...props.relations} />
@@ -265,11 +266,33 @@ function ModelPicker({ entry: e, onChange }: { entry: AiEntry; onChange: (c: AiC
   )
 }
 
-// ---- 一般：表示の言語（ADR 0060） ----
+// ---- 一般：表示の言語（ADR 0060）・アプリと更新（ADR 0145） ----
 
-function GeneralSection() {
+export interface UpdateInfo {
+  current: string
+  latest: string
+  hasUpdate: boolean
+  releaseUrl: string
+  downloadUrl: string | null
+}
+
+export interface GeneralSectionProps {
+  version: string
+  update: UpdateInfo | null
+  checking: boolean
+  error: string | null
+  onCheckUpdate: () => void
+  onOpenUrl: (url: string) => void
+}
+
+const fmtVer = (v: string) => (!v ? '' : v.startsWith('v') || v.startsWith('V') ? v : `v${v}`)
+
+function GeneralSection(props: GeneralSectionProps) {
   const cur = langSetting()
   const options: [LangSetting, string][] = [['auto', T.cmd.langAuto], ...(Object.entries(langNames) as [Lang, string][])]
+  const { update } = props
+  const primaryUrl = update ? update.downloadUrl ?? update.releaseUrl : null
+  const showNotes = !!(update && update.downloadUrl && update.downloadUrl !== update.releaseUrl)
   return (
     <div className="settings-pane">
       <section className="settings-group">
@@ -282,6 +305,35 @@ function GeneralSection() {
             </option>
           ))}
         </select>
+      </section>
+      <section className="settings-group">
+        <div className="settings-head">
+          <h3>{T.settings.updateHead}</h3>
+          <button className="link" onClick={props.onCheckUpdate} disabled={props.checking}>
+            {props.checking ? T.settings.checkingUpdate : T.settings.checkUpdate}
+          </button>
+        </div>
+        {props.version && <div className="settings-note">{T.settings.currentVersion(fmtVer(props.version))}</div>}
+        {props.error && <div className="settings-note error-text">{props.error}</div>}
+        {!props.error && update && !update.hasUpdate && (
+          <div className="settings-note">{T.settings.upToDate(fmtVer(update.latest))}</div>
+        )}
+        {!props.error && update?.hasUpdate && primaryUrl && (
+          <>
+            <div className="settings-note update-available-text">{T.settings.updateAvailable(fmtVer(update.latest))}</div>
+            <div className="settings-note">{T.settings.updateInstallNote}</div>
+            <div className="settings-actions">
+              <button className="btn-primary" onClick={() => props.onOpenUrl(primaryUrl)}>
+                {T.settings.updateDownload}
+              </button>
+              {showNotes && (
+                <button onClick={() => props.onOpenUrl(update.releaseUrl)}>
+                  {T.settings.updateNotes}
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </section>
     </div>
   )

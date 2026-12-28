@@ -8,7 +8,7 @@ import { cycleFix, homeOf } from './workspace.ts'
 import { dropUnusedPremises, get, unusedPremises, update, type Placement } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
-import { Settings, type SettingsSection } from './Settings.tsx'
+import { Settings, type SettingsSection, type UpdateInfo } from './Settings.tsx'
 import { Result } from './Result.tsx'
 import { SentencePanel } from './SentencePanel.tsx'
 import { ReferencePane } from './ReferencePane.tsx'
@@ -116,6 +116,33 @@ export default function App() {
   const [settings, setSettings] = useState<SettingsSection | null>(null)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  /** 新バージョンの確認（ADR 0145）。起動時は無音で確認し、閉じた版は覚える */
+  const [appVersion, setAppVersion] = useState('')
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [updateChecking, setUpdateChecking] = useState(false)
+  const [updateError, setUpdateError] = useState<string | null>(null)
+  const [dismissedUpdate, setDismissedUpdate] = useState(() => recall('dismissedUpdate') ?? '')
+  const checkForUpdates = useCallback(async (silent = false) => {
+    setUpdateChecking(true)
+    if (!silent) setUpdateError(null)
+    try {
+      const info = await invoke<UpdateInfo>('check_update')
+      setAppVersion(info.current)
+      setUpdateInfo(info)
+      setUpdateError(null)
+    } catch (e) {
+      if (!silent) setUpdateError(String(e))
+    } finally {
+      setUpdateChecking(false)
+    }
+  }, [])
+  const openExternalUrl = useCallback((url: string) => {
+    void invoke('open_url', { url }).catch((e) => setStatus(T.common.error(String(e))))
+  }, [])
+  useEffect(() => {
+    void invoke<string>('app_version').then(setAppVersion).catch(() => {})
+    void checkForUpdates(true)
+  }, [checkForUpdates])
   const searchOpen = useRef(false)
   const lastSelSig = useRef('')
 
@@ -673,6 +700,14 @@ export default function App() {
       { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
       { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
       {
+        id: 'app.checkUpdate',
+        title: T.cmd.checkUpdate,
+        run: () => {
+          setSettings('general')
+          void checkForUpdates(false)
+        },
+      },
+      {
         id: 'settings.language',
         title: T.cmd.language,
         run: () =>
@@ -884,6 +919,14 @@ export default function App() {
             setSettings(null)
             backToEditor()
           }}
+          general={{
+            version: appVersion,
+            update: updateInfo,
+            checking: updateChecking,
+            error: updateError,
+            onCheckUpdate: () => void checkForUpdates(false),
+            onOpenUrl: openExternalUrl,
+          }}
           ai={{ entries: ai.ais, settings: ai.aiSettings, detecting: ai.aiDetecting, searched: ai.aiSearched, onChange: ai.setAiSettings, onDetect: () => void ai.detectAi() }}
           workspace={{
             path: ws.workspace,
@@ -1026,6 +1069,36 @@ export default function App() {
               {T.common.dismiss}
             </button>
           </span>
+        </div>
+      )}
+      {updateInfo?.hasUpdate && dismissedUpdate !== updateInfo.latest && (
+        <div className="update-banner" role="status">
+          <span>
+            {T.settings.updateBanner(
+              updateInfo.latest.startsWith('v') || updateInfo.latest.startsWith('V') ? updateInfo.latest : `v${updateInfo.latest}`,
+              updateInfo.current.startsWith('v') || updateInfo.current.startsWith('V') ? updateInfo.current : `v${updateInfo.current}`,
+            )}
+          </span>
+          <span className="spacer" />
+          <button
+            className="btn-primary"
+            onClick={() => openExternalUrl(updateInfo.downloadUrl ?? updateInfo.releaseUrl)}
+          >
+            {T.settings.updateDownload}
+          </button>
+          {updateInfo.downloadUrl && updateInfo.downloadUrl !== updateInfo.releaseUrl && (
+            <button onClick={() => openExternalUrl(updateInfo.releaseUrl)}>
+              {T.settings.updateNotes}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              remember('dismissedUpdate', updateInfo.latest)
+              setDismissedUpdate(updateInfo.latest)
+            }}
+          >
+            {T.common.dismiss}
+          </button>
         </div>
       )}
       {ws.isGuide && (

@@ -19,6 +19,7 @@ mod lean;
 mod library;
 mod lsp;
 mod mathlib;
+mod update;
 mod urls;
 mod views;
 mod watcher;
@@ -151,6 +152,8 @@ pub fn run() {
             images::remove_image,
             urls::open_url,
             urls::fetch_url_meta,
+            update::app_version,
+            update::check_update,
             workspace::open_path,
             library::fix_workspace,
             library::prepare_lean,

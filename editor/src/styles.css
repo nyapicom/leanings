@@ -1555,7 +1555,8 @@ header .status.loading::before {
   background: var(--surface);
 }
 .palette-tree-where { color: var(--fg); font-weight: 500; }
-.guide-banner {
+.guide-banner,
+.update-banner {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1565,7 +1566,8 @@ header .status.loading::before {
   border-bottom: 1px solid var(--line);
   color: var(--fg);
 }
-.guide-banner .spacer { flex: 1; }
+.guide-banner .spacer,
+.update-banner .spacer { flex: 1; }
 .palette-list { max-height: 52vh; overflow: auto; padding: 6px; }
 .palette-group {
   padding: 6px 10px 3px;
@@ -1804,6 +1806,7 @@ header .status.loading::before {
 .settings-head button.link:disabled { color: var(--muted); }
 .settings-note { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .settings-note.error-text { color: var(--error); }
+.settings-note.update-available-text { color: var(--fg); font-weight: 500; }
 .settings-note code {
   font-size: 11px;
   padding: 1px 4px;
