@@ -7,6 +7,7 @@ import { get } from '../ops.ts'
 import { pullTexts } from './view.ts'
 import type { Rel } from '../layout.ts'
 import { isRelationKind } from '../model.ts'
+import { hideUrlPreview } from '../urls.ts'
 import { inkOffset } from './marks.ts'
 
 /** 文書の一番上は箇条書き1つだけ */
@@ -122,19 +123,28 @@ export const LeanLink = Node.create({
   renderText({ node }) {
     return node.attrs.alias || node.attrs.label || ''
   },
-  // 押すとリンク先の文へ移る（隠れていれば出す。⌃- で戻れる。ADR 0094）
+  // 押すとリンク先の文へ移る（隠れていれば出す。⌃- で戻れる。ADR 0094）。
+  // ProseMirror の handleClickOn は atom 選択・ドラッグ判定・微小移動で取りこぼしやすいため mousedown で直接受ける
   addProseMirrorPlugins() {
     const editor = this.editor
     return [
       new Plugin({
         key: new PluginKey('linkJump'),
         props: {
-          handleClickOn(_view, _pos, node, _nodePos, e) {
-            if (node.type.name !== 'leanLink' || !node.attrs.target || e.shiftKey) return false
-            if (!get(store.outline, node.attrs.target)) return false
-            pullTexts(editor)
-            store.jump({ id: node.attrs.target, end: true })
-            return true
+          handleDOMEvents: {
+            mousedown(view, event) {
+              const e = event as MouseEvent
+              if (e.button !== 0 || e.shiftKey || e.altKey) return false
+              const el = (e.target as HTMLElement | null)?.closest?.('.lean-link') as HTMLElement | null
+              const target = el?.dataset.link
+              if (!target || !get(store.outline, target)) return false
+              e.preventDefault()
+              hideUrlPreview()
+              view.dom.focus({ preventScroll: true })
+              pullTexts(editor)
+              store.jump({ id: target, end: true })
+              return true
+            },
           },
         },
       }),

@@ -8,11 +8,11 @@ import type { Node as PMNode } from '@tiptap/pm/model'
 import { store } from '../store.ts'
 import type { StaleMap } from '../staleFormal.ts'
 import { provedEquiv } from '../layout.ts'
-import { displayText, isUnusedPremise } from '../model.ts'
+import { displayText, isUnusedPremise, parsePieces } from '../model.ts'
 import { foundation } from '../foundation.ts'
 import { get, update } from '../ops.ts'
 import { hideUrlPreview, openExternalUrl, scheduleHideUrlPreview, showUrlPreview, urlHost } from '../urls.ts'
-import { hintHere, pullTexts } from './view.ts'
+import { hintHere, labelOf, pullTexts } from './view.ts'
 import { insideHint } from './structure.ts'
 
 /** 行末に添える説明バッジ（p::after は ProseMirror が末尾に挿す trailingBreak の後ろへ回り改行するためウィジェットで描く） */
@@ -374,6 +374,28 @@ function basisRow(editor: Editor, id: string, conclusionId: string, conclusionKe
     row.append(rm)
   }
   if (raw.includes('[[')) {
+    text.textContent = ''
+    for (const p of parsePieces(raw)) {
+      if (p.kind === 'str') {
+        text.append(p.text)
+      } else {
+        const link = document.createElement('span')
+        link.className = 'lean-link'
+        link.dataset.link = p.target
+        link.textContent = p.alias ?? labelOf(o, p.target) ?? p.target
+        link.onmousedown = (e) => {
+          if (e.button !== 0 || e.shiftKey || e.altKey) return
+          if (!get(store.outline, p.target)) return
+          e.preventDefault()
+          e.stopPropagation()
+          hideUrlPreview()
+          editor.view.dom.focus({ preventScroll: true })
+          pullTexts(editor)
+          store.jump({ id: p.target, end: true })
+        }
+        text.append(link)
+      }
+    }
     text.title = T.editor.basisJump
     text.onmousedown = (e) => {
       e.preventDefault()
