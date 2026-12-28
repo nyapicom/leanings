@@ -32,37 +32,54 @@ const escapeHtml = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '
 
 /**
  * 外のアプリへ渡す形（ADR 0033）：行と、その下の見えている行を字下げした箇条書き。
- * テキストは Markdown の箇条書き（タブで字下げ）、HTML は入れ子の ul
+ * 順序（relStyle === 'order'）の行は Markdown の番号付きリスト（1. 2. 3.）と HTML の ol にする。
+ * それ以外は Markdown の箇条書き（-、タブで字下げ）と入れ子の ul
  */
 export function rowsForExport(roots: PMNode[]): { text: string; html: string } {
   const lines: string[] = []
+  const isOrder = (r: PMNode) => r.attrs.relStyle === 'order'
   const labelWithUrl = (r: PMNode) => {
     const label = rowLabel(r)
     const url = typeof r.attrs.url === 'string' && r.attrs.url ? r.attrs.url : null
     return { label, url }
   }
-  const walk = (r: PMNode, depth: number) => {
-    const { label, url } = labelWithUrl(r)
-    const md = url ? `[${label || url}](${url})` : label
-    lines.push('\t'.repeat(depth) + '- ' + md)
-    childRows(r).forEach((c) => walk(c, depth + 1))
+  const walkList = (rs: PMNode[], depth: number) => {
+    let num = 0
+    for (const r of rs) {
+      const { label, url } = labelWithUrl(r)
+      const md = url ? `[${label || url}](${url})` : label
+      if (isOrder(r)) {
+        num++
+        lines.push('\t'.repeat(depth) + `${num}. ` + md)
+      } else {
+        num = 0
+        lines.push('\t'.repeat(depth) + '- ' + md)
+      }
+      walkList(childRows(r), depth + 1)
+    }
   }
-  roots.forEach((r) => walk(r, 0))
-  const ul = (rs: PMNode[]): string =>
-    rs.length
-      ? '<ul>' +
-        rs
-          .map((r) => {
-            const { label, url } = labelWithUrl(r)
-            const body = url
-              ? `<a href="${escapeHtml(url)}">${escapeHtml(label || url)}</a>`
-              : escapeHtml(label)
-            return `<li>${body}${ul(childRows(r))}</li>`
-          })
-          .join('') +
-        '</ul>'
-      : ''
-  return { text: lines.join('\n'), html: ul(roots) }
+  walkList(roots, 0)
+  const renderList = (rs: PMNode[]): string => {
+    if (!rs.length) return ''
+    let out = ''
+    let i = 0
+    while (i < rs.length) {
+      const ord = isOrder(rs[i])
+      const tag = ord ? 'ol' : 'ul'
+      let items = ''
+      while (i < rs.length && isOrder(rs[i]) === ord) {
+        const r = rs[i++]
+        const { label, url } = labelWithUrl(r)
+        const body = url
+          ? `<a href="${escapeHtml(url)}">${escapeHtml(label || url)}</a>`
+          : escapeHtml(label)
+        items += `<li>${body}${renderList(childRows(r))}</li>`
+      }
+      out += `<${tag}>${items}</${tag}>`
+    }
+    return out
+  }
+  return { text: lines.join('\n'), html: renderList(roots) }
 }
 
 /** クリップボードへ（WKWebView でも動くよう execCommand を使う）。html があれば一緒に入れる */
