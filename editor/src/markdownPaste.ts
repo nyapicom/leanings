@@ -6,6 +6,8 @@ import { addRel, addSentence, update } from './ops.ts'
 export interface PasteNode {
   text: string
   children: PasteNode[]
+  /** Markdown の番号付きリスト（1. / 1)）由来なら true（順序関係 ⟨order⟩ として貼る） */
+  ordered?: boolean
 }
 
 export interface PasteTarget {
@@ -101,12 +103,12 @@ export function parseMarkdownPaste(raw: string): PasteNode[] {
     }
 
     // 箇条書き（- / * / + / 1. / 1)）
-    const bm = line.match(/^([ \t]*)(?:[-*+]|\d+[.)])\s+(.*)$/)
+    const bm = line.match(/^([ \t]*)(?:([-*+])|(\d+[.)]))\s+(.*)$/)
     if (bm) {
-      const text = bm[2].trim()
+      const text = bm[4].trim()
       if (!text) continue
       const indent = visualIndent(bm[1])
-      const node: PasteNode = { text, children: [] }
+      const node: PasteNode = bm[3] ? { text, children: [], ordered: true } : { text, children: [] }
       while (bullets.length && bullets[bullets.length - 1].indent >= indent) bullets.pop()
       const parent = bullets[bullets.length - 1]?.node
       if (parent) parent.children.push(node)
@@ -184,19 +186,16 @@ export function insertMarkdownTree(
 
   const addChildren = (parentId: string, children: readonly PasteNode[], beforeChildId?: string | null) => {
     let anchor = parentId
-    let before = beforeChildId ?? null
+    const before = beforeChildId ?? null
     for (const ch of children) {
       const id = makeId()
       o = addSentence(o, emptySentence(id, ch.text), anchor)
-      o = addRel(o, parentId, { kind: '•' }, id, before ? { id: before, after: false } : undefined)
+      const chRel: Rel = ch.ordered ? { kind: '⟨order⟩' } : { kind: '•' }
+      o = addRel(o, parentId, chRel, id, before ? { id: before, after: false } : undefined)
       anchor = id
       lastId = id
       lastParent = parentId
       if (ch.children.length) addChildren(id, ch.children)
-      // 2つ目以降は直前の兄弟の後ろに並べるため before を使わない（最初の子の前にまとまって入るよう維持）
-      if (before) {
-        // addRel(..., { id: before, after: false }) は before の直前へ順に入るので、そのまま渡せば順序が保たれる
-      }
     }
   }
 
@@ -212,8 +211,9 @@ export function insertMarkdownTree(
       const n = nodes[i]
       const id = makeId()
       const placeAfter = asAfter || i > 0
+      const itemRel: Rel = parentId && n.ordered ? { kind: '⟨order⟩' } : rel
       o = addSentence(o, emptySentence(id, n.text), prev, !placeAfter)
-      o = addRel(o, parentId, rel, id, { id: prev, after: placeAfter })
+      o = addRel(o, parentId, itemRel, id, { id: prev, after: placeAfter })
       prev = id
       lastId = id
       lastParent = parentId
@@ -231,6 +231,13 @@ export function insertMarkdownTree(
       return { outline: o, lastId, lastParent }
     }
     o = update(o, target.id, (s) => void (s.text = tree[0].text))
+    // 親の下の「その他」空行に番号付きリストを貼ったときは、1行目も順序 ⟨order⟩ に揃える
+    if (target.parent && tree[0].ordered && target.rel.kind === '•') {
+      o = update(o, target.parent, (p) => {
+        const it = p.items.find((x) => x.kind === '•' && x.id === target.id)
+        if (it) it.kind = '⟨order⟩'
+      })
+    }
     lastId = target.id
     lastParent = target.parent
     if (tree[0].children.length) addChildren(target.id, tree[0].children)

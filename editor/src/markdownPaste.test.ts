@@ -26,8 +26,8 @@ describe('markdownPaste', () => {
       {
         text: '親2',
         children: [
-          { text: '番号1', children: [] },
-          { text: '番号2', children: [] },
+          { text: '番号1', children: [], ordered: true },
+          { text: '番号2', children: [], ordered: true },
         ],
       },
     ])
@@ -155,5 +155,49 @@ describe('markdownPaste', () => {
     assert.deepEqual(byId.get('s_a')?.items, [{ kind: '•', id: 's_n1' }])
     assert.equal(byId.get('s_n1')?.text, '挿入子')
     assert.equal(byId.get('s_n2')?.text, '挿入2後半')
+  })
+
+  it('番号付きリスト（1. 2. 3.）は順序関係 ⟨order⟩ として挿入する', () => {
+    let seq = 1
+    const makeId = () => `s_o${seq++}`
+    const o: Outline = {
+      header: 'import Leanings',
+      sentences: [emptySentence('s_root', '親'), emptySentence('s_empty', '')],
+      rawAfter: {},
+    }
+    o.sentences[0].items.push({ kind: '•', id: 's_empty' })
+
+    // 親の下の空行に番号付きリストを貼ると、1行目も含めてすべて ⟨order⟩ になり、配下の混在も保つ
+    const md = ['1. 朝', '  - メモ', '  1. 起きる', '  2. 食べる', '2. 昼', '- 補足'].join('\n')
+    const tree = parseMarkdownPaste(md)
+    const res = insertMarkdownTree(
+      o,
+      {
+        id: 's_empty',
+        parent: 's_root',
+        rel: { kind: '•' },
+        before: '',
+        after: '',
+        isZoomRoot: false,
+        emptyLeaf: true,
+        hasExpandedChildren: false,
+      },
+      tree,
+      makeId,
+    )
+    const byId = new Map(res.outline.sentences.map((s) => [s.id, s]))
+    assert.deepEqual(byId.get('s_root')?.items, [
+      { kind: '⟨order⟩', id: 's_empty' },
+      { kind: '⟨order⟩', id: 's_o4' },
+      { kind: '•', id: 's_o5' },
+    ])
+    assert.equal(byId.get('s_empty')?.text, '朝')
+    assert.deepEqual(byId.get('s_empty')?.items, [
+      { kind: '•', id: 's_o1' },
+      { kind: '⟨order⟩', id: 's_o2' },
+      { kind: '⟨order⟩', id: 's_o3' },
+    ])
+    assert.equal(byId.get('s_o4')?.text, '昼')
+    assert.equal(byId.get('s_o5')?.text, '補足')
   })
 })
