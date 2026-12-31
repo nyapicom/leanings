@@ -25,7 +25,7 @@
 
 - 偽の前提の組は何でも導く（0057）。0011：形式化と命題の同一性。
 - 0036（支えのない ⊢ を橙赤）は試し。∋ の橙と近い色も見てもらう。
-- 配布（0066・0067・0132）：署名・公証なし。`v*` タグで Actions が macOS `.zip` と Windows NSIS `.exe` をリリース（`.github/workflows/release.yml`）。macOS の初回導入確認済み。
+- 配布（0066・0067・0132）：署名・公証なし。`node scripts/release.mjs <version|patch|minor|major>` で版更新・ローカルビルド・タグ・push を実行し、Actions が macOS `.zip` と Windows NSIS `.exe` をリリース（`.github/workflows/release.yml`）。macOS の初回導入確認済み。
 - Mathlib（0070・0113）：手書きの形式化で要るモジュールを名前から自動で決めるか。Mathlib のリンターの警告を「問題」に出すか。
 - 子のない文の2回目以降の出現も全文が出る：ユーザーが使ってから考える。
 - AI を API で直接呼ぶ形。設定の保存先をアプリとワークスペースに分ける（0025）。

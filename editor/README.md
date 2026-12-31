@@ -10,9 +10,9 @@ cd ../editor && npm install  # first time only
 npm run tauri dev
 ```
 
-Build distributables with `npm run app` on macOS (run automatically by `.githooks/pre-commit` when `editor/` or `lean/` changes; outputs `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app`) and `npm run app:win` on Windows (`tauri.windows.conf.json`, ADR 0132) or via GitHub Actions (`.github/workflows/release.yml`). macOS builds are universal (Apple Silicon + Intel; run `rustup target add x86_64-apple-darwin` once; ADR 0067). Binaries are unsigned, so allow the OS warning on first launch. The packaged app runs standalone with any workspace (bundles Leanings, copies it to the app data dir, and builds it; uses `elan` or in-app "Install Lean"; ADR 0066). In development (`tauri dev`), it uses `lean/` directly.
+Build distributables with `npm run app` (macOS universal; requires `rustup target add x86_64-apple-darwin` once, ADR 0067; auto-run by `.githooks/pre-commit` on `editor/` or `lean/` changes; outputs `src-tauri/target/universal-apple-darwin/release/bundle/macos/Leanings.app`), `npm run app:win` (Windows NSIS, `tauri.windows.conf.json`, ADR 0132), or GitHub Actions (`.github/workflows/release.yml`). Cut releases via `node scripts/release.mjs <version|patch|minor|major>` (bumps versions, commits/rebuilds `.app`, tags, pushes). Binaries are unsigned (allow first-launch warning). Packaged apps bundle Leanings, build it in app data, and use `elan` or in-app "Install Lean" (ADR 0066); `tauri dev` uses `lean/` directly.
 
-`tauri dev` wraps the executable into `target/debug/Leanings-dev.app` via `src-tauri/dev-runner.sh` (without an `.app` bundle, macOS dictation fails to start or freezes for several seconds).
+`tauri dev` wraps the binary into `target/debug/Leanings-dev.app` via `src-tauri/dev-runner.sh` (macOS dictation hangs without an `.app` bundle).
 
 ## Usage
 

@@ -31,7 +31,7 @@ const commits = logRaw
         const [subject, hash] = line.split('\t')
         return { subject: (subject || '').trim(), hash: (hash || '').trim() }
       })
-      .filter((c) => c.subject)
+      .filter((c) => c.subject && !/^Release v\d+\.\d+\.\d+/.test(c.subject))
   : []
 
 const commitLines = commits.map((c) => `- ${c.subject} (${c.hash})`).join('\n')
