@@ -69,7 +69,7 @@ Frontend (`src/`):
 - `lsp.ts`: LSP client (opens all workspace files), receives per-file sentences/arrows/problems via `Leanings.getDoc` RPC. `leanResult.ts`: maps Lean results (errors, proved sets) to UI state
 - `commands.ts`: AI command loading and prompts. `edits.ts`: parsing/applying proposals and binding Lean errors. `runCommand.ts`: runs commands, verifies with Lean, retries. Supports concurrent jobs (`hooks/useAiJobs.ts`; line indicators & edit locks via `Running` in `decorations.ts`, rejecting edits via `lockedChange` in `store.ts`, OS notifications in `notify.ts`; ADR 0041–0044). `builtins.ts` & `commands/*.md`: built-in commands (English in `commands/en/`). `views.ts`: per-line HTML. `i18n/`: UI strings and prompt templates (`ja.ts` is canonical, `en.ts` matches its type; ADR 0060). `ai.ts`: AI settings
 - `foundation.ts`: computes what a sentence rests on (tracing premises to non-theorem foundations; ADR 0045) and what rests on it (reverse direction; ADR 0048)
-- `App.tsx`: root view; state & sync in `hooks/` (`useWorkspace.ts`, `useAiJobs.ts`, `useAttachments.ts`). `ReferencePane.tsx` (split pane, `splitPane.ts`), `SentencePanel.tsx` (side panel), `LeanCodeEditor.tsx` & `LeanSourceView.tsx`, `SearchBar.tsx` (`⌘F`), `Palette.tsx` (`⌘⇧P`), `Settings.tsx` (`⌘,`), `Result.tsx` (AI results)
+- `App.tsx` (root shell; `app/`), state in `hooks/` (`useWorkspace`, `useAiJobs`, `useAttachments`), shared parts in `components/`, CSS in `styles/`. `ReferencePane.tsx` (`splitPane.ts`), `SentencePanel.tsx` (`sentence-panel/`), `LeanCodeEditor.tsx` (`lean-editor/`), `LeanSourceView.tsx`, `SearchBar.tsx`, `Palette.tsx`, `Settings.tsx`, `Result.tsx`
 - `npm test` verifies round-tripping, layout, AI commands, etc. (`src/*.test.ts`)
 
 ## Development

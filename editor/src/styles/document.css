@@ -1,0 +1,519 @@
+/* 執筆領域：読みやすい最大幅を設けて中央寄りに配置（深いネストも余裕をもって収まる幅） */
+.editor-wrap {
+  position: relative;
+  flex: 1;
+  overflow: auto;
+  padding: 28px 44px 120px;
+}
+.editor {
+  width: 100%;
+  max-width: 812px;
+  margin: 0 auto;
+}
+.editor .ProseMirror { outline: none; line-height: 1.7; }
+.editor ul { padding-left: 22px; margin: 0; }
+.editor li > p { margin: 2px 0; border-radius: var(--radius-sm); }
+.editor li.row-selected { background: var(--selected); border-radius: var(--radius-md); }
+.editor li.row-selected li.row-selected { background: none; }
+
+/* ズーム時の見出し */
+.zoomed .ProseMirror > ul > li { --row-mid: 1.1475em; }
+.zoomed .ProseMirror > ul > li > p {
+  font-size: 1.35em;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin-bottom: 8px;
+}
+
+/* 主張（⊢）。確立した文（ADR 0020）は主張していなくても定理として主張と同じに描く（ADR 0021） */
+.editor li[data-claimed="true"] > p, .editor li.established > p { font-weight: 600; }
+
+/* 行頭の記号・中点。WKWebView（Safari）は ::marker の content を無視し位置も記号の列（中心 -11px）とずれるため、中点も ::before で揃えて描く */
+.editor li { position: relative; list-style: none; --row-mid: 0.85em; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: var(--row-mid);
+  width: 5px;
+  height: 5px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.editor ul ul > li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.editor ul ul ul > li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis):not([data-symbol]):not([data-formal][data-definition])::before {
+  width: 5px;
+  height: 5px;
+  border-radius: 1px;
+  border: none;
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+}
+.editor li[data-claimed="true"]::before, .editor li.established::before, .editor li[data-rel="premise"]::before, .editor li[data-rel="+"]::before, .editor li[data-rel="∋"]::before, .editor li[data-rel="-"]::before, .editor li[data-rel="∖"]::before, .editor li[data-rel="⇔"]::before, .editor li[data-rel="def"]::before {
+  /* 縦位置は記号のインクの中心を行の中心に合わせる（--mark-dy は editor/marks.ts が測る。ADR 0086） */
+  position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows);
+}
+.editor li[data-claimed="true"]::before, .editor li.established::before { content: "⊢"; }
+
+/* 書き手が宣言した関係の子（ADR 0077）：記号は宣言から。order はタイムライン（縦の線に結節点。ADR 0090）、aside は小さく添える */
+.editor li[data-symbol]::before { content: attr(data-symbol); --mark-dy: var(--symbol-dy, 0); position: absolute; left: -18px; top: calc(var(--mark-dy, 0) * 1em); width: 14px; text-align: center; line-height: 1.7; color: var(--follows); }
+/* 結節点は1行目の中ほど（p の上の余白 1px ＋ 行の高さの半分）。線は列の最初の点から最後の点まで、子孫の行も貫いて続ける */
+/* flow-root：p の上下の余白が行の外へ抜けて行の間に 2px のすきまができ、線が切れるのを防ぐ。余白は重ならなくなるので半分にし、行の間隔をほかと同じに */
+.editor li[data-rel-style="order"] { --node-y: calc(1px + 0.85em); display: flow-root; }
+.editor li[data-rel-style="order"] > p { margin: 1px 0; }
+.editor li[data-rel-style="order"]::before { content: ""; z-index: 1; top: calc(var(--node-y) - 5px); left: -16px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--follows); background: var(--bg); }
+/* 列の最初は点から下へ、途中は上から下まで、最後は上から点まで、1つだけなら線なし（WebKit は :not(A + B) が効かないので肯定形で）。
+   間に前提欄（.order-basis）が挟まっても、左レーン（-12px）の縦線は途切れずに貫通させる（ADR 0140） */
+.editor li[data-rel-style="order"]::after { content: none; position: absolute; left: -12px; width: 0; border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent); pointer-events: none; }
+.editor li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"]:has(+ .order-basis)::after { content: ""; top: var(--node-y); bottom: 0; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]::after { content: ""; top: 0; height: var(--node-y); bottom: auto; }
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"] + li[data-rel-style="order"]:has(+ .order-basis)::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]:has(+ li[data-rel-style="order"])::after,
+.editor li[data-rel-style="order"] + .order-basis + li[data-rel-style="order"]:has(+ .order-basis)::after { content: ""; top: 0; bottom: 0; height: auto; }
+.editor li[data-rel-style="aside"] > p { font-size: 0.84em; color: var(--muted); }
+.editor li[data-rel-style="aside"]::before { font-size: 0.84em; color: var(--muted); }
+.editor li[data-rel="premise"]::before { content: "∵"; }
+.editor li[data-rel="+"]::before { content: "+"; }
+/* ∋ は親から出る向き（橙）。支える向き（∵ +）は青 */
+.editor li[data-rel="∋"]::before { content: "∋"; color: var(--derives); }
+/* − 反証（ADR 0046）：親に反する。支えとも派生とも違うので赤系 */
+.editor li[data-rel="-"]::before { content: "−"; color: var(--refutes); }
+
+/* 行末の説明バッジ（余計な前提・定理への反証・典型的に）。
+   ProseMirror がウィジェットやリンクの末尾に挿す <br class="ProseMirror-trailingBreak"> の後ろへ回って改行しないよう、p::after でなくウィジェットで描く */
+.editor .row-badge {
+  margin-left: 7px;
+  padding: 1px 5px;
+  font-size: 0.72em;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  vertical-align: 0.12em;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 余計な前提（ADR 0058）：結論の済んだ証明がこの前提を使っていない。本文を薄くし、行末に印 */
+.editor li.unused-premise > p { color: var(--muted); }
+.editor .row-badge.unused-premise {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 8%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+/* 定理への反証（ADR 0057）：反証が誤りか、親の形式化の誤訳か、文書の矛盾 */
+.editor .row-badge.refutes-theorem {
+  color: var(--refutes);
+  background: color-mix(in srgb, var(--refutes) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--refutes) 40%, transparent);
+}
+
+/* ∖ 限定（ADR 0049）：親の例外。親は典型的に言える（行末に「典型的に」） */
+.editor li[data-rel="∖"]::before { content: "∖"; color: var(--qualifies); }
+/* ⇔ 同値類（ADR 0051）：前提1つの組でたどって互いに導ける文。類の中の前提の組は描かずにここへまとめる */
+.editor li[data-rel="⇔"]::before { content: "⇔"; }
+
+/* 使った定義（ADR 0104・0106）：形式化・証明が直接使った文。Lean の結果から出す表示だけの子で、支えと同じく畳む。
+   子の先頭に並ぶので、前提の欄と同じく灰色の縦線でまとめ、最初の行の上に小さく「定義」と出す */
+.editor li[data-rel="def"]::before { content: none; }
+.editor li[data-rel="def"] > p { font-size: 0.92em; color: var(--fg-secondary); }
+.editor li[data-rel="def"]::after {
+  /* 前提の組の縦線（∵）と同じ列。隣の行の線と重なるので、半透明でなく地の色と混ぜて濃さを一定に */
+  content: ""; position: absolute; left: -8px; top: -2px; bottom: -2px; width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--muted) 38%, var(--bg)); pointer-events: none;
+}
+.editor li[data-rel="def"]:first-child { padding-top: 1.1em; margin-top: 2px; }
+.editor li[data-rel="def"]:first-child::before {
+  content: attr(data-symbol); position: absolute; left: 0; top: 0; width: auto; line-height: 1.3;
+  font-size: 0.73em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); user-select: none;
+}
+.editor li[data-rel="def"]:not(:has(+ li[data-rel="def"])) { margin-bottom: 4px; }
+
+/* 同値が証明済みの類（ADR 0053）の ⇔ は緑。正しい（確立）かは行の ⊢・✓ の緑で別に出す */
+.editor li[data-rel="⇔"].equiv-proved::before { color: var(--proof); }
+.editor .row-badge.typical {
+  color: var(--qualifies);
+  background: color-mix(in srgb, var(--qualifies) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--qualifies) 35%, transparent);
+}
+
+/* • その他：主張していれば ⊢、していなければ普通の点 */
+.editor li[data-rel="•"][data-claimed="true"]::before, .editor li[data-rel="•"].established::before { content: "⊢"; }
+/* 定理（確立した文）の ⊢ は緑。緑でない ⊢ は書き手が引き受けた主張（ADR 0021） */
+.editor li.established[data-rel="root"]::before, .editor li.established[data-rel="•"]::before { color: var(--proof); }
+/* 前提から Lean で導いた（定理でも主張でもない）文は緑の矢印（ADR 0085）。前提の欄がある行は下の L 字 SVG で描く */
+.editor li.follows-proved:not(.has-basis):is([data-rel="root"], [data-rel="•"])::before {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: calc(var(--row-mid) - 7px);
+  width: 14px;
+  height: 14px;
+  background-color: var(--proof);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M1.5 7H11M8 3.5L11.5 7L8 10.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left center;
+  -webkit-mask-size: 14px 14px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M1.5 7H11M8 3.5L11.5 7L8 10.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left center;
+  mask-size: 14px 14px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+/* 主張しているのに支え（∵・+）がなく、確立もしていない文の ⊢ は橙赤（ADR 0036） */
+.editor li[data-unsupported]:not(.established)[data-rel="root"]::before,
+.editor li[data-unsupported]:not(.established)[data-rel="•"]::before { color: var(--unsupported); }
+
+/* 前提の組：組の最初の文にだけ ∵ を出し、組を括弧でくくる */
+.editor li[data-rel="premise"]:not([data-gstart])::before { content: ""; }
+.editor li[data-rel="premise"]::before { left: -24px; }
+.editor li[data-rel="premise"]::after {
+  /* 段落の上下の余白（2px）は li の外へはみ出すので、隣の文との間を埋めるよう 1px ずつ伸ばす */
+  content: ""; position: absolute; left: -8px; top: -1px; bottom: -1px; width: 4px;
+  border-left: 1.5px solid var(--follows); pointer-events: none;
+}
+.editor li[data-rel="premise"][data-gstart]::after { top: 0.45em; border-top: 1.5px solid var(--follows); }
+.editor li[data-rel="premise"][data-gend]::after { bottom: 0.45em; border-bottom: 1.5px solid var(--follows); }
+/* 順行展開された論証の鎖（ADR 0142）：前段から導かれた行（step）の左縦線上に下向き矢頭 ▾ を置く */
+.editor li[data-rel="premise"][data-chain="step"]::before {
+  content: "";
+  position: absolute;
+  left: -12.25px;
+  top: calc(var(--row-mid) - 5px);
+  width: 10px;
+  height: 10px;
+  z-index: 1;
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 2.5L8.5 2.5L5 8Z' fill='black'/%3E%3C/svg%3E");
+  -webkit-mask-position: center;
+  -webkit-mask-size: 10px 10px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 2.5L8.5 2.5L5 8Z' fill='black'/%3E%3C/svg%3E");
+  mask-position: center;
+  mask-size: 10px 10px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+.editor li[data-rel="premise"][data-chain="step"].step-proved::before { background-color: var(--proof); }
+.editor li[data-rel="premise"][data-chain="step"][data-chain-end]::after {
+  bottom: auto;
+  height: calc(1px + var(--row-mid));
+  border-bottom: none;
+}
+/* 証明済みの組（ADR 0011） */
+.editor li.proved::after { border-color: var(--proof) !important; }
+.editor li.proved::before { color: var(--proof); }
+/* 前提に確立していない文がある組は点線（条件付き。ADR 0020） */
+.editor li.proved.conditional::after { border-left-style: dashed; }
+.editor li.proved.conditional[data-gstart]::after { border-top-style: dashed; }
+.editor li.proved.conditional[data-gend]::after { border-bottom-style: dashed; }
+
+/* 2回目以降の出現：子を畳んでいる（ADR 0010） */
+.fold-mark { color: var(--muted); cursor: pointer; user-select: none; font-weight: normal; transition: color var(--ease); }
+.fold-mark:hover { color: var(--link); }
+/* 畳んだ支え（∵・+）の数（ADR 0035） */
+.fold-mark.supports { color: var(--follows); }
+.fold-mark.supports .sym { margin-right: 0.12em; }
+/* 使った定義だけを畳んだ行の汎用の印 ▸（ADR 0106）。支えではないので灰色 */
+.fold-mark.supports.generic { color: var(--muted); }
+.fold-mark.supports.generic:hover { color: var(--link); }
+.fold-mark.supports .sym.premise { font-size: 1.2em; position: relative; top: -0.08em; line-height: 0; margin-right: 0.1em; }
+.fold-mark.supports-shown { visibility: hidden; }
+/* 非表示のまま幅を取ると行末ぎりぎりの行で折り返されて下に空行ができるため、編集面では幅 0 のまま右へ描く */
+.ProseMirror .fold-mark.supports-shown { display: inline-block; width: 0; overflow: visible; white-space: pre; }
+.editor li > p:hover .fold-mark.supports-shown { visibility: visible; }
+.fold-mark.user-collapsed { color: var(--muted); font-size: 0.92em; margin-left: 2px; }
+.fold-mark.user-collapsed:hover { color: var(--follows); }
+/* その場で開いた出現の子：写しであることが分かるよう、薄く地を敷く */
+.editor li[data-opened] > ul {
+  background: color-mix(in srgb, var(--muted) 6%, transparent);
+  border-radius: var(--radius-md);
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+/* 形式化された文（ADR 0011）。状態の欄（✓ / ≔）が空の行は記号・中点と本文の間を詰める（ADR 0107） */
+.editor li > p { position: relative; }
+.editor li:is([data-formal], .established) > p { padding-left: 1.02em; }
+.editor li > p::before { content: ""; position: absolute; left: 0; top: calc(var(--mark-dy, 0) * 1em); line-height: 2; color: var(--line); font-size: 0.85em; user-select: none; }
+.editor li[data-formal] > p::before { content: "✓"; color: var(--muted); }
+/* 定義の文（形式化の型が Prop でない。真偽を持たないので証明済みにならない。ADR 0105）は ✓ でなく ≔ */
+.editor li[data-formal][data-definition] > p::before { content: "≔"; top: -0.1em; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent); }
+/* 点の行の定義の文は点の代わりに ≔ を記号の列に出し、状態の欄を詰める（ADR 0107） */
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] > p { padding-left: 0; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition] > p::before { content: none; }
+.editor li:is([data-rel="root"], [data-rel="•"]):not([data-claimed="true"]):not(.established):not(.follows-proved):not(.has-basis)[data-formal][data-definition]::before {
+  content: "≔"; position: absolute; left: -18px; top: calc(2px - 0.1em); width: 14px; text-align: center; font-size: 1.15em; line-height: 1.5; font-weight: 600; color: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+.editor li.has-error:is([data-rel="root"], [data-rel="•"])[data-formal][data-definition]::before { color: var(--error); }
+/* 確立した文（証明済みの組の前提がたどってすべて証明済み。ADR 0020）は緑 */
+.editor li.established > p::before { content: "✓"; color: var(--proof); }
+.editor li.has-error[data-formal] > p::before { color: var(--error); }
+.editor li.has-error > p { text-decoration: underline wavy var(--error); text-underline-offset: 3px; }
+
+/* 文のリンク [[…]] */
+.lean-link {
+  color: var(--link);
+  background: color-mix(in srgb, var(--link) 10%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+  cursor: pointer;
+  transition: background var(--ease);
+}
+.lean-link:hover { background: color-mix(in srgb, var(--link) 16%, transparent); }
+.lean-link::before { content: "[["; opacity: 0.35; font-size: 0.9em; }
+.lean-link::after { content: "]]"; opacity: 0.35; font-size: 0.9em; }
+
+/* 結論の前の前提（ADR 0080）：たどった先の確立していない土台。表示だけで、押すとその文へ移る */
+.editor .basis {
+  --basis-line: var(--follows);
+  margin: 6px 0 0 -16px;
+  padding: 4px 10px 4px 26px;
+  border-left: 2px solid var(--basis-line);
+  background: color-mix(in srgb, var(--follows) 3.5%, transparent);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  font-size: 0.91em;
+  color: var(--muted);
+  user-select: none;
+}
+.editor .basis.proved {
+  --basis-line: var(--proof);
+  background: color-mix(in srgb, var(--proof) 4%, transparent);
+}
+/* 前提の欄の左線（2px）から結論へ、1本の L 字矢印 SVG でつなぐ */
+.editor li.has-basis:not([data-rel="def"]):not([data-rel="premise"]):not([data-rel-style="order"])::after {
+  content: "";
+  position: absolute;
+  left: -16px;
+  top: -3px;
+  width: 14px;
+  height: calc(3px + var(--row-mid) + 6px);
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left bottom;
+  -webkit-mask-size: 14px 64px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left bottom;
+  mask-size: 14px 64px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+}
+.editor li.has-basis:is(.basis-proved, .follows-proved):not([data-rel="def"]):not([data-rel="premise"]):not([data-rel-style="order"])::after {
+  background-color: var(--proof);
+}
+/* 記号（⊢・∋・+ など）を持つ結論は、L 字矢印の右へ記号と本文を寄せて重なりを防ぐ */
+.editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel="premise"]):not([data-rel-style="order"])::before {
+  left: 0;
+}
+.editor li.has-basis:is([data-claimed="true"], .established, [data-rel="+"], [data-rel="∋"], [data-rel="-"], [data-rel="∖"], [data-rel="⇔"], [data-symbol]):not([data-rel="def"]):not([data-rel="premise"]):not([data-rel-style="order"]) > p {
+  margin-left: 18px;
+}
+/* 順序（order）と前提（premise）の行に付く前提欄は本文の左端（0px）へ寄せ、左の縦線・括弧とレーンを分ける（ADR 0140・0141） */
+.editor .basis:is(.order-basis, .premise-basis) {
+  position: relative;
+  margin: 6px 0 0 0;
+  padding: 4px 10px 4px 12px;
+}
+/* 列の途中に挟まる前提欄だけ、左側にタイムラインの縦線を貫通させる（.basis は border-left: 2px を持つため padding-box 基準で -14px = -12px） */
+.editor li[data-rel-style="order"] + .basis.order-basis::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -6px;
+  bottom: 0;
+  width: 0;
+  border-left: 2px solid color-mix(in srgb, var(--follows) 35%, transparent);
+  pointer-events: none;
+}
+/* 前提の組の途中（2番目以降）に挟まる前提欄だけ、左側に組の括弧の縦線（-8px。border-left: 2px 分引いて -10px）を貫通させる（ADR 0141） */
+.editor .basis.premise-mid::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  top: -6px;
+  bottom: -2px;
+  width: 0;
+  border-left: 1.5px solid var(--follows);
+  pointer-events: none;
+}
+.editor .basis.premise-mid.group-proved::before { border-color: var(--proof); }
+.editor .basis.premise-mid.group-cond::before { border-left-style: dashed; }
+.editor li:is([data-rel-style="order"], [data-rel="premise"]).has-basis > p {
+  margin-left: 18px;
+}
+/* 順序・前提の行では li::after を縦線・括弧が使うため、前提欄の左線（0px）から本文（18px）への L 字矢印を p::after で描く */
+.editor li:is([data-rel-style="order"], [data-rel="premise"]).has-basis > p::after {
+  content: "";
+  position: absolute;
+  left: -18px;
+  top: -3px;
+  width: 14px;
+  height: calc(3px + var(--row-mid) + 6px);
+  background-color: var(--follows);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-position: left bottom;
+  -webkit-mask-size: 14px 64px;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='64' viewBox='0 0 14 64'%3E%3Cpath d='M1 0V55A3 3 0 0 0 4 58H11M8 54.5L11.5 58L8 61.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-position: left bottom;
+  mask-size: 14px 64px;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+  user-select: none;
+}
+.editor li:is([data-rel-style="order"], [data-rel="premise"]).has-basis:is(.basis-proved, .follows-proved) > p::after {
+  background-color: var(--proof);
+}
+.editor .basis-head { display: flex; align-items: center; gap: 6px; font-size: 0.78em; font-weight: 600; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 1px; }
+.editor .basis-add {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.15em;
+  line-height: 1;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity var(--ease), background var(--ease), color var(--ease);
+}
+.editor .basis:hover .basis-add { opacity: 1; }
+.editor .basis-add:hover { background: var(--surface-hover); color: var(--fg); }
+.editor .basis-or { font-size: 0.78em; color: var(--muted); margin: 3px 0; }
+.editor .basis-item { color: var(--fg); line-height: 1.6; }
+.editor .basis-item::before { content: "· "; color: var(--muted); }
+/* 欄で本文を直す（ADR 0093）。→ でその文へ移る。直接の前提なら × で外せる */
+.editor .basis-text { cursor: text; outline: none; border-radius: var(--radius-sm); padding: 0 2px; user-select: text; -webkit-user-select: text; transition: background var(--ease); }
+.editor .basis-text:not([data-id]) { cursor: pointer; }
+.editor .basis-text:hover { background: var(--surface-hover); }
+.editor .basis-text:focus { background: color-mix(in srgb, var(--follows) 12%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--follows) 45%, transparent); }
+.editor .basis-go, .editor .basis-remove { margin-left: 6px; color: var(--muted); cursor: pointer; visibility: hidden; transition: color var(--ease); }
+.editor .basis-item:hover .basis-go, .editor .basis-item:hover .basis-remove,
+.editor .basis-text:focus ~ .basis-go, .editor .basis-text:focus ~ .basis-remove { visibility: visible; }
+.editor .basis-go:hover { color: var(--fg); }
+.editor .basis-remove:hover { color: var(--error, #c43e3e); }
+
+/* 実行中の範囲の行・ラベル（ADR 0041） */
+.editor li.running > p {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--follows) 14%, transparent), color-mix(in srgb, var(--follows) 4%, transparent));
+  background-size: 200% 100%;
+  animation: running 1.6s ease-in-out infinite alternate;
+  border-radius: var(--radius-sm);
+}
+@keyframes running { from { background-position: 0 0; } to { background-position: 100% 0; } }
+.editor .run-label {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  user-select: none;
+  vertical-align: 0.08em;
+}
+.editor .run-label.busy {
+  color: var(--follows);
+  background: color-mix(in srgb, var(--follows) 10%, transparent);
+}
+.editor .run-label.done {
+  color: var(--proof);
+  background: color-mix(in srgb, var(--proof) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--proof) 40%, transparent);
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease);
+}
+.editor .run-label.done:hover {
+  background: color-mix(in srgb, var(--proof) 18%, transparent);
+  border-color: var(--proof);
+}
+.editor li.running.locked > p { cursor: default; }
+
+/* 形式化後に本文・限定が変わった文の印（ADR 0111） */
+.editor .stale-mark {
+  margin-left: 7px;
+  padding: 1px 6px;
+  font-size: 0.72em;
+  font-weight: 500;
+  color: var(--unsupported);
+  background: color-mix(in srgb, var(--unsupported) 9%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--unsupported) 55%, transparent);
+  border-radius: var(--radius-sm);
+  vertical-align: 0.12em;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  transition: background var(--ease), border-color var(--ease);
+}
+.editor .stale-mark:hover {
+  background: color-mix(in srgb, var(--unsupported) 16%, transparent);
+  border-color: var(--unsupported);
+}
+
+/* この文を土台にしているもの（ADR 0048）：右の欄にカーソルを乗せている間だけ、本文の行に印 */
+.editor p.hl-origin { outline: 1.5px solid var(--refutes); border-radius: var(--radius-sm); }
+.editor p.hl-fallen { background: color-mix(in srgb, var(--refutes) 15%, transparent); border-radius: var(--radius-sm); }
+.editor p.hl-shaken { background: color-mix(in srgb, var(--unsupported) 13%, transparent); border-radius: var(--radius-sm); }
+.editor p.hl-less { background: color-mix(in srgb, var(--muted) 14%, transparent); border-radius: var(--radius-sm); }
+
+/* 行に付けた HTML（ADR 0092） */
+.editor .view {
+  margin: 6px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  user-select: none;
+  background: var(--bg);
+  box-shadow: var(--shadow-sm);
+}
+.editor .view-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+}
+.editor .view-head span { flex: 1; font-weight: 500; }
+.editor .view.folded .view-head { border-bottom: none; }
+.view-frame { display: block; width: 100%; border: none; border-top: 1px solid var(--line); background: transparent; color-scheme: light dark; }
+.view-preview { padding: 0; }
+.view-preview .view-frame { border: 1px solid var(--line); border-radius: var(--radius-lg); }
+
+/* 行に付けた画像（ADR 0098） */
+.editor .images { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 8px; user-select: none; }
+.editor .image { position: relative; max-width: 100%; }
+.editor .image img {
+  display: block;
+  max-width: 100%;
+  max-height: 480px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.editor .image button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--surface-elevated) 90%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--line-strong);
+  opacity: 0;
+  transition: opacity var(--ease), background var(--ease);
+}
+.editor .image:hover button { opacity: 1; }
+

@@ -1,0 +1,403 @@
+:root {
+  /* ニュートラルでクリーンなライトパレット（Linear / Zed 風） */
+  --bg: #ffffff;
+  --surface: #f7f8fa;
+  --surface-elevated: #ffffff;
+  --surface-hover: rgba(15, 23, 42, 0.045);
+  --surface-active: rgba(15, 23, 42, 0.085);
+  --fg: #111318;
+  --fg-secondary: #434b5c;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --line-strong: #cfd5df;
+  --panel: var(--surface);
+
+  /* 論理記号・状態の色（意味を保ちつつ高コントラストに調整） */
+  --follows: #2563eb;
+  --follows-hover: #1d4ed8;
+  --derives: #b45309;
+  --proof: #16a34a;
+  --error: #dc2626;
+  --link: #7c3aed;
+  --unsupported: #ea580c;
+  --refutes: #e11d48;
+  --qualifies: #0d9488;
+  --selected: rgba(37, 99, 235, 0.085);
+  --ring: rgba(37, 99, 235, 0.28);
+
+  /* タイポグラフィ・影・角丸 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --control-h: 32px;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%236b7280' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-lg: 0 18px 50px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --ease: 140ms cubic-bezier(0.2, 0, 0, 1);
+
+  color-scheme: light dark;
+  accent-color: var(--follows);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111215;
+    --surface: #16181d;
+    --surface-elevated: #1c1f26;
+    --surface-hover: rgba(255, 255, 255, 0.055);
+    --surface-active: rgba(255, 255, 255, 0.10);
+    --fg: #eceef2;
+    --fg-secondary: #b5bdc9;
+    --muted: #848d9d;
+    --line: #252831;
+    --line-strong: #353a46;
+    --panel: var(--surface);
+
+    --follows: #60a5fa;
+    --follows-hover: #3b82f6;
+    --derives: #f59e0b;
+    --proof: #4ade80;
+    --error: #f87171;
+    --link: #a78bfa;
+    --unsupported: #fb923c;
+    --refutes: #fb7185;
+    --qualifies: #2dd4bf;
+    --selected: rgba(96, 165, 250, 0.14);
+    --ring: rgba(96, 165, 250, 0.36);
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23848d9d' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* スクロールバー（控えめに） */
+::-webkit-scrollbar { width: 9px; height: 9px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* ベースコントロール（詳細度 0 にして各箇所の専用クラスで自然に上書きできるように） */
+:where(button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  padding: 5px 11px;
+  color: var(--fg);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition: background var(--ease), border-color var(--ease), color var(--ease), box-shadow var(--ease), opacity var(--ease);
+}
+:where(button):hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--muted) 55%, var(--line-strong));
+}
+:where(button):active:not(:disabled) {
+  background: var(--surface-active);
+}
+:where(button):disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
+:where(button):focus-visible,
+:where(select):focus-visible,
+:where(input):focus-visible,
+:where(textarea):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+button.btn-primary {
+  color: #ffffff;
+  background: var(--follows);
+  border-color: transparent;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.25);
+}
+button.btn-primary:hover:not(:disabled) {
+  background: var(--follows-hover);
+  border-color: transparent;
+}
+@media (prefers-color-scheme: dark) {
+  button.btn-primary {
+    color: #0b1220;
+    font-weight: 600;
+  }
+  button.btn-primary:hover:not(:disabled) {
+    color: #ffffff;
+  }
+}
+
+button.btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--fg-secondary);
+}
+button.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: transparent;
+  color: var(--fg);
+}
+
+:where(select) {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  height: var(--control-h);
+  color: var(--fg);
+  background: var(--bg) var(--select-chevron) no-repeat right 9px center / 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 0 28px 0 9px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition: border-color var(--ease), box-shadow var(--ease), background-color var(--ease);
+}
+:where(select):hover:not(:disabled) { border-color: color-mix(in srgb, var(--muted) 55%, var(--line-strong)); }
+:where(select):focus {
+  outline: none;
+  border-color: var(--follows);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+:where(select):disabled { opacity: 0.45; cursor: default; }
+
+:where(input[type="text"]),
+:where(input:not([type])) {
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 5px 9px;
+  transition: border-color var(--ease), box-shadow var(--ease);
+}
+:where(input[type="text"])::placeholder,
+:where(input:not([type]))::placeholder {
+  color: var(--muted);
+  opacity: 0.72;
+}
+:where(input[type="text"]):hover:not(:disabled):not(:focus),
+:where(input:not([type])):hover:not(:disabled):not(:focus) {
+  border-color: color-mix(in srgb, var(--muted) 55%, var(--line-strong));
+}
+:where(input[type="text"]):focus,
+:where(input:not([type])):focus {
+  outline: none;
+  border-color: var(--follows);
+  box-shadow: 0 0 0 2px var(--ring);
+}
+
+:where(kbd) {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-bottom-color: var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+
+:where(code) {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.app { display: flex; flex-direction: column; height: 100%; }
+
+/* 上の帯：狭くても1行。はみ出す分は省いて（…）見せ、全文は title に */
+header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 42px;
+  padding: 0 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+  min-width: 0;
+  user-select: none;
+}
+header > * { flex: none; }
+header .spacer { flex: 1 1 0; min-width: 0; }
+header .status {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 4px;
+}
+header .ws {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  padding: 4px 8px;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 5px;
+}
+header .ws:hover {
+  background: var(--surface-hover);
+  border-color: var(--line);
+}
+header .ws .chevron {
+  color: var(--muted);
+  font-size: 10px;
+  margin-left: 1px;
+}
+header .ws.icon {
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: 0 5px;
+  min-width: 28px;
+  height: 28px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+header .ws.icon:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+  border-color: transparent;
+}
+header .ws.icon svg { display: block; width: 16px; height: 16px; }
+header .panel-toggle.on {
+  color: var(--fg);
+  background: var(--surface-active);
+}
+header .panel-toggle .count {
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  background: var(--error);
+  border-radius: 999px;
+  padding: 0 5px;
+  line-height: 1.5;
+}
+header .docs { font: inherit; font-size: 12px; margin-top: 0; width: 240px; flex: 0 1 auto; min-width: 80px; }
+
+/* AI のコマンドの実行チップ（ADR 0041） */
+header .job {
+  flex: 0 1 auto;
+  min-width: 48px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--proof) 10%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--proof) 35%, var(--line));
+  border-radius: 999px;
+  box-shadow: none;
+  padding: 2px 10px;
+  color: var(--proof);
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+header .job:hover {
+  background: color-mix(in srgb, var(--proof) 16%, var(--bg));
+  border-color: var(--proof);
+}
+header .job.busy {
+  color: var(--follows);
+  background: color-mix(in srgb, var(--follows) 10%, var(--bg));
+  border-color: color-mix(in srgb, var(--follows) 35%, var(--line));
+}
+header .job.busy:hover {
+  background: color-mix(in srgb, var(--follows) 16%, var(--bg));
+  border-color: var(--follows);
+}
+
+.problem.warning { color: var(--derives); }
+button.place { text-align: left; cursor: pointer; font: inherit; color: inherit; }
+
+/* メインレイアウト */
+main { flex: 1; display: flex; min-height: 0; }
+.panes { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.editor-col { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.panes.split .editor-wrap { padding: 20px 28px 100px; }
+.panes.split .crumbs { padding: 12px 28px 0; }
+
+/* ズームしている場所（ADR 0038）：本文の最大幅に合わせて中央配置 */
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 0;
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 14px 44px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.crumbs button.link { color: var(--muted); transition: color var(--ease); }
+.crumbs button.link:hover { color: var(--fg); text-decoration: none; }
+.crumbs .sep { margin: 0 7px; opacity: 0.55; }
+.crumbs .here { color: var(--fg); font-weight: 500; }
+

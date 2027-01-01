@@ -1,11 +1,12 @@
 // 画面全体：上の欄、エディタ、右の欄と、各フック（ワークスペース・AI・付けもの）の組み立て。
-import { langNames, langSetting, setLangSetting, T, type LangSetting } from './i18n/index.ts'
+// ヘッダ・バナー・空状態・問題一覧・コマンド定義は ./app/ に分割している。
+import { T } from './i18n/index.ts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { EditorContent, useEditor } from '@tiptap/react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { cycleFix, homeOf } from './workspace.ts'
-import { dropUnusedPremises, get, unusedPremises, update, type Placement } from './ops.ts'
+import { homeOf } from './workspace.ts'
+import { get, update, type Placement } from './ops.ts'
 import { store } from './store.ts'
 import { Palette, type Command, type PaletteItem } from './Palette.tsx'
 import { Settings, type SettingsSection, type UpdateInfo } from './Settings.tsx'
@@ -21,18 +22,11 @@ import {
   zoomRefPane,
   type RefPaneState,
 } from './splitPane.ts'
-import { LeanRichText } from './LeanCodeEditor.tsx'
 import { LeanSourceView } from './LeanSourceView.tsx'
 import { buildChipLabelMap, buildFormalMap, buildLabelMap } from './leanDisplay.ts'
 import { useSearch } from './SearchBar.tsx'
 import { commandTemplate } from './builtins.ts'
-import { groupCommands, resolveTargets, targetLabels, type AiCommand, type CommandTarget } from './commands.ts'
-import { rootsOf } from './runCommand.ts'
-import { usedOf } from './leanResult.ts'
-import { aiLabel } from './ai.ts'
 import { baseName, isErrorStatus, isIme, recall, relativeTo, remember } from './util.ts'
-import { CopyButton } from './CopyButton.tsx'
-import { LeanLoadingView, SetupErrorView } from './SetupCard.tsx'
 import {
   basisActions,
   currentOcc,
@@ -43,11 +37,7 @@ import {
   placeAt,
   placements,
   pullTexts,
-  setRelation,
-  targetSentenceIds,
   unplaceable,
-  zoomIn,
-  zoomOut,
 } from './editor/index.ts'
 import { addPremiseToGroup, removeDirectPremise } from './paletteTree.ts'
 import { STEP_PENALTY, ranker, recordPick } from './rank.ts'
@@ -56,9 +46,18 @@ import { alignMarks } from './editor/marks.ts'
 import { useAttachments } from './hooks/useAttachments.ts'
 import { useWorkspace } from './hooks/useWorkspace.ts'
 import { isJobActive, useAiJobs } from './hooks/useAiJobs.ts'
+import { AppHeader } from './app/AppHeader.tsx'
+import { AppBanners } from './app/AppBanners.tsx'
+import { WorkspaceEmptyState } from './app/WorkspaceEmptyState.tsx'
+import { ProblemsSection } from './app/ProblemsSection.tsx'
+import { buildCommands } from './app/buildCommands.ts'
+import { startHorizontalDrag } from './app/dragResize.ts'
 
 /** 長い本文を max 文字で切る */
 const short = (t: string, max: number) => (t.length > max ? t.slice(0, max) + '…' : t)
+
+const DEFAULT_PANEL_WIDTH = 340
+const clampPanelWidth = (w: number) => Math.max(260, Math.min(760, Math.round(w)))
 
 export default function App() {
   const [status, setStatus] = useState(T.app.starting)
@@ -88,8 +87,6 @@ export default function App() {
     return raw ? clampSplitRatio(Number(raw)) : DEFAULT_SPLIT_RATIO
   })
   // 右パネルの幅リサイズ（ADR 0134）
-  const DEFAULT_PANEL_WIDTH = 340
-  const clampPanelWidth = (w: number) => Math.max(260, Math.min(760, Math.round(w)))
   const [panelWidth, setPanelWidth] = useState(() => {
     const raw = Number(recall('panelWidth'))
     return Number.isFinite(raw) && raw > 0 ? clampPanelWidth(raw) : DEFAULT_PANEL_WIDTH
@@ -323,46 +320,30 @@ export default function App() {
 
   /** 2 ペイン境界のドラッグリサイズ */
   const startSplitResize = (e: React.MouseEvent) => {
-    if (e.button !== 0) return
-    e.preventDefault()
     const box = panesRef.current?.getBoundingClientRect()
     if (!box || box.width <= 0) return
     let last = splitRatio
-    const onMove = (ev: MouseEvent) => {
-      last = clampSplitRatio((ev.clientX - box.left) / box.width)
-      setSplitRatio(last)
-    }
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      document.body.classList.remove('resizing-split')
-      remember('splitRatio', String(Math.round(last * 1000) / 1000))
-    }
-    document.body.classList.add('resizing-split')
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    startHorizontalDrag(e, {
+      onMove: (x) => {
+        last = clampSplitRatio((x - box.left) / box.width)
+        setSplitRatio(last)
+      },
+      onEnd: () => remember('splitRatio', String(Math.round(last * 1000) / 1000)),
+    })
   }
 
   /** 右パネル左端のドラッグリサイズ（ADR 0134） */
   const startPanelResize = (e: React.MouseEvent) => {
-    if (e.button !== 0) return
-    e.preventDefault()
     const startX = e.clientX
     const startW = panelWidth
     let last = startW
-    const onMove = (ev: MouseEvent) => {
-      last = clampPanelWidth(startW + (startX - ev.clientX))
-      setPanelWidth(last)
-    }
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      document.body.classList.remove('resizing-split')
-      remember('panelWidth', String(last))
-    }
-    document.body.classList.add('resizing-split')
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+    startHorizontalDrag(e, {
+      onMove: (x) => {
+        last = clampPanelWidth(startW + (startX - x))
+        setPanelWidth(last)
+      },
+      onEnd: () => remember('panelWidth', String(last)),
+    })
   }
 
   const openInSplitRef = useRef<() => void>(() => {})
@@ -567,306 +548,56 @@ export default function App() {
     return () => window.removeEventListener('keydown', onEsc)
   }, [])
 
-  // ---- コマンドパレット（ADR 0022・0128） ----
-  const commandTitle = (c: AiCommand, t: CommandTarget) => (c.targets.length > 1 ? T.app.commandWithTarget(c.title, targetLabels[t]) : c.title)
-  const groupedAi = groupCommands(ai.aiCommands)
-  const pickAi = (c: AiCommand, t: CommandTarget) =>
-    showPick(
-      T.app.pickAi(commandTitle(c, t)),
-      ai.ais.map((a) => ({
-        key: a.id,
-        title: aiLabel(a),
-        detail: a.detail,
-        disabled: a.available ? undefined : T.app.notFound,
-        run: () => void ai.runCommand(c, t, a),
-      })),
-    )
-  const launchAiCommand = (c: AiCommand, chooseAi: boolean) => {
-    const go = (t: CommandTarget) => (chooseAi ? setTimeout(() => pickAi(c, t)) : void ai.runCommand(c, t))
-    const cursor = editor ? targetSentenceIds(editor) : []
-    const res = resolveTargets(c, cursor, store.outline)
-    if ('immediate' in res) return go(res.immediate)
-    setTimeout(() =>
-      showPick(
-        T.app.pickTarget(c.title),
-        res.choices.map(({ target, ids }) => ({
-          key: target,
-          title: targetLabels[target],
-          detail: T.app.targetCount(ids.length),
-          run: () => go(target),
-        })),
-      ),
-    )
-  }
-  const noDoc = ws.workspace ? undefined : T.common.notOpen
-
   const commands: Command[] =
     palette === 'commands'
-      ? [
-    ...[
-      { id: 'docs.open', title: T.cmd.openDoc, keys: '⌘P', run: () => setPalette('docs') },
-      { id: 'workspace.open', title: T.cmd.openWorkspace, keys: '⌘O', run: () => void ws.chooseWorkspace() },
-      { id: 'workspace.new', title: T.cmd.newWorkspace, keys: '⌘⇧N', run: () => void ws.newWorkspace() },
-      { id: 'workspace.guide', title: T.cmd.openGuide, run: () => void ws.openGuide() },
-      { id: 'workspace.optimizeScopes', title: T.cmd.optimizeScopes, disabled: noDoc, run: () => ws.optimizeScopePlacement() },
-      { id: 'workspace.backup', title: T.cmd.backupMode, disabled: noDoc, run: ws.chooseBackup },
-      ...(ws.backup === 'files' ? [{ id: 'workspace.restore', title: T.cmd.restoreBackup, run: () => void ws.restoreBackup() }] : []),
-      { id: 'lean.reload', title: T.cmd.reloadLean, disabled: noDoc, run: () => void ws.openWorkspace(ws.workspace, { guide: ws.isGuide }) },
-      { id: 'workspace.mathlib', title: ws.mathlib ? T.cmd.stopMathlib : T.cmd.useMathlib, disabled: noDoc, run: () => void ws.toggleMathlib() },
-      ...(ws.mathlib
-        ? [
-            { id: 'workspace.mathlib.add', title: T.cmd.addMathlibModule, run: () => void ws.addMathlibModule() },
-            { id: 'workspace.mathlib.remove', title: T.cmd.removeMathlibModule, disabled: ws.mathlib.length ? undefined : T.app.noMathlibModules, run: ws.removeMathlibModule },
-          ]
-        : []),
-    ].map((c) => ({ ...c, group: T.cmdGroups.workspace })),
-    ...groupedAi.flatMap((g) =>
-      g.commands.map((c) => ({
-        id: `ai:${c.id}`,
-        title: T.cmd.aiSuffix(c.title),
-        group: T.cmdGroups.ai(g.group),
-        detail: [ai.firstUse && aiLabel(ai.firstUse), c.builtin ? undefined : baseName(c.id)].filter(Boolean).join('　'),
-        disabled: c.error ?? noDoc,
-        run: () => launchAiCommand(c, false),
-      })),
-    ),
-    ...[
-      {
-        id: 'ai.runWith',
-        title: T.cmd.runWith,
-        disabled: noDoc,
-        run: () =>
-          setTimeout(() =>
-            showPick(
-              T.cmd.pickCommand,
-              groupedAi.flatMap((g) =>
-                g.commands.map((c) => ({
-                  key: c.id,
-                  title: c.title,
-                  group: g.group,
-                  detail: c.builtin ? undefined : baseName(c.id),
-                  disabled: c.error,
-                  run: () => launchAiCommand(c, true),
-                })),
-              ),
-            ),
-          ),
-      },
-      {
-        id: 'ai.cancel',
-        title: T.cmd.cancel,
-        disabled: ai.jobs.some(isJobActive) ? undefined : T.cmd.nothingRunning,
-        run: () =>
-          showPick(
-            T.cmd.pickCancel,
-            ai.jobs
-              .filter(isJobActive)
-              .map((j) => ({ key: `${j.id}`, title: `${j.waiting ? '⏳' : '⟳'} ${j.name}${T.common.dot}${j.where}`, detail: baseName(j.path), run: () => ai.cancelJob(j.id) })),
-          ),
-      },
-      { id: 'ai.commands', title: T.cmd.aiCommands, run: () => openSettings('commands') },
-      {
-        id: 'ai.settings',
-        title: T.cmd.aiSettings,
-        run: () => {
-          setSettings('ai')
-          void ai.detectAi()
-        },
-      },
-    ].map((c) => ({ ...c, group: T.cmdGroups.aiManage })),
-    ...[
-      { id: 'panel.toggle', title: panelOpen ? T.cmd.hidePanel : T.cmd.showPanel, keys: '⌥⌘B', run: () => setPanelOpen((o) => !o) },
-      { id: 'view.split.toggle', title: splitOpen ? T.cmd.closeSplit : T.cmd.openSplit, keys: '⌘\\', run: () => setSplitOpen((o) => !o) },
-      {
-        id: 'view.split.openHere',
-        title: T.cmd.openInSplit,
-        keys: '⌘⇧\\',
-        disabled: cur ? undefined : T.common.noCursor,
-        run: () => {
-          if (cur) openInSplit(cur.id)
-          backToEditor()
-        },
-      },
-      { id: 'view.split.pick', title: T.cmd.pickSplitFocus, disabled: noDoc, run: () => setTimeout(pickSplitFocus) },
-      {
-        id: 'view.split.swap',
-        title: T.cmd.swapSplitFocus,
-        disabled: splitOpen ? undefined : noDoc,
-        run: () => {
-          if (!splitOpen) setSplitOpen(() => true)
-          swapSplitFocus()
-        },
-      },
-      { id: 'view.lean', title: showLean ? T.cmd.hideLean : T.cmd.showLean, run: () => setShowLean((s) => !s) },
-      { id: 'settings.open', title: T.cmd.settings, keys: '⌘,', run: () => openSettings() },
-      {
-        id: 'app.checkUpdate',
-        title: T.cmd.checkUpdate,
-        run: () => {
-          setSettings('general')
-          void checkForUpdates(false)
-        },
-      },
-      {
-        id: 'settings.language',
-        title: T.cmd.language,
-        run: () =>
-          showPick(
-            T.cmd.pickLanguage,
-            (['auto', ...Object.keys(langNames)] as LangSetting[]).map((v) => ({
-              key: v,
-              title: v === 'auto' ? T.cmd.langAuto : langNames[v],
-              detail: v === langSetting() ? '✓' : undefined,
-              run: () => setLangSetting(v),
-            })),
-          ),
-      },
-    ].map((c) => ({ ...c, group: T.cmdGroups.viewSettings })),
-    ...[
-      ...(['move', 'ref'] as const).map((mode) => ({
-        id: `sentence.${mode}To`,
-        title: mode === 'move' ? T.cmd.moveTo : T.cmd.refTo,
-        keys: mode === 'move' ? '⌘⇧M' : '⌘⇧R',
-        disabled: sel ? undefined : T.common.noCursor,
-        run: () => setTimeout(() => pickPlace(mode)),
-      })),
-      {
-        id: 'sentence.addPremise',
-        title: T.cmd.addPremise,
-        disabled: sel ? undefined : T.common.noCursor,
-        run: () => sel && setTimeout(() => pickPremiseFor(sel.id)),
-      },
-      {
-        id: 'sentence.claim',
-        title: sel?.claimed ? T.cmd.unclaim : T.cmd.claim,
-        keys: '⌘Enter',
-        disabled: sel ? undefined : T.common.noCursor,
-        run: () => {
-          toggleClaim()
-          backToEditor()
-        },
-      },
-      (() => {
-        const used = usedOf(ws.lastDoc.current)
-        const target = [cur?.id, cur?.parent].find((x) => {
-          const s = x ? get(o, x) : undefined
-          const u = s ? unusedPremises(s, used) : []
-          return x === cur?.id ? u.length > 0 : u.includes(cur?.id ?? '')
+      ? buildCommands({
+          editor,
+          cur,
+          sel,
+          outline: o,
+          workspace: ws.workspace,
+          isGuide: ws.isGuide,
+          backup: ws.backup,
+          mathlib: ws.mathlib,
+          lastDoc: ws.lastDoc.current,
+          panelOpen,
+          splitOpen,
+          showLean,
+          aiCommands: ai.aiCommands,
+          ais: ai.ais,
+          firstUse: ai.firstUse,
+          jobs: ai.jobs,
+          setPalette,
+          showPick,
+          setPanelOpen,
+          setSplitOpen,
+          setShowLean,
+          setSettings,
+          openSettings,
+          detectAi: ai.detectAi,
+          runAiCommand: ai.runCommand,
+          cancelJob: ai.cancelJob,
+          chooseWorkspace: ws.chooseWorkspace,
+          newWorkspace: ws.newWorkspace,
+          openGuide: ws.openGuide,
+          openWorkspace: ws.openWorkspace,
+          optimizeScopePlacement: ws.optimizeScopePlacement,
+          chooseBackup: ws.chooseBackup,
+          restoreBackup: ws.restoreBackup,
+          toggleMathlib: ws.toggleMathlib,
+          addMathlibModule: ws.addMathlibModule,
+          removeMathlibModule: ws.removeMathlibModule,
+          openInSplit,
+          pickSplitFocus,
+          swapSplitFocus,
+          checkForUpdates,
+          pickPlace,
+          pickPremiseFor,
+          toggleClaim,
+          openSearchReplace: () => searchRef.current.open(true),
+          zoomTo,
+          backToEditor,
         })
-        return {
-          id: 'sentence.dropUnused',
-          title: T.cmd.dropUnused,
-          disabled: target ? undefined : T.cmd.noUnused,
-          run: () => {
-            if (!editor || !target) return
-            pullTexts(editor)
-            store.commit(dropUnusedPremises(store.outline, target, used), { hint: hintHere(editor) })
-            backToEditor()
-          },
-        }
-      })(),
-      ...(
-        [
-          ['•', T.relSet['•'], '⌥1'],
-          ['premise', T.relSet.premise, '⌥2'],
-          ['+', T.relSet['+'], '⌥3'],
-          ['∋', T.relSet['∋'], '⌥4'],
-          ['-', T.relSet['-'], '⌥5'],
-          ['∖', T.relSet['∖'], '⌥6'],
-          ['⟨order⟩', T.presetRel.order, '⌥7'],
-        ] as const
-      ).map(([kind, name, keys]) => ({
-        id: `sentence.rel.${kind === '⟨order⟩' ? 'order' : kind}`,
-        title: T.cmd.setRel(name),
-        keys,
-        disabled: editor ? undefined : T.common.noDoc,
-        run: () => {
-          if (editor) setRelation(editor, kind)
-          backToEditor()
-        },
-      })),
-    ].map((c) => ({ ...c, group: T.cmdGroups.sentence })),
-    ...[
-      {
-        id: 'search.replace',
-        title: T.cmd.replace,
-        keys: '⌥⌘F',
-        disabled: editor ? undefined : T.common.noDoc,
-        run: () => searchRef.current.open(true),
-      },
-      ...([null, 1, 2, 3] as const).map((level) => ({
-        id: level === null ? 'view.fold.expandAll' : `view.fold.level${level}`,
-        title:
-          level === null
-            ? T.cmd.expandAll
-            : level === 1
-              ? T.cmd.foldLevel1
-              : level === 2
-                ? T.cmd.foldLevel2
-                : T.cmd.foldLevel3,
-        disabled: editor ? undefined : T.common.noDoc,
-        run: () => {
-          if (editor) {
-            pullTexts(editor)
-            store.setFoldDepth(level, hintHere(editor))
-          }
-          backToEditor()
-        },
-      })),
-      ...([true, false] as const).map((show) => ({
-        id: `view.supports.${show ? 'show' : 'fold'}`,
-        title: show ? T.cmd.showSupports : T.cmd.foldSupports,
-        disabled: editor ? undefined : T.common.noDoc,
-        run: () => {
-          if (editor) {
-            pullTexts(editor)
-            store.setAllSupports(show, hintHere(editor))
-          }
-          backToEditor()
-        },
-      })),
-      {
-        id: 'view.zoomIn',
-        title: T.cmd.zoomIn,
-        keys: '⌘.',
-        disabled: cur ? undefined : T.common.noCursor,
-        run: () => {
-          if (editor) zoomIn(editor)
-          backToEditor()
-        },
-      },
-      {
-        id: 'view.zoomOut',
-        title: T.cmd.zoomOut,
-        keys: '⌘⇧.',
-        disabled: store.focus ? undefined : T.cmd.notZoomed,
-        run: () => {
-          zoomOut(editor ?? undefined)
-          backToEditor()
-        },
-      },
-      ...([-1, 1] as const).map((dir) => ({
-        id: dir < 0 ? 'nav.back' : 'nav.forward',
-        title: dir < 0 ? T.cmd.historyBack : T.cmd.historyForward,
-        keys: dir < 0 ? '⌃-' : '⌃⇧-',
-        disabled: (dir < 0 ? store.canGoBack() : store.canGoForward()) ? undefined : T.cmd.noHistory,
-        run: () => {
-          if (editor) pullTexts(editor)
-          store.travel(dir)
-          backToEditor()
-        },
-      })),
-      {
-        id: 'view.zoomTop',
-        title: T.cmd.zoomReset,
-        disabled: store.focus ? undefined : T.cmd.notZoomed,
-        run: () => {
-          zoomTo(null)
-          backToEditor()
-        },
-      },
-    ].map((c) => ({ ...c, group: T.cmdGroups.navigate })),
-  ]
       : []
   const docItems: PaletteItem[] = useMemo(() => (palette === 'docs' ? sentenceItems() : []), [palette, o])
 
@@ -874,10 +605,6 @@ export default function App() {
   const diagLabelMap = useMemo(() => buildLabelMap(o), [o])
   const chipLabelMap = useMemo(() => buildChipLabelMap(diagLabelMap), [diagLabelMap])
   const formalMap = useMemo(() => buildFormalMap(o), [o])
-  const cycleFixes = useMemo(
-    () => (panelOpen && ws.cycles.length ? ws.cycles.map((c) => cycleFix(o, c, '')) : []),
-    [panelOpen, o, ws.cycles],
-  )
   const sourceFile = (cur && homeOf(o, cur.id)) || o.files?.[0]?.path || ''
   const problemCount = ws.problems.length + otherDiags.length + store.layout.warnings.length + ws.cycles.length
   const statusIsError = isErrorStatus(status, {
@@ -885,15 +612,10 @@ export default function App() {
     autoCommitPrefix: T.app.autoCommitFailed(''),
     lspExited: T.lsp.exited,
   })
-  const problemsCopyText =
-    problemCount > 0
-      ? [
-          ...store.layout.warnings,
-          ...ws.cycles.map((c) => T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))),
-          ...ws.problems,
-          ...otherDiags.map(({ path, d }) => T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)),
-        ].join('\n')
-      : ''
+  const jumpAndFocus = (id: string) => {
+    store.jump({ id, end: true })
+    editor?.commands.focus()
+  }
 
   return (
     <div className="app">
@@ -1003,139 +725,47 @@ export default function App() {
           onToggleReadable={toggleLeanReadable}
           onJump={(id) => {
             ai.closeJob(ai.openJob)
-            store.jump({ id, end: true })
-            editor?.commands.focus()
+            jumpAndFocus(id)
           }}
         />
       )}
-      <header>
-        <button className="ws" onClick={ws.chooseWorkspace} title={T.app.workspaceTitle(ws.workspace)}>
-          {ws.isGuide ? T.app.guideTitle : baseName(ws.workspace) || T.app.workspace}
-          <span className="chevron" aria-hidden>▾</span>
-        </button>
-        <span className="spacer" />
-        {ai.jobs.map((j) => (
-          <button
-            key={j.id}
-            className={`job${isJobActive(j) ? ' busy' : ''}`}
-            onClick={() => {
-              if (!isJobActive(j)) return ai.setOpenJob(j.id)
-              const root = j.range ? (rootsOf(j.snapshot, j.range)[0] ?? j.range[0]) : null
-              if (root) store.jump({ id: root, end: true })
-            }}
-            title={isJobActive(j) ? T.app.jobChipActive(j.result.title, !!j.waiting) : T.app.jobChipDone(j.result.title)}
-          >
-            {j.waiting ? '⏳ ' : j.result.busy ? '⟳ ' : '✓ '}
-            {j.name.replace(/\s*[（(][^（(]*[）)]$/, '')}
-            {T.common.dot}
-            {j.where}
-            {!j.result.busy && (j.result.edits?.length ?? 0) + (j.result.modules?.length ?? 0) > 0 && !j.result.applied
-              ? T.app.jobChipEdits((j.result.edits?.length ?? 0) + (j.result.modules?.length ?? 0))
-              : ''}
-          </button>
-        ))}
-        <span className={`status${ws.loading ? ' loading' : ''}`} title={statusIsError ? '' : status}>
-          {statusIsError ? '' : status}
-        </span>
-        <button
-          className={`ws icon panel-toggle${splitOpen ? ' on' : ''}`}
-          onClick={() => setSplitOpen((o) => !o)}
-          title={splitOpen ? T.app.hideSplit : T.app.showSplit}
-          aria-label={T.app.splitLabel}
-          aria-pressed={splitOpen}
-        >
-          <SplitIcon />
-        </button>
-        <button
-          className={`ws icon panel-toggle${panelOpen ? ' on' : ''}`}
-          onClick={() => setPanelOpen((o) => !o)}
-          title={panelOpen ? T.app.hidePanel : T.app.showPanel}
-          aria-label={T.app.panelLabel}
-          aria-pressed={panelOpen}
-        >
-          <PanelIcon />
-          {!panelOpen && problemCount > 0 && <span className="count">{problemCount}</span>}
-        </button>
-        <button className="ws icon" onClick={() => openSettings()} title={T.app.settings} aria-label={T.app.settingsLabel}>
-          <GearIcon />
-        </button>
-      </header>
-      {statusIsError && (
-        <div className="error-banner" role="alert">
-          <pre className="error-banner-text">{status}</pre>
-          <span className="error-banner-actions">
-            <CopyButton text={status} />
-            <button type="button" onClick={() => setStatus('')}>
-              {T.common.dismiss}
-            </button>
-          </span>
-        </div>
-      )}
-      {updateInfo?.hasUpdate && dismissedUpdate !== updateInfo.latest && (
-        <div className="update-banner" role="status">
-          <span>
-            {T.settings.updateBanner(
-              updateInfo.latest.startsWith('v') || updateInfo.latest.startsWith('V') ? updateInfo.latest : `v${updateInfo.latest}`,
-              updateInfo.current.startsWith('v') || updateInfo.current.startsWith('V') ? updateInfo.current : `v${updateInfo.current}`,
-            )}
-          </span>
-          <span className="spacer" />
-          <button
-            className="btn-primary"
-            onClick={() => openExternalUrl(updateInfo.downloadUrl ?? updateInfo.releaseUrl)}
-          >
-            {T.settings.updateDownload}
-          </button>
-          {updateInfo.downloadUrl && updateInfo.downloadUrl !== updateInfo.releaseUrl && (
-            <button onClick={() => openExternalUrl(updateInfo.releaseUrl)}>
-              {T.settings.updateNotes}
-            </button>
-          )}
-          <button
-            onClick={() => {
-              remember('dismissedUpdate', updateInfo.latest)
-              setDismissedUpdate(updateInfo.latest)
-            }}
-          >
-            {T.common.dismiss}
-          </button>
-        </div>
-      )}
-      {ws.isGuide && (
-        <div className="guide-banner" role="status">
-          <span>{T.app.guideBanner}</span>
-          <span className="spacer" />
-          <button onClick={() => void ws.openGuide(true)}>{T.app.guideReset}</button>
-          {(ws.prevWorkspace || recall('workspace')) && (
-            <button className="btn-primary" onClick={() => void ws.closeGuide()}>
-              {T.app.guideBack}
-            </button>
-          )}
-        </div>
-      )}
-      {ws.externalPending && (
-        <div className="external-banner" role="status">
-          <span>
-            {ws.externalPending.reason === 'ai'
-              ? T.external.bannerAiBusy
-              : T.external.bannerChanged(
-                  relativeTo(ws.workspace, ws.externalPending.docChanged[0] ?? ws.externalPending.auxChanged[0] ?? ''),
-                  Math.max(0, ws.externalPending.docChanged.length + ws.externalPending.auxChanged.length - 1),
-                )}
-          </span>
-          <span className="spacer" />
-          {ws.externalPending.reason === 'conflict' ? (
-            <>
-              <button className="btn-primary" onClick={() => void ws.applyExternalReload()}>
-                {T.external.reloadNow}
-              </button>
-              <button onClick={() => void ws.keepLocalOverExternal()}>{T.external.keepLocal}</button>
-            </>
-          ) : (
-            <button onClick={ws.dismissExternal}>{T.external.dismiss}</button>
-          )}
-        </div>
-      )}
+      <AppHeader
+        workspace={ws.workspace}
+        isGuide={ws.isGuide}
+        loading={ws.loading}
+        status={status}
+        statusIsError={statusIsError}
+        jobs={ai.jobs}
+        splitOpen={splitOpen}
+        panelOpen={panelOpen}
+        problemCount={problemCount}
+        onChooseWorkspace={() => void ws.chooseWorkspace()}
+        onOpenJob={ai.setOpenJob}
+        onToggleSplit={() => setSplitOpen((o) => !o)}
+        onTogglePanel={() => setPanelOpen((o) => !o)}
+        onOpenSettings={() => openSettings()}
+      />
+      <AppBanners
+        workspace={ws.workspace}
+        status={status}
+        statusIsError={statusIsError}
+        onDismissStatus={() => setStatus('')}
+        updateInfo={updateInfo}
+        dismissedUpdate={dismissedUpdate}
+        onOpenUrl={openExternalUrl}
+        onDismissUpdate={(version) => {
+          remember('dismissedUpdate', version)
+          setDismissedUpdate(version)
+        }}
+        isGuide={ws.isGuide}
+        prevWorkspace={ws.prevWorkspace}
+        onResetGuide={() => void ws.openGuide(true)}
+        onCloseGuide={() => void ws.closeGuide()}
+        externalPending={ws.externalPending}
+        onApplyExternalReload={() => void ws.applyExternalReload()}
+        onKeepLocalOverExternal={() => void ws.keepLocalOverExternal()}
+        onDismissExternal={ws.dismissExternal}
+      />
       <main>
         <div className={`panes${splitOpen ? ' split' : ''}`} ref={panesRef}>
           <div className="editor-col" style={splitOpen ? { flex: `0 0 ${splitRatio * 100}%` } : undefined}>
@@ -1157,40 +787,19 @@ export default function App() {
                 <span className="here">{short(label(store.focus), 24)}</span>
               </nav>
             )}
-            {ws.loading && (
-              <LeanLoadingView
-                title={T.app.loadingTitle(baseName(ws.workspace))}
-                status={status}
-                progress={ws.leanSetupProgress}
-              />
-            )}
-            {!ws.loading && ws.setupError && (
-              <SetupErrorView
-                error={ws.setupError}
-                onRetry={() => void ws.retrySetup()}
-                onOpenOther={() => void ws.chooseWorkspace()}
-              />
-            )}
-            {!ws.loading && !ws.setupError && (!ws.workspace || ws.needLean) && (
-              <div className="empty-state">
-                <p>{ws.needLean ? T.app.noLean : T.app.chooseOrCreate}</p>
-                {ws.needLean && <p className="setup-hint">{T.app.noLeanNote}</p>}
-                <div className="settings-actions">
-                  {ws.needLean ? (
-                    <>
-                      <button className="btn-primary" onClick={() => void ws.installLean()}>{T.app.installLean}</button>
-                      <button onClick={() => void ws.chooseWorkspace()}>{T.app.leanSetup.openOther}</button>
-                    </>
-                  ) : (
-                    <>
-                      <button className="btn-primary" onClick={() => void ws.newWorkspace()}>{T.cmd.newWorkspace}</button>
-                      <button onClick={() => void ws.chooseWorkspace()}>{T.cmd.openWorkspace}</button>
-                      <button onClick={() => void ws.openGuide()}>{T.cmd.openGuide}</button>
-                    </>
-                  )}
-                </div>
-              </div>
-            )}
+            <WorkspaceEmptyState
+              workspace={ws.workspace}
+              loading={ws.loading}
+              status={status}
+              leanSetupProgress={ws.leanSetupProgress}
+              setupError={ws.setupError}
+              needLean={ws.needLean}
+              onRetrySetup={() => void ws.retrySetup()}
+              onChooseWorkspace={() => void ws.chooseWorkspace()}
+              onNewWorkspace={() => void ws.newWorkspace()}
+              onOpenGuide={() => void ws.openGuide()}
+              onInstallLean={() => void ws.installLean()}
+            />
             <div
               className={`editor-wrap${store.focus ? ' zoomed' : ''}`}
               style={ws.loading || ws.setupError || !ws.workspace || ws.needLean ? { display: 'none' } : undefined}
@@ -1227,8 +836,7 @@ export default function App() {
                 onSwapFocus={swapSplitFocus}
                 onJumpMain={(id) => {
                   if (editor) pullTexts(editor)
-                  store.jump({ id, end: true })
-                  editor?.commands.focus()
+                  jumpAndFocus(id)
                 }}
                 onInsertLink={insertLinkFromSplit}
                 onAddPremise={sel ? addPremiseFromSplit : undefined}
@@ -1298,54 +906,21 @@ export default function App() {
                   <div className="muted">{T.app.putCursor}</div>
                 )}
               </section>
-              <section className="problems">
-                <h3 className="problems-head">
-                  <span>
-                    {T.app.problems}
-                    {problemCount > 0 && <span className="count">{problemCount}</span>}
-                  </span>
-                  {problemCount > 0 && <CopyButton text={problemsCopyText} className="copy-mini" />}
-                </h3>
-                {problemCount === 0 && <div className="muted">{T.app.noProblems}</div>}
-                {store.layout.warnings.map((w, i) => (
-                  <div key={`w${i}`} className="problem warning">
-                    {w}
-                  </div>
-                ))}
-                {ws.cycles.map((c, i) => {
-                  const fix = cycleFixes[i]
-                  return (
-                    <div key={`c${i}`} className="problem">
-                      {T.app.scopeCycle(short(label(c.by), 30), short(label(c.uses), 30))}
-                      {fix && (
-                        <button className="fix" onClick={() => ws.fixCycle(c)} title={T.app.fixCycleTitle(short(label(fix.moved[0]), 30), fix.moved.length)}>
-                          {T.app.fixCycle}
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-                {ws.problems.map((p, i) => (
-                  <div key={i} className="problem">
-                    {p}
-                  </div>
-                ))}
-                {otherDiags.map(({ path, d }, i) => (
-                  <div key={i} className="problem">
-                    <LeanRichText
-                      text={T.app.fileLine(relativeTo(ws.workspace, path), d.range.start.line + 1, d.message)}
-                      labelMap={diagLabelMap}
-                      chipLabelMap={chipLabelMap}
-                      formalMap={formalMap}
-                      readable={leanReadable}
-                      onJump={(id) => {
-                        store.jump({ id, end: true })
-                        editor?.commands.focus()
-                      }}
-                    />
-                  </div>
-                ))}
-              </section>
+              <ProblemsSection
+                workspace={ws.workspace}
+                outline={o}
+                warnings={store.layout.warnings}
+                cycles={ws.cycles}
+                problems={ws.problems}
+                otherDiags={otherDiags}
+                label={label}
+                onFixCycle={ws.fixCycle}
+                labelMap={diagLabelMap}
+                chipLabelMap={chipLabelMap}
+                formalMap={formalMap}
+                readable={leanReadable}
+                onJump={jumpAndFocus}
+              />
               <section className="lean-source">
                 <h3>
                   <button className="link" onClick={() => setShowLean((s) => !s)}>
@@ -1362,10 +937,7 @@ export default function App() {
                     formalMap={formalMap}
                     readable={leanReadable}
                     onToggleReadable={toggleLeanReadable}
-                    onJump={(id) => {
-                      store.jump({ id, end: true })
-                      editor?.commands.focus()
-                    }}
+                    onJump={jumpAndFocus}
                   />
                 )}
               </section>
@@ -1376,28 +948,3 @@ export default function App() {
     </div>
   )
 }
-
-// 2 ペイン分割アイコン
-const SplitIcon = () => (
-  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-    <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="1.5" />
-    <path d="M8 2.65v10.7" />
-  </svg>
-)
-
-// 上の欄のアイコン。文字の記号はフォントで上下の位置が変わり、状態の文字と中心が揃わないので SVG で描く
-const PanelIcon = () => (
-  <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-    <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="1.5" />
-    <path d="M10 2.65v10.7" />
-    <path d="M10 2.65h2.85a1.5 1.5 0 0 1 1.5 1.5v7.7a1.5 1.5 0 0 1-1.5 1.5H10z" fill="currentColor" stroke="none" />
-  </svg>
-)
-
-// 8 枚の歯の対称な歯車（計算で作った点）
-const GearIcon = () => (
-  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden>
-    <path d="M10.79 4.70 L11.02 2.45 L12.98 2.45 L13.21 4.70 L16.30 5.98 L18.06 4.56 L19.44 5.94 L18.02 7.70 L19.30 10.79 L21.55 11.02 L21.55 12.98 L19.30 13.21 L18.02 16.30 L19.44 18.06 L18.06 19.44 L16.30 18.02 L13.21 19.30 L12.98 21.55 L11.02 21.55 L10.79 19.30 L7.70 18.02 L5.94 19.44 L4.56 18.06 L5.98 16.30 L4.70 13.21 L2.45 12.98 L2.45 11.02 L4.70 10.79 L5.98 7.70 L4.56 5.94 L5.94 4.56 L7.70 5.98Z" />
-    <circle cx="12" cy="12" r="3" />
-  </svg>
-)

@@ -6,6 +6,8 @@ import { toggleRows } from './runCommand.ts'
 import { viewFrame } from './views.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { LeanRichText } from './LeanCodeEditor.tsx'
+import { LeanModeToggle } from './components/LeanModeToggle.tsx'
+import { ModalDialog } from './components/ModalDialog.tsx'
 
 /** 行に付ける HTML の下見（ADR 0092）。iframe は views.ts で作る（行の下に出すものと同じ） */
 function ViewPreview(props: { html: string; title: string }) {
@@ -149,55 +151,45 @@ export function Result(props: {
   const cmp = hasEdits && r.compare && !checking ? r.compare(usable) : null
 
   return (
-    <div className="report-backdrop" onMouseDown={() => props.onClose()}>
-      <div
-        className="report"
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosenCount && !checking && !r.busy && !r.applied) {
-            e.preventDefault()
-            props.onApply()
-          } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && r.view && !r.view.attached) {
-            e.preventDefault()
-            props.onAttach()
-          }
-        }}
-      >
-        <div className="report-head">
-          <strong>{r.title}</strong>
-          <span className="report-head-actions">
-            {props.onToggleReadable && labelMap && labelMap.size > 0 && (hasEdits || !!r.broken?.length || !!r.text) && (
-              <button
-                type="button"
-                className={`lean-mode-btn${readable ? ' on' : ''}`}
-                title={T.leanEditor.readableToggleTitle}
-                aria-pressed={readable}
-                onClick={props.onToggleReadable}
-              >
-                {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
-              </button>
-            )}
-            {hasProposals && !r.applied && (
-              <button className="btn-primary" disabled={!chosenCount || checking || r.busy} onClick={props.onApply}>
-                {T.result.apply(chosenCount)}
-              </button>
-            )}
-            {r.view && !r.view.attached && (
-              <button className="btn-primary" autoFocus onClick={props.onAttach}>
-                {props.hasView(r.view.id) ? T.result.attachReplace : T.result.attach}
-              </button>
-            )}
-            {!r.busy && r.text && <CopyButton text={r.text} className="btn-ghost" />}
-            {r.busy && (
-              <button className="btn-ghost" onClick={props.onCancel} title={T.result.discardTitle}>
-                {T.result.discard}
-              </button>
-            )}
-            <button className="btn-ghost" onClick={props.onClose} title={r.busy ? T.result.hideTitle : undefined}>
-              {r.busy ? T.result.hide : T.common.close}
+    <ModalDialog
+      title={r.title}
+      onClose={props.onClose}
+      onKeyDown={(e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && chosenCount && !checking && !r.busy && !r.applied) {
+          e.preventDefault()
+          props.onApply()
+        } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && r.view && !r.view.attached) {
+          e.preventDefault()
+          props.onAttach()
+        }
+      }}
+      actions={
+        <span className="report-head-actions">
+          {props.onToggleReadable && labelMap && labelMap.size > 0 && (hasEdits || !!r.broken?.length || !!r.text) && (
+            <LeanModeToggle readable={readable} onToggle={props.onToggleReadable} />
+          )}
+          {hasProposals && !r.applied && (
+            <button className="btn-primary" disabled={!chosenCount || checking || r.busy} onClick={props.onApply}>
+              {T.result.apply(chosenCount)}
             </button>
-          </span>
-        </div>
+          )}
+          {r.view && !r.view.attached && (
+            <button className="btn-primary" autoFocus onClick={props.onAttach}>
+              {props.hasView(r.view.id) ? T.result.attachReplace : T.result.attach}
+            </button>
+          )}
+          {!r.busy && r.text && <CopyButton text={r.text} className="btn-ghost" />}
+          {r.busy && (
+            <button className="btn-ghost" onClick={props.onCancel} title={T.result.discardTitle}>
+              {T.result.discard}
+            </button>
+          )}
+          <button className="btn-ghost" onClick={props.onClose} title={r.busy ? T.result.hideTitle : undefined}>
+            {r.busy ? T.result.hide : T.common.close}
+          </button>
+        </span>
+      }
+    >
         <div className="result-body">
           {hasProposals && (
             <div className="edits">
@@ -364,7 +356,6 @@ export function Result(props: {
           )}
           {r.text && <pre className="result-prose">{renderRich(r.text)}</pre>}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   )
 }

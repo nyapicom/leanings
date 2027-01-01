@@ -7,6 +7,7 @@ import { groupCommands, targetLabels, type AiCommand } from './commands.ts'
 import { mathlibProgressText, type MathlibProgress } from './mathlib.ts'
 import { presetRelations, relationLaws, relationStyles, type Relation, type RelationLaw, type RelationStyle } from './model.ts'
 import { LeanCodeEditor } from './LeanCodeEditor.tsx'
+import { ModalDialog } from './components/ModalDialog.tsx'
 import { isIme, joinPath } from './util.ts'
 
 export type SettingsSection = 'general' | 'ai' | 'commands' | 'workspace' | 'relations'
@@ -48,44 +49,43 @@ export function Settings(props: {
   else body = <WorkspaceSection {...props.workspace} />
 
   return (
-    <div className="report-backdrop settings-backdrop" onMouseDown={props.onClose}>
-      <div
-        className="report settings"
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <div className="report-head">
-          <strong>{T.settings.title}</strong>
-          <button className="btn-ghost" onClick={props.onClose}>
-            {T.common.close}
-          </button>
+    <ModalDialog
+      title={T.settings.title}
+      backdropClassName="settings-backdrop"
+      dialogClassName="settings"
+      onClose={props.onClose}
+      actions={
+        <button className="btn-ghost" onClick={props.onClose}>
+          {T.common.close}
+        </button>
+      }
+    >
+      <div className="settings-main">
+        <div
+          className="settings-nav"
+          ref={nav}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              step(e.key === 'ArrowDown' ? 1 : -1)
+            }
+          }}
+        >
+          {sections.map((s) => (
+            <button
+              key={s.id}
+              data-section={s.id}
+              className={s.id === props.section ? 'selected' : ''}
+              tabIndex={s.id === props.section ? 0 : -1}
+              onClick={() => props.onSection(s.id)}
+            >
+              {s.title}
+            </button>
+          ))}
         </div>
-        <div className="settings-main">
-          <div
-            className="settings-nav"
-            ref={nav}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault()
-                step(e.key === 'ArrowDown' ? 1 : -1)
-              }
-            }}
-          >
-            {sections.map((s) => (
-              <button
-                key={s.id}
-                data-section={s.id}
-                className={s.id === props.section ? 'selected' : ''}
-                tabIndex={s.id === props.section ? 0 : -1}
-                onClick={() => props.onSection(s.id)}
-              >
-                {s.title}
-              </button>
-            ))}
-          </div>
-          <div className="settings-body">{body}</div>
-        </div>
+        <div className="settings-body">{body}</div>
       </div>
-    </div>
+    </ModalDialog>
   )
 }
 

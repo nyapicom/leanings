@@ -3,14 +3,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import { T } from './i18n/index.ts'
 import { findSentenceSourceLines } from './leanDisplay.ts'
 import { LeanRichText } from './LeanCodeEditor.tsx'
-
-const SOURCE_KEYWORDS = new Set([
-  'import', 'sentence', 'by', 'fun', 'forall', 'let', 'have', 'show', 'in', 'do', 'match', 'with',
-  'if', 'then', 'else', 'where', 'calc', 'def', 'theorem', 'lemma', 'example', 'opaque', 'axiom',
-  'structure', 'inductive', 'class', 'instance', 'abbrev', 'open', 'namespace', 'end',
-])
-
-const SOURCE_OPS = /^(?::=|=>|->|<-|<->|[∀∃→←↔∧∨¬⊢⇐≔∷≝⦃⦄⟨⟩•∋∖≤≥≠∣∈∉⊆⊂⊇∪∩×·∘λ↦⊤⊥∅])/
+import { LEAN_OPERATOR_RE, LEAN_SOURCE_KEYWORDS } from './lean-editor/syntax.ts'
+import { LeanModeToggle } from './components/LeanModeToggle.tsx'
 
 /** 1 行の Lean ソースをコメント・文字列・キーワード・演算子・通常テキストへ軽量分割して描画する */
 function HighlightedLeanLine(props: {
@@ -60,7 +54,7 @@ function HighlightedLeanLine(props: {
       continue
     }
     // 演算子・記号
-    const opMatch = line.slice(i).match(SOURCE_OPS)
+    const opMatch = line.slice(i).match(LEAN_OPERATOR_RE)
     if (opMatch) {
       nodes.push(<span key={key++} className="ls-op">{opMatch[0]}</span>)
       i += opMatch[0].length
@@ -73,7 +67,7 @@ function HighlightedLeanLine(props: {
       while (i < line.length && /[A-Za-z0-9_']/.test(line[i])) i++
       const word = line.slice(start, i)
       const prev = start > 0 ? line[start - 1] : ''
-      if (prev !== '.' && SOURCE_KEYWORDS.has(word)) {
+      if (prev !== '.' && LEAN_SOURCE_KEYWORDS.has(word)) {
         nodes.push(<span key={key++} className="ls-kw">{word}</span>)
       } else {
         pushPlain(word)
@@ -88,7 +82,7 @@ function HighlightedLeanLine(props: {
       line[i] !== '"' &&
       !(line[i] === '-' && line[i + 1] === '-') &&
       !/[A-Za-z_]/.test(line[i]) &&
-      !SOURCE_OPS.test(line.slice(i))
+      !LEAN_OPERATOR_RE.test(line.slice(i))
     ) {
       i++
     }
@@ -150,15 +144,7 @@ export function LeanSourceView(props: {
               {T.panel.sourceScrollToSel}
             </button>
           )}
-          <button
-            type="button"
-            className={`lean-mode-btn${readable ? ' on' : ''}`}
-            title={T.leanEditor.readableToggleTitle}
-            aria-pressed={readable}
-            onClick={onToggleReadable}
-          >
-            {readable ? T.leanEditor.modeChips : T.leanEditor.modeRaw}
-          </button>
+          <LeanModeToggle readable={readable} onToggle={onToggleReadable} />
         </div>
       </div>
       <div className="lean-source-code" ref={containerRef}>
